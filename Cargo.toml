@@ -1,0 +1,11 @@
+[package]
+name = "machines"
+version = "0.0.0"
+edition = "2024"
+description = "Picture Edward Kmett's Haskell machines, but for Rust. Built on affine-cat."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Lambda-Logan/machines"
+readme = "README.md"
+keywords = ["stream", "transducer", "machines", "category-theory"]
+
+[dependencies]
