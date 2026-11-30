@@ -199,7 +199,8 @@ fn snippet_lens() {
     assert_eq!(*rpm(&mut car), 6000);
 }
 
-// The fenced ```rust blocks from README.md, run exactly as printed.
+// The fenced ```rust block of README.md's "Quick start", run exactly as printed.
+// The `snippet_*` tests above and below cover the rest of the API.
 
 #[test]
 fn readme_block_contracts() {
@@ -209,7 +210,7 @@ fn readme_block_contracts() {
     use machines::machines::Machine;
     use machines::scan::Running;
 
-    // One reading per sensor, in no particular order: enough for a total.
+    // Each sensor reports once. The order is not fixed. A total needs no order.
     let readings = declare::<
         machines::execution::Provides<
             RepeatsMatter,
@@ -220,16 +221,16 @@ fn readme_block_contracts() {
         _,
     >([3u32, 1, 4], "one reading per sensor");
     assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
-    // A running total would see the order, so `Running` refuses these readings at compile time.
+    // A running total depends on the order, so `Running` rejects these readings.
 
-    // Ticks in arrival order: a running total is fine.
+    // These ticks arrive in a fixed order, so a running total is correct.
     let ticks = declare::<machines::execution::Plain, _>([3u32, 1, 4], "in arrival order");
     let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
     assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
 }
 
 #[test]
-fn readme_block_one_pass_two_answers() {
+fn snippet_one_pass_two_answers() {
     use machines::iter::{from_std, Iterator};
     use std::collections::BTreeSet;
 
@@ -241,7 +242,7 @@ fn readme_block_one_pass_two_answers() {
 }
 
 #[test]
-fn readme_block_classify() {
+fn snippet_classify() {
     use machines::iter::{declare, Iterator};
     use machines::machines::{Compose, Map};
 
@@ -253,7 +254,7 @@ fn readme_block_classify() {
 }
 
 #[test]
-fn readme_block_cata() {
+fn snippet_cata() {
     use machines::cata::{pair, FoldAlg};
     use machines_derive::Recursive;
 

@@ -1,18 +1,55 @@
 # machines
 
-No loops. A stream says what it means. An answer says what it needs. The compiler checks
-one against the other.
+A Rust library that replaces loops with folds, and checks at compile time that a
+fold's requirements match what its input promises.
 
-**Rewriting an application?** Use `ztd` (std's paths, this crate's types) and read
-[`ztd/REWRITING.md`](ztd/REWRITING.md) first. [`HAZARDS.md`](HAZARDS.md) says what to test.
+The failure it prevents is a wrong answer that looks right: an answer that
+quietly depended on the arrival order, on an item that was sent twice, or on a
+stream that ended early. Each stream declares four properties of its items. Each
+consumer declares what it requires. The compiler compares the two and rejects the
+pair that does not match.
 
-A stream states four things: does a repeat mean anything, does order mean anything, does it
-end, is a prefix a valid answer. An answer is a state that eats one item, and states what it
-needs. A `for` loop states nothing, so application code folds instead.
+Version 0.3.0. Pre-release: expect breaking changes in every minor release.
+
+## Install
+
+Version 0.3.0 is not released yet. Until it is, clone this repository and
+depend on it by path:
+
+```toml
+[dependencies]
+machines = { path = "../machines" }
+
+# Only for `#[derive(Recursive)]` and `#[derive(Wysiwyg)]`:
+machines-derive = { path = "../machines/derive" }
+```
+
+After the release, the same two lines read `machines = "0.3"` and
+`machines-derive = "0.3"`.
+
+To rewrite an existing application, use `ztd` instead. `ztd` gives this library's
+types at std's own module paths. Read [`ztd/REWRITING.md`](ztd/REWRITING.md)
+before you start.
+
+## The problem
+
+You total a set of sensor readings, and later you want a running total. In std,
+both compile:
+
+```rust,ignore
+let total: u32 = readings.iter().sum();            // correct
+let running: Vec<u32> = readings.iter()            // silently wrong, if the
+    .scan(0, |a, x| { *a += x; Some(*a) })         // readings have no fixed order
+    .collect();
+```
+
+A total does not depend on the order of its items. A running total does. If
+`readings` came from a `HashSet`, a channel or the environment, the second answer
+changes between runs, and no test reliably catches it.
 
 ## Quick start
 
-A total does not depend on order; a running total does:
+A total does not depend on order. A running total depends on the order.
 
 ```rust
 use machines::execution::*;
@@ -21,155 +58,125 @@ use machines::iter::{declare, Iterator};
 use machines::machines::Machine;
 use machines::scan::Running;
 
-// One reading per sensor, in no particular order: enough for a total.
+// Each sensor reports once. The order is not fixed. A total needs no order.
 let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading per sensor");
 assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
-// A running total would see the order, so `Running` refuses these readings at compile time.
+// A running total depends on the order, so `Running` rejects these readings.
 
-// Ticks in arrival order: a running total is fine.
+// These ticks arrive in a fixed order, so a running total is correct.
 let ticks = declare::<Plain, _>([3u32, 1, 4], "in arrival order");
 let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
 assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
 ```
 
-A std iterator gets a contract only through a claim (`declare` and its kin), which says
-why in its `lawful_reasoning`, so every claim is easy to find.
+A std iterator carries no contract. `declare` gives it one. The second argument
+records why the claim is true, so you can find and test every claim.
 
-One pass over a byte stream, two answers:
+## The error you will see
 
-```rust
-use machines::iter::{from_std, Iterator};
-use std::collections::BTreeSet;
+Apply `Running` to the unordered readings above, and the compiler refuses it:
 
-let text = b"mississippi";
-let bigrams = from_std(text.windows(2)).map(|w: &[u8]| [w[0], w[1]]);
-let (all, distinct): (Vec<[u8; 2]>, BTreeSet<[u8; 2]>) = bigrams.fold((Vec::new(), BTreeSet::new()));
-assert_eq!((all.len(), distinct.len()), (10, 7));
+```text
+error[E0277]: this stream has no order that is the same on every run, and this consumer needs one
+  --> src/main.rs:11:48
+   |
+11 |     let _: Vec<_> = readings.through(Running(sum())).collect();
+   |                              ------- ^^^^^^^^^^^^^^ needs `ConsistentOrder`; the stream gives `AnyOrder`
+   |
+   = note: a `HashSet`, `HashMap`, channel or environment has no order: sort it
+           (`.sorted()`), collect a `BTreeSet`/`BTreeMap`, or keep it unordered
+           (`Vec::from_stream`, a set, a total)
 ```
 
-A closure is a machine, and machines compose into zero-sized values:
+Each refusal names the clause that failed and lists the ways to fix it. Read the
+`note` lines first.
 
-```rust
-use machines::execution::*;
-use machines::iter::{declare, Iterator};
-use machines::machines::{Compose, Map};
+## The four clauses
 
-let classify = Map(|status: u16| status / 100).then(Map(|class: u16| matches!(class, 4 | 5)));
-assert_eq!(core::mem::size_of_val(&classify), 0); // fused away
-let statuses = declare::<Plain, _>([200u16, 404], "responses");
-let flags: Vec<bool> = statuses.through(classify).collect();
-assert_eq!(flags, [false, true]);
-```
+A contract answers four questions about a stream, one type for each.
 
-Recursion schemes over your own trees: one traversal, two algebras, no `Clone`:
+| Question | Types | An example |
+|---|---|---|
+| Does every item arrive once? | `RepeatsMatter`, `Idempotent` | a redelivered message is `Idempotent` |
+| Is the order the same on every run? | `ConsistentOrder`, `AnyOrder`, `Per` | a `HashSet` gives `AnyOrder` |
+| Does it end? | `AlwaysEnds`, `NeverEnds`, `EndsOrStalls` | an array `AlwaysEnds`; a file's lines give `EndsOrStalls`, because a read can stall |
+| Is a prefix a valid answer? | `CanExitEarly`, `MustFinish`, `SoFar` | a total needs `MustFinish` |
 
-```rust
-use machines::cata::{pair, FoldAlg};
-use machines_derive::Recursive;
+`Plain` is the contract of a literal: `Provides<RepeatsMatter, ConsistentOrder,
+AlwaysEnds, CanExitEarly>`.
 
-#[derive(Recursive)]
-enum Expr {
-    Lit(i64),
-    Add(Box<Expr>, Box<Expr>),
-}
+## Learn it in this order
 
-struct Eval;
-impl FoldAlg<Expr, ()> for Eval {
-    type Out = i64;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, i64>) -> i64
-    where
-        Expr: 'a,
-    {
-        match l {
-            ExprLayer::Lit(n) => *n,
-            ExprLayer::Add(a, b) => a + b,
-        }
-    }
-}
+1. **Contract** — the four clauses above, in `execution`.
+2. **State** — a value that takes one item at a time, in `machines`.
+3. **Fold** — run a state over a stream, in `fold` and `iter`.
+4. **Claim** — `declare`, and the reason string it records. See [`HAZARDS.md`](HAZARDS.md).
+5. **Machine** — behaviour with no state of its own, in `machines`.
 
-struct Depth;
-impl FoldAlg<Expr, ()> for Depth {
-    type Out = usize;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, usize>) -> usize
-    where
-        Expr: 'a,
-    {
-        match l {
-            ExprLayer::Lit(_) => 0,
-            ExprLayer::Add(a, b) => a.max(b) + 1,
-        }
-    }
-}
+## Coming from std
 
-let e = Expr::Add(
-    Box::new(Expr::Lit(2)),
-    Box::new(Expr::Add(Box::new(Expr::Lit(3)), Box::new(Expr::Lit(4)))),
-);
-let (val, depth) = e.fold(&(), &pair(&Eval, &Depth));
-assert_eq!((val, depth), (9, 2));
-```
+| std | here |
+|---|---|
+| `for x in xs { acc += x }` | `xs.fold(Sum(0))` |
+| `.iter().max()` | `fold::max()` |
+| `.scan(..)` | `scan::Running(..)` |
+| iterating a `HashMap` | sort it, or keep the answer order-free |
+| hand-written tree recursion | `#[derive(Recursive)]` and `cata` |
 
-Every fenced block above is a test in `tests/readme.rs`.
-
-## Modules
+## The five modules you need first
 
 | Module | What it is |
 |---|---|
-| `base` | `Comonoid`, `Wysiwyg`, `Arc`/`Rc` (shared `Wysiwyg` values); two-way maps and their laws; `lens` |
-| `execution` | Contracts: idempotence, consistency, finiteness, exit policy |
-| `iter` | Iterators with contracts, and their combinators; `items.fold(state)` |
-| `collections` | `Vec`, `VecDeque`, `LinkedList`, `BinaryHeap`, `BTreeMap`, `BTreeSet`, `HashMap`, `HashSet` and `vec!`, read as streams with contracts; a `Vec` offers only the methods its contract makes true |
-| `std_iters` | std's iterators over values (`str::split`, paths, ranges, `Option`), its I/O sources and its adapters, each with the strongest contract true of it |
-| `machines` | States (`MutatedBy`, which may refuse; `InfalliblyMutatedBy`; `HasUnit`, `Monoid`) and `Machine` (steps that can stop, and a footnote), the machines built on them, and the arrow vocabulary (`Map`, `Then`, `Pair`, `EachSide`) |
-| `push_based` | A faucet pumps its items into a sink: `BlackboxMachine` (a machine with its state inside), the sealed `Sink`, `Faucet`; every iterator is a faucet |
-| `fold` / `scan` | Summaries (`Max`, `Min`, `First`, `Last`, `Sum`, `Product`) and the folds that run them (`FoldFrom`, `Reduce`, `Count`, `TakeFirst`); `Running`, a fold read after every item |
-| `data` | Graded functors and `Zip` |
-| `nonblocking` | Two-part I/O handlers (plans are commented out: not yet used) |
-| `nonblocking::experimental` | Behind the `experimental` feature: effects on machines (a protocol per app, worlds, bins, the in-order adapter, one loop), and `plan!`, straight-line code with waits compiled to a state machine whose state is data. Its design, proofs and prior work are in `src/nonblocking/experimental/docs/` |
-| `cata` | Recursion schemes via `#[derive(Recursive)]` |
-| `slots` | Positions as names: a table written by index |
-| `sealing` | The seal on `Iterator::next` |
-| `machines-derive` | `#[derive(Recursive)]`, `#[recursive_family]`, `#[derive(Wysiwyg)]` |
+| `execution` | The contracts: the four clauses, and what satisfies what. |
+| `iter` | Streams with contracts, and their combinators. `items.fold(state)`. |
+| `fold` / `scan` | The summaries (`Max`, `Min`, `Sum`, `Product`, `First`, `Last`) and the folds that run them. `Running` reads a fold after every item. |
+| `collections` | std's collections, read as streams. A `Vec` offers a method only where its contract makes that method's answer correct. |
+| `machines` | States and machines, and the combinators that compose them: `Map`, `Then`, `Pair`, `EachSide`. |
 
-## ztd: std's paths
+The other modules are `base`, `std_iters`, `push_based`, `cata`, `data`, `slots`,
+`sealing` and `nonblocking`. The crate documentation lists each one.
 
-The `ztd` crate in this workspace lays the crate out at std's paths:
-`ztd::collections::HashMap`, `ztd::vec!`, `ztd::sync::mpsc::channel`, `ztd::iter::FromIterator`,
-and a `ztd::prelude` that replaces std's. A module that writes `#![no_implicit_prelude]` and
-`use ::ztd::prelude::*;` replaces `std::` with `ztd::` in its imports, and `text.split(' ')`
-is then a stream with a contract. See `ztd/README.md`, whose examples are its doctests. Its
-lints, `ztd/clippy.toml` and the `ztd-lint` package, refuse loops, std's `Iterator` methods and
-interior mutability in application code; this workspace runs them on itself.
+## When not to use this library
 
-## The algebra
+- You need a stable API. This is version 0.3.0 and it is pre-release.
+- You need `async` or `tokio` interoperation. The effects module is experimental.
+- Your code must keep using `for` loops. Adopting this library means folding instead.
+- You rely on `Wysiwyg` being checked. Nothing checks it but the type's structure.
 
-After the rest works. Rust's values may be dropped, not copied: copying is a capability
-(`Comonoid`, `Wysiwyg`). A contract is a set of equations on sequences; its four corners are the
-free monoid (list contract), the free commutative monoid (bag), the free semilattice (set), and words
-with runs squashed (`Stutters`; not a band). Finiteness is the powerset lattice of {ends, stalls, never}
-under inclusion, and the exit clause two bits (a prefix is an answer; it is whole); an
-adapter's effect is a relation on atoms, whose image (what it provides) and universal
-preimage (what it requires) are a Galois connection. A state is a monoid action; a state may take a stream
-exactly when its step keeps that stream's equations. A machine is a Mealy machine; a tree
-fold is a catamorphism. The crate docs list each claim with its proof in `agda/`.
+## What to test
+
+The compiler cannot check a claim. It accepts the reason string as written, so a
+false claim compiles and gives a wrong answer. [`HAZARDS.md`](HAZARDS.md) lists
+every place a claim is unchecked, and what to test at each one.
 
 ## Evidence
 
-- **Proved** (`agda/`, all `--safe`): fold disciplines; over ℕ, which
-  summaries ignore order and repeats; which answers survive stopping early;
-  and when two plans may run together. The README there maps each theorem to the
-  code it licenses. Lemma names in the source that are not listed there belong
-  to a proof corpus that is not in this repository.
-- **Tested** (`tests/`, `examples/`): what types can express runs as tests;
-  what they cannot runs in `examples/walls.rs`.
-- **Measured** (`benches/`): `benches/dyn_fence.rs` shows the `dyn` closure in
-  the fold hot path is an inlining fence worth keeping. Re-run it on your
-  toolchain.
+The `agda/` directory proves the laws the contracts rely on. Agda checks every
+file with `--safe`, with no postulates, and with termination and positivity
+checking on. `agda/check.sh` reproduces the result, and `agda/README.md` maps each
+theorem to the API it supports. Four kinds of claim are outside the proofs, and
+`agda/README.md` names them.
 
-## MSRV and features
+Six crates from crates.io were rebuilt on this library, and their ported test
+suites pass: adler2 21 tests, semver 45, strsim 120, shlex 21, humantime 51,
+csv-core 111. That is 369 tests over 9,364 lines of ported source, with no loops.
+Measured on 2026-11-30. The ports are not in this repository.
 
-MSRV 1.80. `no_std` with `alloc`; the `std` feature (on by default) adds the
-machines that hash, `join`, `collections::HashMap` and `HashSet`, and the
-contracts of std's paths, environment, files, readers and listeners.
+`examples/walls.rs` runs the limits of `cata`, and the `reports/` directory holds
+the project's development reports as a historical record.
 
-Pre-release: breaking changes are expected.
+## Requirements and features
+
+The library requires Rust 1.80 or later. It is `no_std` and needs `alloc`.
+
+The `std` feature is on by default. It adds the machines that hash, `join`,
+`collections::HashMap`, `collections::HashSet`, and contracts for std's paths,
+environment variables, files, readers and listeners.
+
+The `experimental` feature adds `nonblocking::experimental`: effects on machines,
+and the `plan!` macro. It needs `std` and Rust 1.88. It is not covered by the
+library's version guarantee.
+
+## Licence
+
+MPL-2.0. See [`LICENSE`](LICENSE).
