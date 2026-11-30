@@ -1,0 +1,2636 @@
+//! # Effects: concurrent in the world, ordered at the fold
+//!
+//! Experimental, behind the `experimental` feature (std, the `affine-cat-plan` proc macro,
+//! Rust 1.88). Its design, with what each law's witness is, is `docs/DESIGN.md` in this
+//! module's directory; the Agda is `agda/` there (`agda/check.sh`); `docs/AGDA.md`,
+//! `docs/PRIOR-WORK.md` and `docs/MVC.md` are the proofs' report, the prior work, and what
+//! `mvc` taught it. The tests are `tests/experimental_*.rs`, the examples
+//! `examples/experimental_*.rs`.
+//!
+//! Five small pieces. Each is one idea.
+//!
+//! 1. **A protocol** ([`protocol!`]): every effect of an app is one line. The line gives a
+//!    variant of the request enum, the same variant of the answer enum, and one typed method
+//!    of the app's `World` trait. A world cannot answer with the wrong variant, and a mock
+//!    is one more `impl World`.
+//! 2. **A bin** ([`SinBin`]`<(Seq, Req), (Seq, Got)>`, in [`sin_bin`]): where a world runs. [`inline`] runs it on
+//!    this thread in an arrival order chosen by a seed (tests); [`threads`] on real threads.
+//!    A bin gives each answer back with the number its request came with, and reads nothing
+//!    into the number: it is the asking machine's, and two machines may use the same one.
+//! 3. **[`Ordered`]** (the in-order adapter), at the machine: the logic's requests are numbered as it asks; answers
+//!    arrive in any order, any number of times, and are given to the logic once each, in the
+//!    order it asked. So logic that needs order is a machine that needs nothing of arrival
+//!    order: this adapter turns the one need into the other. Its window bounds what is asked
+//!    and not yet given back. [`Raced`] is its counterpart for logic that needs no order:
+//!    no buffer, no waiting behind a slow answer.
+//! 4. **Tuners**, at the bin: [`Capped`], [`Cached`]. Nothing to do with the logic's laws.
+//! 5. **A wiring** ([`Wiring`], [`Port`]): several machines as one app. The router is one
+//!    total `match` on the answer enum; each arm unwraps and gives to a port.
+//!
+//! [`Effects`] is the loop: start what was asked, give back what arrived, until nothing is
+//! outstanding. [`map_async`] is the same reorder buffer for a pipeline with no feedback.
+//!
+//! Each protocol line has a [`Kind`]: `query` (reads), `commute` (changes the world, in any
+//! order), `command` (changes it in order: a barrier). The kind decides three things: what
+//! runs side by side (everything but a command); what may be cached (a query, between
+//! commands); and what may be cancelled (a query whose answer no one can take). The kinds
+//! are claims the compiler does not check: test a protocol under a bin that reverses.
+//!
+//! Which answer came first is not something the crate's contracts can say (they speak of
+//! order and repeats of a fold's input, and arrival order is neither). So it rides on the
+//! loop: [`Effects`] runs only logic marked blind to it ([`OrderBlind`]); logic that races
+//! ([`Racing`], a plan with `first!`) runs only [`Recorded`], which keeps a [`Log`] that
+//! [`replay`] checks request by request.
+//!
+//! Logic that needs order is refused unless it is put in order:
+//! ```compile_fail,E0277
+//! use affine_cat::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+//! use core::ops::ControlFlow::{self, Continue};
+//! use affine_cat::nonblocking::experimental::*;
+//! struct Journal(Vec<u32>);
+//! impl BlackboxMachine<u32> for Journal {
+//!     type Yields = Option<u32>;
+//!     type Footnote = Vec<u32>;
+//!     type Contract = Strict;
+//!     fn step(&mut self, t: u32) -> ControlFlow<(), Option<u32>> { self.0.push(t); Continue(None) }
+//!     fn end(self) -> Vec<u32> { self.0 }
+//!     fn end_boxed(self: Box<Self>) -> Vec<u32> { self.0 }
+//! }
+//! let (logic, asks) = Raced::start(Journal(vec![]), [1u32]); // Ordered::start(.., 8, ..) compiles
+//! let bin = sin_bin::Inline::new(|(s, r): (Seq, u32)| (s, r), sin_bin::Pick::Fifo);
+//! let _ = Effects::new(bin, asks).pump_into(logic);
+//! ```
+// This crate is `no_std`; this module needs std (threads, `Rc`, `Box<dyn ..>`), so it names
+// std's prelude items itself.
+use std::boxed::Box;
+use std::format;
+use std::string::String;
+use std::vec;
+use std::vec::Vec;
+
+pub mod sin_bin;
+
+pub use self::sin_bin::{Inline, Pick, SinBin, Threads};
+use crate::execution::*;
+use crate::machines::BlackboxMachine;
+use crate::push_based::{Faucet, Sink, SinkEnds};
+use core::marker::PhantomData;
+use core::ops::ControlFlow::{self, Break, Continue};
+use std::cell::Cell;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+
+/// A request's number: its place in the order its machine asked.
+pub type Seq = u64;
+
+// ------------------------------------------------------------------ the reorder buffer
+
+/// Items by number, given out in order, each once. A number already given, or given twice,
+/// is dropped: at-least-once delivery in any order comes out exactly once, in order.
+struct Reorder<T> {
+    head: Seq,
+    slots: VecDeque<Option<T>>, // slot i is number head + i
+}
+impl<T> Reorder<T> {
+    fn new() -> Self {
+        Reorder {
+            head: 0,
+            slots: VecDeque::new(),
+        }
+    }
+    fn expect(&mut self) {
+        self.slots.push_back(None);
+    }
+    fn put(&mut self, seq: Seq, t: T) {
+        let slot = seq
+            .checked_sub(self.head)
+            .and_then(|i| self.slots.get_mut(i as usize));
+        if let Some(slot @ None) = slot {
+            *slot = Some(t);
+        }
+    }
+    fn take(&mut self) -> Option<T> {
+        self.slots.front()?.as_ref()?;
+        self.head += 1;
+        self.slots.pop_front().flatten()
+    }
+}
+
+// ------------------------------------------------------------------ machines that ask
+
+/// A machine that asks for effects, as the loop sees it: answers come numbered, requests go
+/// out numbered. [`Ordered`] and [`Raced`] are the two.
+pub trait Asker<T, R>: BlackboxMachine<(Seq, T), Yields = Vec<(Seq, R)>> {}
+impl<T, R, M: BlackboxMachine<(Seq, T), Yields = Vec<(Seq, R)>>> Asker<T, R> for M {}
+
+/// Logic that needs order, made into a machine that needs none. Answers are given to `M` once
+/// each, in the order `M` asked, whatever order and however often they arrive. At most
+/// `window` requests are asked and not yet given back; the rest wait, unasked. An answer that
+/// never comes holds back every later one: a stall, never a wrong order.
+pub struct Ordered<M, T, R> {
+    logic: M,
+    window: usize,
+    asked: Seq,
+    answers: Reorder<T>,
+    waiting: VecDeque<R>,
+    stopped: bool,
+}
+impl<M: BlackboxMachine<T>, T, R> Ordered<M, T, R>
+where
+    M::Yields: core::iter::IntoIterator<Item = R>,
+{
+    /// The machine, given `first` (its inputs that answer nothing), and what it asks first.
+    pub fn start(
+        logic: M,
+        window: usize,
+        first: impl core::iter::IntoIterator<Item = T>,
+    ) -> (Self, Vec<(Seq, R)>) {
+        assert!(window > 0, "a window of 0 asks nothing");
+        let mut it = Ordered {
+            logic,
+            window,
+            asked: 0,
+            answers: Reorder::new(),
+            waiting: VecDeque::new(),
+            stopped: false,
+        };
+        first.into_iter().for_each(|t| it.give(t));
+        let asks = it.ask();
+        (it, asks)
+    }
+    fn give(&mut self, t: T) {
+        if !self.stopped {
+            match self.logic.step(t) {
+                Continue(more) => self.waiting.extend(more),
+                Break(()) => self.stopped = true,
+            }
+        }
+    }
+    fn ask(&mut self) -> Vec<(Seq, R)> {
+        let room = self
+            .window
+            .saturating_sub(self.answers.slots.len())
+            .min(self.waiting.len());
+        let asks: Vec<_> = self
+            .waiting
+            .drain(..room)
+            .zip(self.asked..)
+            .map(|(r, seq)| (seq, r))
+            .collect();
+        asks.iter().for_each(|_| self.answers.expect());
+        self.asked += asks.len() as Seq;
+        asks
+    }
+}
+impl<M: BlackboxMachine<T>, T, R> BlackboxMachine<(Seq, T)> for Ordered<M, T, R>
+where
+    M::Yields: core::iter::IntoIterator<Item = R>,
+{
+    type Yields = Vec<(Seq, R)>;
+    type Footnote = M::Footnote;
+    /// Nothing of order or repeats; of ending and exit, what the logic needs.
+    type Contract = Needs<
+        Idempotent,
+        AnyOrder,
+        <M::Contract as Clauses>::Finiteness,
+        <M::Contract as Clauses>::ExitPolicy,
+    >;
+    fn step(&mut self, (seq, t): (Seq, T)) -> ControlFlow<(), Vec<(Seq, R)>> {
+        self.answers.put(seq, t);
+        // allow(loop): drain what is now in order.
+        while let Some(t) = self.answers.take() {
+            self.give(t);
+        }
+        if self.stopped {
+            return Break(());
+        }
+        Continue(self.ask())
+    }
+    fn end(self) -> M::Footnote {
+        self.logic.end()
+    }
+    fn end_boxed(self: Box<Self>) -> M::Footnote {
+        self.logic.end()
+    }
+}
+
+/// Logic that needs no order, asking: answers are given as they arrive. Its need is the
+/// logic's own, so logic that does need order is refused where this is run.
+pub struct Raced<M>(M, bool, Seq);
+impl<M> Raced<M> {
+    /// The machine, given `first` (its inputs that answer nothing), and what it asks first.
+    pub fn start<T, R>(
+        logic: M,
+        first: impl core::iter::IntoIterator<Item = T>,
+    ) -> (Self, Vec<(Seq, R)>)
+    where
+        M: BlackboxMachine<T>,
+        M::Yields: core::iter::IntoIterator<Item = R>,
+    {
+        let mut it = Raced(logic, false, 0);
+        let asks = first.into_iter().flat_map(|t| it.give(t)).collect();
+        (it, asks)
+    }
+    fn give<T, R>(&mut self, t: T) -> Vec<(Seq, R)>
+    where
+        M: BlackboxMachine<T>,
+        M::Yields: core::iter::IntoIterator<Item = R>,
+    {
+        if self.1 {
+            return Vec::new();
+        }
+        match self.0.step(t) {
+            Continue(more) => more
+                .into_iter()
+                .map(|r| {
+                    self.2 += 1;
+                    (self.2 - 1, r)
+                })
+                .collect(),
+            Break(()) => {
+                self.1 = true;
+                Vec::new()
+            }
+        }
+    }
+}
+impl<M: BlackboxMachine<T>, T, R> BlackboxMachine<(Seq, T)> for Raced<M>
+where
+    M::Yields: core::iter::IntoIterator<Item = R>,
+{
+    type Yields = Vec<(Seq, R)>;
+    type Footnote = M::Footnote;
+    type Contract = M::Contract;
+    fn step(&mut self, (_, t): (Seq, T)) -> ControlFlow<(), Vec<(Seq, R)>> {
+        let asks = self.give(t);
+        if self.1 {
+            return Break(());
+        }
+        Continue(asks)
+    }
+    fn end(self) -> M::Footnote {
+        self.0.end()
+    }
+    fn end_boxed(self: Box<Self>) -> M::Footnote {
+        self.0.end()
+    }
+}
+
+// ------------------------------------------------------------------ what a protocol line claims
+
+/// What a protocol line claims about its operation. Three properties, which are independent
+/// (Kammar and Plotkin, POPL 2012, Fig. 7): it commutes, it may be dropped, asking it twice
+/// gives one answer. Each kind claims a set of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// Reads the world and changes nothing. Claims all three: it commutes with every `query`
+    /// and `commute` line, so it runs side by side with them; an orphan may be cancelled; and
+    /// between two commands a repeat may be answered from a cache.
+    Query,
+    /// Changes the world in a way that commutes with every `query` and `commute` line (a
+    /// counter, an insert into a set). Runs side by side with them. Never cancelled and never
+    /// cached: dropping or merging one changes the world.
+    Commute,
+    /// Changes the world in order. A barrier on its resource ([`Res`]): it starts once
+    /// everything asked before it on that resource is answered, and nothing asked after it on
+    /// that resource starts before it is answered. Lines on other resources go on. Never
+    /// cancelled, never cached. A request with no protocol line is taken to be one.
+    Command,
+}
+/// The part of the world a protocol line touches: `command(stdin) NextLine(..)`. Lines on
+/// different resources commute, whatever their kinds; the kinds order lines only within one
+/// resource. A line with none named is on [`Res::WORLD`], so lines with no resource are
+/// ordered among themselves as their kinds say. Naming a resource is a claim, like a kind:
+/// that the line touches nothing another resource's lines do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Res(pub &'static str);
+impl Res {
+    /// The resource of every line that names none.
+    pub const WORLD: Res = Res("world");
+}
+/// A request that knows its kind, and the resource it touches. Written by [`protocol!`]; for
+/// a request type of your own, one line.
+pub trait Kinded {
+    /// What its protocol line claims.
+    fn kind(&self) -> Kind;
+    /// What part of the world it touches; [`Res::WORLD`] unless its line names one.
+    fn res(&self) -> Res {
+        Res::WORLD
+    }
+}
+/// Plain values used as requests with no protocol (tests, pipelines): taken to be commands,
+/// the kind that claims nothing.
+macro_rules! no_protocol {
+    ($($t:ty),*) => {$(impl Kinded for $t { fn kind(&self) -> Kind { Kind::Command } })*};
+}
+no_protocol!(
+    u8,
+    u16,
+    u32,
+    u64,
+    usize,
+    i8,
+    i16,
+    i32,
+    i64,
+    isize,
+    String,
+    ()
+);
+
+// ------------------------------------------------------------------ the loop
+
+/// What a world gives back: every answer once (the loop gives each request's answer at most
+/// once, whatever the bin does), in the order the race gave; it ends when nothing is
+/// outstanding, which logic that keeps asking never reaches, and an answer that never comes
+/// stalls it. Recorded or not, the order is not the same on every run: a recorded run adds a
+/// log, of which its result is a function ([`replay`]), not an order.
+pub type Arrivals = Provides<RepeatsMatter, AnyOrder, AnyEnding, CanExitEarly>;
+
+/// What logic asks after a step, as the loop reads it: requests to start, each with its
+/// kind; and orphans, requests whose answers no one can take any more.
+pub trait Beat<Req> {
+    /// The requests to start, with their kinds; and the numbers of requests no one can take the answer of.
+    fn split(self) -> (Vec<(Seq, Req, Kind)>, Vec<Seq>);
+}
+/// A machine's requests ([`Ordered`], [`Raced`], a wiring): each has the kind its protocol
+/// line gives it, and none is an orphan.
+impl<Req: Kinded> Beat<Req> for Vec<(Seq, Req)> {
+    fn split(self) -> (Vec<(Seq, Req, Kind)>, Vec<Seq>) {
+        (
+            self.into_iter()
+                .map(|(s, r)| (s, r.kind(), r))
+                .map(|(s, k, r)| (s, r, k))
+                .collect(),
+            Vec::new(),
+        )
+    }
+}
+/// Logic whose answer cannot depend on which answer came first.
+#[derive(Clone, Copy, Debug)]
+pub struct Blind;
+/// Logic whose answer depends on which answer came first (`first!`, [`Racing`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Races;
+/// What plans and [`Racing`] ask: requests with their kinds, orphans, and whether the logic
+/// races (`R`: [`Blind`] or [`Races`]).
+#[derive(Debug)]
+pub struct Asks<Req, R> {
+    /// Requests to start: the logic's number, the request, its kind.
+    pub start: Vec<(Seq, Req, Kind)>,
+    /// Requests already started whose answers no one can take: the loop cancels the queries.
+    pub orphans: Vec<Seq>,
+    race: PhantomData<R>,
+}
+impl<Req, R> Asks<Req, R> {
+    /// What to start, and what is orphaned.
+    pub fn new(start: Vec<(Seq, Req, Kind)>, orphans: Vec<Seq>) -> Self {
+        Asks {
+            start,
+            orphans,
+            race: PhantomData,
+        }
+    }
+}
+impl<Req, R> Beat<Req> for Asks<Req, R> {
+    fn split(self) -> (Vec<(Seq, Req, Kind)>, Vec<Seq>) {
+        (self.start, self.orphans)
+    }
+}
+/// What the unrecorded loop accepts: the asks of logic that cannot see which answer came
+/// first. The need of race logic, "the order things happened", is not an order in the
+/// contract lattice (that lattice speaks of sameness across runs; `agda-effects`,
+/// `Race.Example.recorded-not-consistent`), so it is said here, on the loop.
+#[diagnostic::on_unimplemented(
+    message = "this logic depends on which answer came first, and this loop does not record arrivals",
+    label = "it races (`first!`, or `Racing`)",
+    note = "run it `Effects::recorded`: what it answers is then a function of the log, and `replay` gives it again"
+)]
+pub trait OrderBlind<Req>: Beat<Req> {}
+impl<Req: Kinded> OrderBlind<Req> for Vec<(Seq, Req)> {}
+impl<Req> OrderBlind<Req> for Asks<Req, Blind> {}
+
+/// One event of a recorded run, in the logic's numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event<Req, Got> {
+    /// The logic asked for this request, under this number.
+    Asked(Seq, Req),
+    /// This answer arrived for the request of this number.
+    Arrived(Seq, Got),
+}
+/// A recorded run: what the logic asked and what it was given, in order.
+pub type Log<Req, Got> = Vec<Event<Req, Got>>;
+
+#[doc(hidden)]
+pub trait Tape<Req, Got> {
+    fn asked(&mut self, seq: Seq, req: &Req);
+    fn arrived(&mut self, seq: Seq, got: &Got);
+}
+impl<Req, Got> Tape<Req, Got> for () {
+    fn asked(&mut self, _: Seq, _: &Req) {}
+    fn arrived(&mut self, _: Seq, _: &Got) {}
+}
+impl<Req: Clone, Got: Clone> Tape<Req, Got> for &mut Log<Req, Got> {
+    fn asked(&mut self, seq: Seq, req: &Req) {
+        self.push(Event::Asked(seq, req.clone()))
+    }
+    fn arrived(&mut self, seq: Seq, got: &Got) {
+        self.push(Event::Arrived(seq, got.clone()))
+    }
+}
+
+/// What the world has in hand: the edge's table, not app state (a plan's own record of what
+/// it awaits is its [`Cx`]). The loop gives each request its own number at the bin, so the
+/// logic's numbers may repeat (two ports of a wiring number from 0) and a second answer is
+/// not given.
+struct Flights<Req> {
+    next: Seq,
+    by_id: BTreeMap<Seq, Flight<Req>>,
+}
+struct Flight<Req> {
+    seq: Seq,
+    req: Req,
+    kind: Kind,
+    /// Someone can still take its answer.
+    wanted: bool,
+}
+impl<Req: Clone> Flights<Req> {
+    fn start<Got, B: SinBin<(Seq, Req), (Seq, Got)>>(
+        &mut self,
+        bin: &mut B,
+        asks: Vec<(Seq, Req, Kind)>,
+        tape: &mut impl Tape<Req, Got>,
+    ) {
+        asks.into_iter().for_each(|(seq, req, kind)| {
+            let id = self.next;
+            self.next += 1;
+            tape.asked(seq, &req);
+            self.by_id.insert(
+                id,
+                Flight {
+                    seq,
+                    req: req.clone(),
+                    kind,
+                    wanted: true,
+                },
+            );
+            bin.start((id, req));
+        });
+    }
+    /// An answer arrived: for whom, if anyone still wants it.
+    fn land(&mut self, id: Seq) -> Option<Seq> {
+        self.by_id.remove(&id).filter(|f| f.wanted).map(|f| f.seq)
+    }
+    /// No one can take these answers. A query is cancelled: dropping it changes nothing. A
+    /// `commute` or command still runs, so that the world is what the logic asked for; its
+    /// answer is not given.
+    fn orphan<Got, B: SinBin<(Seq, Req), (Seq, Got)>>(&mut self, bin: &mut B, seqs: &[Seq]) {
+        let ids: Vec<Seq> = self
+            .by_id
+            .iter()
+            .filter(|(_, f)| f.wanted && seqs.contains(&f.seq))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter().for_each(|id| self.drop_one(bin, id));
+    }
+    fn drop_one<Got, B: SinBin<(Seq, Req), (Seq, Got)>>(&mut self, bin: &mut B, id: Seq) {
+        let Some(f) = self.by_id.get_mut(&id) else {
+            return;
+        };
+        f.wanted = false;
+        if f.kind == Kind::Query {
+            let req = f.req.clone();
+            self.by_id.remove(&id);
+            bin.cancel(&(id, req));
+        }
+    }
+    /// The logic has stopped: cancel the queries, and wait for what changes the world.
+    fn finish<Got, B: SinBin<(Seq, Req), (Seq, Got)>>(&mut self, bin: &mut B) {
+        let ids: Vec<Seq> = self.by_id.keys().copied().collect();
+        ids.into_iter().for_each(|id| self.drop_one(bin, id));
+        // allow(loop): a drain until nothing that changes the world is outstanding.
+        while !self.by_id.is_empty() {
+            let Some((id, _)) = bin.next() else { return };
+            self.by_id.remove(&id);
+        }
+    }
+}
+
+fn drive<B, Req, Got, H, K>(
+    mut bin: B,
+    (first, orphaned): (Vec<(Seq, Req, Kind)>, Vec<Seq>),
+    mut sink: K,
+    mut tape: impl Tape<Req, Got>,
+) -> ControlFlow<K::Footnote, K>
+where
+    B: SinBin<(Seq, Req), (Seq, Got)>,
+    Req: Clone,
+    H: Beat<Req>,
+    K: Sink<(Seq, Got), HeartBeat = H>,
+{
+    let mut fl = Flights {
+        next: 0,
+        by_id: BTreeMap::new(),
+    };
+    fl.start(&mut bin, first, &mut tape);
+    fl.orphan(&mut bin, &orphaned); // a plan may finish while it is being started
+                                    // allow(loop): the driver of a faucet that reads what the sink says.
+    loop {
+        let Some((id, got)) = bin.next() else {
+            return Continue(sink);
+        };
+        let Some(seq) = fl.land(id) else { continue };
+        tape.arrived(seq, &got);
+        match sink.consume((seq, got)) {
+            Continue((beat, next)) => {
+                sink = next;
+                let (start, orphans) = beat.split();
+                fl.orphan(&mut bin, &orphans);
+                fl.start(&mut bin, start, &mut tape);
+            }
+            Break(footnote) => {
+                fl.finish(&mut bin);
+                return Break(footnote);
+            }
+        }
+    }
+}
+
+/// The loop: start what was asked, give back what arrived, until nothing is outstanding.
+/// Orphaned queries are cancelled; when the logic stops, what changes the world is waited for.
+/// `T` is its tape: `()` (nothing kept; only logic blind to arrival order is admitted) or a
+/// [`Log`] (every request and arrival kept; any logic is admitted, and [`replay`] gives the
+/// run again). One loop; what it keeps is the edge's business, as mvc keeps recording out of
+/// the model.
+pub struct Effects<B, Req, Got, T = ()>(
+    B,
+    Vec<(Seq, Req, Kind)>,
+    Vec<Seq>,
+    T,
+    PhantomData<fn() -> Got>,
+);
+/// The loop with a log ([`Effects::recorded`]).
+pub type Recorded<'l, B, Req, Got> = Effects<B, Req, Got, &'l mut Log<Req, Got>>;
+impl<B: SinBin<(Seq, Req), (Seq, Got)>, Req, Got> Effects<B, Req, Got> {
+    /// `asks`: what the logic asked when it was started.
+    pub fn new(bin: B, asks: impl OrderBlind<Req>) -> Self {
+        let (start, orphans) = asks.split();
+        Effects(bin, start, orphans, (), PhantomData)
+    }
+    /// The same loop, writing every request and arrival to `log`, in the logic's numbers: the
+    /// loop for logic that depends on which answer came first. What it gives is no more ordered
+    /// than what `new` gives ([`Arrivals`]); what it adds is the log, of which the result is a
+    /// function (`agda-effects`, `Race.live-is-replay`). [`replay`] runs the same logic from it.
+    pub fn recorded<'l>(
+        bin: B,
+        asks: impl Beat<Req>,
+        log: &'l mut Log<Req, Got>,
+        lawful_reasoning: &'static str,
+    ) -> Recorded<'l, B, Req, Got> {
+        debug_assert!(!lawful_reasoning.is_empty(), "a claim states its reasoning");
+        let (start, orphans) = asks.split();
+        Effects(bin, start, orphans, log, PhantomData)
+    }
+}
+/// Which logic a tape admits: with no tape, only logic blind to which answer came first; with
+/// a log, any, since its answer is then a function of the log.
+#[diagnostic::on_unimplemented(
+    message = "this logic depends on which answer came first, and this loop does not record arrivals",
+    label = "it races (`first!`, or `Racing`)",
+    note = "run it `Effects::recorded`: what it answers is then a function of the log, and `replay` gives it again"
+)]
+pub trait Admits<Req, H> {}
+impl<Req, H: OrderBlind<Req>> Admits<Req, H> for () {}
+impl<Req, Got, H: Beat<Req>> Admits<Req, H> for &mut Log<Req, Got> {}
+impl<Req: Clone, Got, H, B, T> Faucet<H> for Effects<B, Req, Got, T>
+where
+    H: Beat<Req>,
+    T: Tape<Req, Got> + Admits<Req, H>,
+    B: SinBin<(Seq, Req), (Seq, Got)>,
+{
+    type Item = (Seq, Got);
+    type Contract = Arrivals;
+    fn pump_into<K, Need>(self, sink: K) -> ControlFlow<K::Footnote, K>
+    where
+        K: Sink<(Seq, Got), HeartBeat = H, Contract = Need>,
+        Need: Clauses,
+        Arrivals: Satisfies<Need> + Satisfies<SinkEnds>,
+    {
+        let Effects(bin, start, orphans, tape, _) = self;
+        drive(bin, (start, orphans), sink, tape)
+    }
+}
+// ------------------------------------------------------------------ worlds and bins
+
+/// A request enum that world `W` answers. Written by [`protocol!`], for every world of the
+/// app's `World` trait; not by hand.
+pub trait Request<W>: Sized {
+    /// The answer enum of the protocol.
+    type Got;
+    /// Run the request against the world: the one total match, written by [`protocol!`].
+    fn answered_by(self, world: &W) -> Self::Got;
+}
+/// A world run on this thread; answers arrive in the order `pick` says. For tests: a seed is
+/// a schedule.
+pub fn inline<W, Req: Request<W>>(
+    world: W,
+    pick: Pick,
+) -> impl SinBin<(Seq, Req), (Seq, Req::Got)> {
+    Inline::new(
+        move |(seq, req): (Seq, Req)| (seq, req.answered_by(&world)),
+        pick,
+    )
+}
+/// A world run on one thread per request; answers arrive as they finish.
+pub fn threads<W, Req>(world: W) -> impl SinBin<(Seq, Req), (Seq, Req::Got)>
+where
+    W: Send + Sync + 'static,
+    Req: Request<W> + Send + 'static,
+    Req::Got: Send + 'static,
+{
+    Threads::new(move |(seq, req): (Seq, Req)| (seq, req.answered_by(&world)))
+}
+
+/// An app's effects, one line each: `kind Variant(Request) -> Answer = method;`, where the
+/// kind is `query`, `commute` or `command` ([`Kind`]). Gives the request enum, the answer
+/// enum (same variants), `From<Request>` for the request enum, the kind of each request, and
+/// a trait with one typed method per effect; whatever implements the trait answers the enum
+/// ([`Request`]), by a total match no one writes by hand.
+///
+/// A kind may name the resource the line touches, `command(stdin) NextLine(NextLine) -> String
+/// = next_line;` ([`Res`]): then it is ordered only against lines on the same resource.
+///
+/// The kinds and resources are claims about the world, not checked: test them by running a
+/// plan under a bin that answers in reverse, and compare.
+#[macro_export]
+macro_rules! protocol {
+    (
+        $(#[$rm:meta])* $rv:vis enum $Req:ident;
+        $(#[$gm:meta])* $gv:vis enum $Got:ident;
+        $wv:vis trait $World:ident {
+            $($kind:ident $(($res:ident))? $Var:ident($R:ty) -> $A:ty = $method:ident;)+
+        }
+    ) => {
+        $(#[$rm])* $rv enum $Req { $($Var($R)),+ }
+        $(#[$gm])* $gv enum $Got { $($Var($A)),+ }
+        $(impl From<$R> for $Req { fn from(r: $R) -> Self { $Req::$Var(r) } })+
+        $wv trait $World { $(fn $method(&self, req: $R) -> $A;)+ }
+        /// A borrowed world is a world: a test keeps the mock to read its ledger after.
+        impl<W: $World + ?Sized> $World for &W { $(fn $method(&self, req: $R) -> $A { (**self).$method(req) })+ }
+        $(impl $crate::nonblocking::experimental::Asked<$Got> for $R {
+            type Answer = $A;
+            const KIND: $crate::nonblocking::experimental::Kind = $crate::__kind!($kind);
+            const RES: $crate::nonblocking::experimental::Res = $crate::__res!($($res)?);
+            fn from_got(got: $Got) -> $A {
+                #[allow(unreachable_patterns)]
+                match got { $Got::$Var(a) => a, _ => unreachable!("an answer filed under another request's slot") }
+            }
+        })+
+        impl $crate::nonblocking::experimental::Kinded for $Req {
+            fn kind(&self) -> $crate::nonblocking::experimental::Kind {
+                match self { $($Req::$Var(_) => $crate::__kind!($kind)),+ }
+            }
+            fn res(&self) -> $crate::nonblocking::experimental::Res {
+                match self { $($Req::$Var(_) => $crate::__res!($($res)?)),+ }
+            }
+        }
+        impl<W: $World> $crate::nonblocking::experimental::Request<W> for $Req {
+            type Got = $Got;
+            fn answered_by(self, world: &W) -> $Got {
+                match self { $($Req::$Var(r) => $Got::$Var(world.$method(r))),+ }
+            }
+        }
+    };
+}
+
+/// [`protocol!`] is exported at the crate's root, as every exported `macro_rules!` is; it is
+/// here too, so a glob import of this module brings it.
+pub use crate::protocol;
+
+/// A protocol line starts with its kind: `query`, `commute` or `command` ([`Kind`]).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __kind {
+    (query) => {
+        $crate::nonblocking::experimental::Kind::Query
+    };
+    (commute) => {
+        $crate::nonblocking::experimental::Kind::Commute
+    };
+    (command) => {
+        $crate::nonblocking::experimental::Kind::Command
+    };
+    ($other:tt) => {
+        compile_error!("a protocol line starts with `query`, `commute` or `command`")
+    };
+}
+/// After the kind, a resource may be named: `command(stdin)`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __res {
+    () => {
+        $crate::nonblocking::experimental::Res::WORLD
+    };
+    ($r:ident) => {
+        $crate::nonblocking::experimental::Res(stringify!($r))
+    };
+}
+
+// ------------------------------------------------------------------ tuners, at the bin
+
+/// At most `cap` requests running; the rest queue. The logic cannot tell.
+pub struct Capped<B, T> {
+    bin: B,
+    cap: usize,
+    running: usize,
+    queued: VecDeque<T>,
+    peak: Rc<Cell<usize>>,
+}
+impl<B, T> Capped<B, T> {
+    /// At most `cap` of `bin`'s requests running at once.
+    pub fn new(bin: B, cap: usize) -> Self {
+        assert!(cap > 0, "a cap of 0 runs nothing");
+        Capped {
+            bin,
+            cap,
+            running: 0,
+            queued: VecDeque::new(),
+            peak: Rc::default(),
+        }
+    }
+    /// The most that ever ran at once.
+    pub fn peak(&self) -> Rc<Cell<usize>> {
+        self.peak.clone()
+    }
+}
+impl<B: SinBin<T, A>, T: PartialEq, A> SinBin<T, A> for Capped<B, T> {
+    fn start(&mut self, req: T) {
+        if self.running < self.cap {
+            self.running += 1;
+            self.peak.set(self.peak.get().max(self.running));
+            self.bin.start(req);
+        } else {
+            self.queued.push_back(req);
+        }
+    }
+    fn next(&mut self) -> Option<A> {
+        let got = self.bin.next()?;
+        self.running -= 1;
+        self.refill::<A>();
+        Some(got)
+    }
+    fn cancel(&mut self, req: &T) -> bool {
+        if let Some(i) = self.queued.iter().position(|q| q == req) {
+            self.queued.remove(i);
+            return true;
+        }
+        let gone = self.bin.cancel(req);
+        if gone {
+            self.running -= 1;
+            self.refill::<A>();
+        }
+        gone
+    }
+}
+impl<B, T: PartialEq> Capped<B, T> {
+    fn refill<A>(&mut self)
+    where
+        B: SinBin<T, A>,
+    {
+        if let Some(req) = self.queued.pop_front() {
+            self.start(req);
+        }
+    }
+}
+
+/// One I/O per distinct query between commands on its resource ([`Res`]): a repeat is
+/// answered from the cache, or joins the one running. Only a `query` is shared, and only while
+/// no command runs on its resource: a resource's entries are dropped when a command on it
+/// starts and when it ends, and an answer is kept only if no command on its resource started
+/// or ended while it was running. `commute` lines and commands always reach the world.
+///
+/// Why this rule and not a tag of its own: "asking it twice gives one answer" cannot be
+/// checked one operation at a time (Kammar and Plotkin, POPL 2012, Thm 13: on one cell,
+/// `lookup` and `update` are each idempotent, and `lookup` then `update` is not). It holds
+/// for queries that are idempotent and commute with everything between the two asks, which
+/// is what a `query` claims and what the emptying at commands ensures.
+///
+/// The claim (`lawful_reasoning`): the world answers a query the same way each time until a
+/// command on its resource runs.
+pub struct Cached<B, Req, Got> {
+    bin: B,
+    cache: BTreeMap<Req, Got>,
+    /// By this cache's own numbers: a request's number is its asker's, and two may coincide.
+    running: BTreeMap<Seq, Running<Req>>,
+    /// The shared query running for each request, in this epoch.
+    joined: BTreeMap<Req, Seq>,
+    ready: VecDeque<(Seq, Got)>,
+    /// Per resource: counts the starts and ends of its commands.
+    epoch: BTreeMap<Res, u64>,
+    /// Per resource: its commands running.
+    commands: BTreeMap<Res, usize>,
+    ios: Rc<Cell<usize>>,
+}
+struct Running<Req> {
+    req: Req,
+    kind: Kind,
+    res: Res,
+    epoch: u64,
+    shared: bool,
+    askers: Vec<Seq>,
+}
+impl<B, Req: Ord, Got> Cached<B, Req, Got> {
+    /// A cache in front of `bin`. `lawful_reasoning` says why the world's queries may be shared (see above).
+    pub fn new(bin: B, lawful_reasoning: &'static str) -> Self {
+        debug_assert!(!lawful_reasoning.is_empty(), "a claim states its reasoning");
+        Cached {
+            bin,
+            cache: BTreeMap::new(),
+            running: BTreeMap::new(),
+            joined: BTreeMap::new(),
+            ready: VecDeque::new(),
+            epoch: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            ios: Rc::default(),
+        }
+    }
+    /// How many requests reached the world.
+    pub fn ios(&self) -> Rc<Cell<usize>> {
+        self.ios.clone()
+    }
+    fn epoch(&self, r: Res) -> u64 {
+        self.epoch.get(&r).copied().unwrap_or(0)
+    }
+    fn quiet(&self, r: Res) -> bool {
+        self.commands.get(&r).map_or(true, |n| *n == 0)
+    }
+}
+impl<B: SinBin<(Seq, Req), (Seq, Got)>, Req: Ord + Clone + Kinded, Got: Clone> Cached<B, Req, Got> {
+    fn launch(&mut self, seq: Seq, req: Req, shared: bool) {
+        let io = self.ios.get() as Seq;
+        self.ios.set(self.ios.get() + 1);
+        let (kind, res) = (req.kind(), req.res());
+        if shared {
+            self.joined.insert(req.clone(), io);
+        }
+        let epoch = self.epoch(res);
+        self.running.insert(
+            io,
+            Running {
+                req: req.clone(),
+                kind,
+                res,
+                epoch,
+                shared,
+                askers: vec![seq],
+            },
+        );
+        self.bin.start((io, req));
+    }
+    /// A command on `r` starts or ends: what was read of `r` is stale.
+    fn flush(&mut self, r: Res) {
+        self.cache.retain(|q, _| q.res() != r);
+        self.joined.retain(|q, _| q.res() != r);
+        *self.epoch.entry(r).or_default() += 1;
+    }
+}
+impl<B: SinBin<(Seq, Req), (Seq, Got)>, Req: Ord + Clone + Kinded, Got: Clone>
+    SinBin<(Seq, Req), (Seq, Got)> for Cached<B, Req, Got>
+{
+    fn start(&mut self, (seq, req): (Seq, Req)) {
+        let r = req.res();
+        match req.kind() {
+            Kind::Query if self.quiet(r) => {
+                if let Some(got) = self.cache.get(&req) {
+                    self.ready.push_back((seq, got.clone()));
+                } else if let Some(r) = self
+                    .joined
+                    .get(&req)
+                    .and_then(|io| self.running.get_mut(io))
+                {
+                    r.askers.push(seq);
+                } else {
+                    self.launch(seq, req, true);
+                }
+            }
+            Kind::Query | Kind::Commute => self.launch(seq, req, false),
+            Kind::Command => {
+                self.flush(r);
+                *self.commands.entry(r).or_default() += 1;
+                self.launch(seq, req, false);
+            }
+        }
+    }
+    fn next(&mut self) -> Option<(Seq, Got)> {
+        // allow(loop): an answer that no one asked for any more is not passed on.
+        loop {
+            if let Some(r) = self.ready.pop_front() {
+                return Some(r);
+            }
+            let (io, got) = self.bin.next()?;
+            let Some(r) = self.running.remove(&io) else {
+                continue;
+            };
+            if r.shared && self.joined.get(&r.req) == Some(&io) {
+                self.joined.remove(&r.req);
+            }
+            if r.kind == Kind::Command {
+                self.commands.entry(r.res).and_modify(|n| *n -= 1);
+                self.flush(r.res);
+            }
+            if r.shared && r.epoch == self.epoch(r.res) && self.quiet(r.res) {
+                self.cache.insert(r.req.clone(), got.clone());
+            }
+            self.ready
+                .extend(r.askers.into_iter().map(|seq| (seq, got.clone())));
+        }
+    }
+    fn cancel(&mut self, (seq, req): &(Seq, Req)) -> bool {
+        if let Some(i) = self.ready.iter().position(|(s, _)| s == seq) {
+            self.ready.remove(i);
+            return true;
+        }
+        let Some((&io, r)) = self
+            .running
+            .iter_mut()
+            .find(|(_, r)| &r.req == req && r.askers.contains(seq))
+        else {
+            return false;
+        };
+        r.askers.retain(|s| s != seq);
+        if r.askers.is_empty() && r.kind == Kind::Query && self.bin.cancel(&(io, req.clone())) {
+            self.running.remove(&io);
+            if self.joined.get(req) == Some(&io) {
+                self.joined.remove(req);
+            }
+        }
+        true
+    }
+}
+
+// ------------------------------------------------------------------ several machines, one app
+
+/// What a router gives requests to. `N` is the app's need, so a port can check it.
+pub struct Outbox<Req, N>(Vec<(Seq, Req)>, PhantomData<N>);
+
+/// A machine's place in an app: running, or done with its footnote.
+pub struct Port<M: BlackboxMachine<(Seq, T)>, T>(Option<M>, Option<M::Footnote>);
+impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
+    /// Put a started machine ([`Ordered::start`], [`Raced::start`]) in place; `out` takes
+    /// what it asked first.
+    pub fn new<R, Req: From<R>, N>(
+        (machine, asks): (M, Vec<(Seq, R)>),
+        out: &mut Outbox<Req, N>,
+    ) -> Self
+    where
+        M: Asker<T, R>,
+        N: Stricter<M::Contract, Out = N>,
+    {
+        out.0.extend(asks.into_iter().map(|(s, r)| (s, r.into())));
+        Port(Some(machine), None)
+    }
+    /// Give the machine an answer; `out` takes what it asks next. `N: Stricter<its need,
+    /// Out = N>` reads: whatever meets the app's need meets this machine's.
+    pub fn give<R, Req: From<R>, N>(&mut self, seq: Seq, t: impl Into<T>, out: &mut Outbox<Req, N>)
+    where
+        M: Asker<T, R>,
+        N: Stricter<M::Contract, Out = N>,
+    {
+        let Some(mut machine) = self.0.take() else {
+            return;
+        };
+        match machine.step((seq, t.into())) {
+            Continue(asks) => {
+                out.0.extend(asks.into_iter().map(|(s, r)| (s, r.into())));
+                self.0 = Some(machine);
+            }
+            Break(()) => self.1 = Some(machine.end()),
+        }
+    }
+    /// The machine's footnote, if it stopped; else it is ended now.
+    pub fn finish(self) -> M::Footnote {
+        match (self.0, self.1) {
+            (Some(machine), _) => machine.end(),
+            (None, Some(footnote)) => footnote,
+            (None, None) => unreachable!("a port holds its machine or its footnote"),
+        }
+    }
+}
+
+/// An app: its ports, and one total `match` from each answer to the ports it is for.
+///
+/// The app's need is at least each port's. With a sum for a port, `Counted` is accepted:
+/// ```
+/// use affine_cat::{execution::*, machines::BlackboxMachine};
+/// use core::ops::ControlFlow::{self, Continue};
+/// use affine_cat::nonblocking::experimental::*;
+/// struct Sum(u32);
+/// impl BlackboxMachine<u32> for Sum {
+///     type Yields = Option<u32>;
+///     type Footnote = u32;
+///     type Contract = Counted;
+///     fn step(&mut self, t: u32) -> ControlFlow<(), Option<u32>> { self.0 += t; Continue(None) }
+///     fn end(self) -> u32 { self.0 }
+///     fn end_boxed(self: Box<Self>) -> u32 { self.0 }
+/// }
+/// struct App(Port<Raced<Sum>, u32>);
+/// impl Wiring for App {
+///     type Req = u32;
+///     type Got = u32;
+///     type Contract = Counted;
+///     type Footnote = u32;
+///     fn route(&mut self, seq: Seq, got: u32, out: &mut Outbox<u32, Counted>) { self.0.give(seq, got, out) }
+///     fn finish(self) -> u32 { self.0.finish() }
+/// }
+/// ```
+/// and `Any` (which would admit repeats, and a sum counts them) is refused:
+/// ```compile_fail,E0271
+/// use affine_cat::{execution::*, machines::BlackboxMachine};
+/// use core::ops::ControlFlow::{self, Continue};
+/// use affine_cat::nonblocking::experimental::*;
+/// struct Sum(u32);
+/// impl BlackboxMachine<u32> for Sum {
+///     type Yields = Option<u32>;
+///     type Footnote = u32;
+///     type Contract = Counted;
+///     fn step(&mut self, t: u32) -> ControlFlow<(), Option<u32>> { self.0 += t; Continue(None) }
+///     fn end(self) -> u32 { self.0 }
+///     fn end_boxed(self: Box<Self>) -> u32 { self.0 }
+/// }
+/// struct App(Port<Raced<Sum>, u32>);
+/// impl Wiring for App {
+///     type Req = u32;
+///     type Got = u32;
+///     type Contract = Any;
+///     type Footnote = u32;
+///     fn route(&mut self, seq: Seq, got: u32, out: &mut Outbox<u32, Any>) { self.0.give(seq, got, out) }
+///     fn finish(self) -> u32 { self.0.finish() }
+/// }
+/// ```
+pub trait Wiring: Sized {
+    /// The protocol's request enum.
+    type Req;
+    /// The protocol's answer enum.
+    type Got;
+    /// What the app needs of its arrivals: as strict as its strictest port (checked at each
+    /// [`Port::give`]).
+    type Contract: Clauses;
+    /// What the app gives when it ends.
+    type Footnote;
+    /// Give the answer to request `seq` to the port it is for: one total `match` on `got`.
+    fn route(&mut self, seq: Seq, got: Self::Got, out: &mut Outbox<Self::Req, Self::Contract>);
+    /// End every port, and gather their footnotes.
+    fn finish(self) -> Self::Footnote;
+}
+/// A wiring as one machine, and what its ports asked first.
+pub struct Wired<W>(W);
+/// Build an app: `build` puts each started machine in its port, and the outbox collects what they ask first.
+pub fn wire<W: Wiring>(
+    build: impl FnOnce(&mut Outbox<W::Req, W::Contract>) -> W,
+) -> (Wired<W>, Vec<(Seq, W::Req)>) {
+    let mut out = Outbox(Vec::new(), PhantomData);
+    let app = build(&mut out);
+    (Wired(app), out.0)
+}
+impl<W: Wiring> BlackboxMachine<(Seq, W::Got)> for Wired<W> {
+    type Yields = Vec<(Seq, W::Req)>;
+    type Footnote = W::Footnote;
+    type Contract = W::Contract;
+    fn step(&mut self, (seq, got): (Seq, W::Got)) -> ControlFlow<(), Vec<(Seq, W::Req)>> {
+        let mut out = Outbox(Vec::new(), PhantomData);
+        self.0.route(seq, got, &mut out);
+        Continue(out.0)
+    }
+    fn end(self) -> W::Footnote {
+        self.0.finish()
+    }
+    fn end_boxed(self: Box<Self>) -> W::Footnote {
+        self.0.finish()
+    }
+}
+
+// ------------------------------------------------------------------ a pipeline, no feedback
+
+/// `xs.map(f)`, where the world computes `f`: up to `window` items in flight at once, answers
+/// in the order of `xs`. It reads `xs` no further ahead than the window.
+pub fn map_async<I, B, Got>(xs: I, bin: B, window: usize) -> MapAsync<I::IntoIter, B, Got>
+where
+    I: core::iter::IntoIterator,
+    B: SinBin<(Seq, I::Item), (Seq, Got)>,
+{
+    assert!(window > 0, "a window of 0 asks nothing");
+    MapAsync {
+        xs: xs.into_iter(),
+        bin,
+        window,
+        asked: 0,
+        answers: Reorder::new(),
+    }
+}
+/// The pipeline [`map_async`] gives: an iterator of answers in the order of the inputs.
+pub struct MapAsync<I, B, Got> {
+    xs: I,
+    bin: B,
+    window: usize,
+    asked: Seq,
+    answers: Reorder<Got>,
+}
+impl<I: core::iter::Iterator, B: SinBin<(Seq, I::Item), (Seq, Got)>, Got> core::iter::Iterator
+    for MapAsync<I, B, Got>
+{
+    type Item = Got;
+    fn next(&mut self) -> Option<Got> {
+        // allow(loop): a pull driver.
+        loop {
+            // allow(loop): fill the window from the input, as far as it goes.
+            while self.answers.slots.len() < self.window {
+                let Some(x) = self.xs.next() else { break };
+                self.bin.start((self.asked, x));
+                self.asked += 1;
+                self.answers.expect();
+            }
+            if let Some(got) = self.answers.take() {
+                return Some(got);
+            }
+            let (seq, got) = self.bin.next()?;
+            self.answers.put(seq, got);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ simulated time
+
+/// A world run on a virtual clock: each request takes the time `latency` says, and answers
+/// arrive in order of finishing (ties by asking order). One seed is one schedule, latencies
+/// included, so a deadline means something in a test. The world answers a request when it
+/// finishes, so one cancelled before then never reaches the world: a cancel here is atomic.
+pub struct Sim<W, Req: Request<W>> {
+    world: W,
+    latency: Latency<Req>,
+    rng: Rng,
+    now: Rc<Cell<u64>>,
+    started: u64,
+    due: std::collections::BinaryHeap<core::cmp::Reverse<(u64, u64)>>,
+    waiting: BTreeMap<u64, (Seq, Req)>,
+}
+type Latency<Req> = Box<dyn FnMut(&Req, &mut Rng) -> u64>;
+/// xorshift64*: the impure side may be as random as it likes, from a seed.
+pub struct Rng(u64);
+impl Rng {
+    /// A generator seeded with `seed`.
+    pub fn new(seed: u64) -> Self {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    /// A number in `0..n`.
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1)
+    }
+}
+impl<W, Req: Request<W>> Sim<W, Req> {
+    /// A simulated world: each request takes `latency(req, rng)` units of virtual time, and runs when it completes.
+    pub fn new(world: W, seed: u64, latency: impl FnMut(&Req, &mut Rng) -> u64 + 'static) -> Self {
+        Sim {
+            world,
+            latency: Box::new(latency),
+            rng: Rng::new(seed),
+            now: Rc::default(),
+            started: 0,
+            due: Default::default(),
+            waiting: BTreeMap::new(),
+        }
+    }
+    /// The virtual clock: the time of the last answer given.
+    pub fn clock(&self) -> Rc<Cell<u64>> {
+        self.now.clone()
+    }
+}
+impl<W, Req: Request<W>> SinBin<(Seq, Req), (Seq, Req::Got)> for Sim<W, Req> {
+    fn start(&mut self, (seq, req): (Seq, Req)) {
+        let at = (self.latency)(&req, &mut self.rng);
+        let id = self.started;
+        self.started += 1;
+        self.due.push(core::cmp::Reverse((self.now.get() + at, id)));
+        self.waiting.insert(id, (seq, req));
+    }
+    fn next(&mut self) -> Option<(Seq, Req::Got)> {
+        // allow(loop): a cancelled request's turn passes.
+        loop {
+            let core::cmp::Reverse((at, id)) = self.due.pop()?;
+            if let Some((seq, req)) = self.waiting.remove(&id) {
+                self.now.set(at);
+                return Some((seq, req.answered_by(&self.world)));
+            }
+        }
+    }
+    fn cancel(&mut self, (seq, _): &(Seq, Req)) -> bool {
+        let id = self
+            .waiting
+            .iter()
+            .find(|(_, (s, _))| s == seq)
+            .map(|(id, _)| *id);
+        id.is_some_and(|id| self.waiting.remove(&id).is_some())
+    }
+}
+
+// ------------------------------------------------------------------ order within a key
+
+/// Logic that needs order within a key and none across keys
+/// (`Per<AnyOrder, ConsistentOrder>`): each key's answers are given in the order that key
+/// asked, while keys run side by side. A slow answer holds back only its own key.
+///
+/// Logic that needs one order across keys is refused (it would need [`Ordered`]):
+/// ```compile_fail,E0277
+/// use affine_cat::{execution::*, machines::BlackboxMachine};
+/// use core::ops::ControlFlow::{self, Continue};
+/// struct Trail(Vec<u32>);
+/// impl BlackboxMachine<(u8, u32)> for Trail {
+///     type Yields = Option<(u8, u32)>;
+///     type Footnote = Vec<u32>;
+///     type Contract = Strict;
+///     fn step(&mut self, (_, t): (u8, u32)) -> ControlFlow<(), Self::Yields> { self.0.push(t); Continue(None) }
+///     fn end(self) -> Vec<u32> { self.0 }
+///     fn end_boxed(self: Box<Self>) -> Vec<u32> { self.0 }
+/// }
+/// let _ = affine_cat::nonblocking::experimental::Keyed::start(Trail(vec![]), [(1u8, 1u32)]);
+/// ```
+pub struct Keyed<M, K, T, R> {
+    logic: M,
+    asked: Seq,
+    owner: BTreeMap<Seq, (K, Seq)>,
+    keys: BTreeMap<K, (Seq, Reorder<T>)>,
+    stopped: bool,
+    _r: PhantomData<fn() -> R>,
+}
+/// What [`Keyed`] gives the logic: each answer once; within a key, in asking order.
+pub type KeyOrder = Per<AnyOrder, ConsistentOrder>;
+impl<M, K: Ord + Clone, T, R> Keyed<M, K, T, R>
+where
+    M: BlackboxMachine<(K, T)>,
+    M::Yields: core::iter::IntoIterator<Item = (K, R)>,
+    <M::Contract as Clauses>::Consistency: OrderMetBy<KeyOrder>,
+{
+    /// The machine, given `first` (its keyed inputs that answer nothing), and what it asks first.
+    pub fn start(
+        logic: M,
+        first: impl core::iter::IntoIterator<Item = (K, T)>,
+    ) -> (Self, Vec<(Seq, R)>) {
+        let mut it = Keyed {
+            logic,
+            asked: 0,
+            owner: BTreeMap::new(),
+            keys: BTreeMap::new(),
+            stopped: false,
+            _r: PhantomData,
+        };
+        let asks = first.into_iter().flat_map(|kt| it.give(kt)).collect();
+        (it, asks)
+    }
+    fn give(&mut self, kt: (K, T)) -> Vec<(Seq, R)> {
+        if self.stopped {
+            return Vec::new();
+        }
+        let more = match self.logic.step(kt) {
+            Continue(more) => more,
+            Break(()) => {
+                self.stopped = true;
+                return Vec::new();
+            }
+        };
+        more.into_iter()
+            .map(|(k, r)| {
+                let (n, buf) = self
+                    .keys
+                    .entry(k.clone())
+                    .or_insert_with(|| (0, Reorder::new()));
+                buf.expect();
+                self.owner.insert(self.asked, (k, *n));
+                *n += 1;
+                self.asked += 1;
+                (self.asked - 1, r)
+            })
+            .collect()
+    }
+}
+impl<M, K: Ord + Clone, T, R> BlackboxMachine<(Seq, T)> for Keyed<M, K, T, R>
+where
+    M: BlackboxMachine<(K, T)>,
+    M::Yields: core::iter::IntoIterator<Item = (K, R)>,
+    <M::Contract as Clauses>::Consistency: OrderMetBy<KeyOrder>,
+{
+    type Yields = Vec<(Seq, R)>;
+    type Footnote = M::Footnote;
+    type Contract = Needs<
+        Idempotent,
+        AnyOrder,
+        <M::Contract as Clauses>::Finiteness,
+        <M::Contract as Clauses>::ExitPolicy,
+    >;
+    fn step(&mut self, (seq, t): (Seq, T)) -> ControlFlow<(), Vec<(Seq, R)>> {
+        let Some((k, n)) = self.owner.remove(&seq) else {
+            return Continue(Vec::new());
+        }; // a repeat
+        let mut asks = Vec::new();
+        let Some((_, buf)) = self.keys.get_mut(&k) else {
+            return Continue(asks);
+        };
+        buf.put(n, t);
+        let ready: Vec<T> = core::iter::from_fn(|| buf.take()).collect();
+        ready
+            .into_iter()
+            .for_each(|t| asks.extend(self.give((k.clone(), t))));
+        if self.stopped {
+            return Break(());
+        }
+        Continue(asks)
+    }
+    fn end(self) -> M::Footnote {
+        self.logic.end()
+    }
+    fn end_boxed(self: Box<Self>) -> M::Footnote {
+        self.logic.end()
+    }
+}
+
+// ------------------------------------------------------------------ logic about the race
+
+/// The recorded run again, from its log: no world, no clock. `Err(i)`: event `i` is not what
+/// this run did there. The logic asked for another request (or another number), asked for
+/// less, or asked for more: it changed since the recording.
+pub fn replay<M, Req, Got, A, H>(
+    log: &[Event<Req, Got>],
+    (logic, asks): (M, A),
+) -> Result<M::Footnote, usize>
+where
+    M: BlackboxMachine<(Seq, Got), Yields = H>,
+    A: Beat<Req>,
+    H: Beat<Req>,
+    Req: PartialEq,
+    Got: Clone,
+{
+    let mut at = 0;
+    let mut logic = logic;
+    let expect = |at: &mut usize, asks: Vec<(Seq, Req, Kind)>| -> Result<(), usize> {
+        asks.into_iter()
+            .try_for_each(|(seq, req, _)| match log.get(*at) {
+                Some(Event::Asked(s, r)) if *s == seq && *r == req => {
+                    *at += 1;
+                    Ok(())
+                }
+                _ => Err(*at),
+            })
+    };
+    expect(&mut at, asks.split().0)?;
+    // allow(loop): a walk over a log, with an early return for divergence.
+    loop {
+        match log.get(at) {
+            None => return Ok(logic.end()),
+            Some(Event::Asked(..)) => return Err(at),
+            Some(Event::Arrived(seq, got)) => {
+                at += 1;
+                match logic.step((*seq, got.clone())) {
+                    Continue(beat) => expect(&mut at, beat.split().0)?,
+                    Break(()) => return Ok(logic.end()),
+                }
+            }
+        }
+    }
+}
+
+/// A machine whose answer depends on which answer came first, said so: answers as they
+/// arrive, as [`Raced`] gives them, but its asks are marked [`Races`], so only [`Recorded`]
+/// runs it. Its need of order is dropped to `AnyOrder`: it accepts every order, and its
+/// answer is a function of the one it got.
+///
+/// Recorded, it runs:
+/// ```
+/// use affine_cat::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+/// use core::ops::ControlFlow::{self, Break, Continue};
+/// use affine_cat::nonblocking::experimental::*;
+/// #[derive(Clone, Debug, PartialEq)] pub struct Ping(pub u32);
+/// protocol! {
+///     #[derive(Clone, Debug, PartialEq)] pub enum Req;
+///     #[derive(Clone, Debug)] pub enum Got;
+///     pub trait World { query Ping(Ping) -> u32 = ping; }
+/// }
+/// struct Echo;
+/// impl World for Echo { fn ping(&self, Ping(n): Ping) -> u32 { n } }
+/// /// Asks two pings, keeps whichever answers first.
+/// struct FirstOf(Option<u32>);
+/// impl BlackboxMachine<Got> for FirstOf {
+///     type Yields = Vec<Req>;
+///     type Footnote = Option<u32>;
+///     type Contract = Strict;
+///     fn step(&mut self, Got::Ping(n): Got) -> ControlFlow<(), Vec<Req>> { self.0 = Some(n); Break(()) }
+///     fn end(self) -> Option<u32> { self.0 }
+///     fn end_boxed(self: Box<Self>) -> Option<u32> { self.0 }
+/// }
+/// fn main() {
+///     let (logic, _) = Racing::start(FirstOf(None), []);
+///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)], vec![]);
+///     let bin = inline(Echo, Pick::Lifo);
+///     let mut log = Log::new();
+///     let first = affine_cat::push_based::ended::<_, (Seq, Got)>(Effects::recorded(bin, asks, &mut log, "the order is the log's").pump_into(logic));
+///     assert_eq!(first, Some(2));
+/// }
+/// ```
+/// Unrecorded, it is refused:
+/// ```compile_fail,E0277
+/// use affine_cat::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+/// use core::ops::ControlFlow::{self, Break, Continue};
+/// use affine_cat::nonblocking::experimental::*;
+/// #[derive(Clone, Debug, PartialEq)] pub struct Ping(pub u32);
+/// protocol! {
+///     #[derive(Clone, Debug, PartialEq)] pub enum Req;
+///     #[derive(Clone, Debug)] pub enum Got;
+///     pub trait World { query Ping(Ping) -> u32 = ping; }
+/// }
+/// struct Echo;
+/// impl World for Echo { fn ping(&self, Ping(n): Ping) -> u32 { n } }
+/// /// Asks two pings, keeps whichever answers first.
+/// struct FirstOf(Option<u32>);
+/// impl BlackboxMachine<Got> for FirstOf {
+///     type Yields = Vec<Req>;
+///     type Footnote = Option<u32>;
+///     type Contract = Strict;
+///     fn step(&mut self, Got::Ping(n): Got) -> ControlFlow<(), Vec<Req>> { self.0 = Some(n); Break(()) }
+///     fn end(self) -> Option<u32> { self.0 }
+///     fn end_boxed(self: Box<Self>) -> Option<u32> { self.0 }
+/// }
+/// fn main() {
+///     let (logic, _) = Racing::start(FirstOf(None), []);
+///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)], vec![]);
+///     let bin = inline(Echo, Pick::Lifo);
+///     let _ = Effects::new(bin, asks).pump_into(logic);
+/// }
+/// ```
+pub struct Racing<M>(Raced<M>);
+fn kinded<R: Kinded>(asks: Vec<(Seq, R)>) -> Asks<R, Races> {
+    Asks::new(
+        asks.into_iter()
+            .map(|(s, r)| (s, r.kind(), r))
+            .map(|(s, k, r)| (s, r, k))
+            .collect(),
+        Vec::new(),
+    )
+}
+impl<M> Racing<M> {
+    /// Its requests are a protocol's: when it stops, what is still in flight is cancelled if
+    /// it is a query, and waited for if it changes the world.
+    pub fn start<T, R: Kinded>(
+        logic: M,
+        first: impl core::iter::IntoIterator<Item = T>,
+    ) -> (Self, Asks<R, Races>)
+    where
+        M: BlackboxMachine<T>,
+        M::Yields: core::iter::IntoIterator<Item = R>,
+    {
+        let (raced, asks) = Raced::start(logic, first);
+        (Racing(raced), kinded(asks))
+    }
+}
+impl<M: BlackboxMachine<T>, T, R: Kinded> BlackboxMachine<(Seq, T)> for Racing<M>
+where
+    M::Yields: core::iter::IntoIterator<Item = R>,
+{
+    type Yields = Asks<R, Races>;
+    type Footnote = M::Footnote;
+    type Contract = Needs<
+        <M::Contract as Clauses>::Idempotence,
+        AnyOrder,
+        <M::Contract as Clauses>::Finiteness,
+        <M::Contract as Clauses>::ExitPolicy,
+    >;
+    fn step(&mut self, t: (Seq, T)) -> ControlFlow<(), Asks<R, Races>> {
+        match self.0.step(t) {
+            Continue(asks) => Continue(kinded(asks)),
+            Break(()) => Break(()),
+        }
+    }
+    fn end(self) -> M::Footnote {
+        self.0.end()
+    }
+    fn end_boxed(self: Box<Self>) -> M::Footnote {
+        self.0.end()
+    }
+}
+
+/// An app of one machine: its answers are the protocol's, converted to the machine's input.
+pub struct Solo<M, T>(M, PhantomData<fn(T)>);
+/// Put a started machine ([`Ordered::start`], [`Raced::start`], [`Keyed::start`]) alone in an
+/// app.
+pub fn solo<M, T, A>((machine, asks): (M, A)) -> (Solo<M, T>, A) {
+    (Solo(machine, PhantomData), asks)
+}
+impl<G: Into<T>, T, M: BlackboxMachine<(Seq, T)>> BlackboxMachine<(Seq, G)> for Solo<M, T> {
+    type Yields = M::Yields;
+    type Footnote = M::Footnote;
+    type Contract = M::Contract;
+    fn step(&mut self, (seq, got): (Seq, G)) -> ControlFlow<(), M::Yields> {
+        self.0.step((seq, got.into()))
+    }
+    fn end(self) -> M::Footnote {
+        self.0.end()
+    }
+    fn end_boxed(self: Box<Self>) -> M::Footnote {
+        self.0.end()
+    }
+}
+
+// ------------------------------------------------------------------ plans: what `plan!` targets
+
+pub use affine_cat_plan::plan;
+
+/// One request's place in a plan instance: where its answer will be filed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Slot(pub u32);
+
+/// A request started with `spawn!`, whose answer is waited on later with `wait!`. Typed by
+/// the request, so its answer's type is known: `<R as Asked<Got>>::Answer`.
+///
+/// Not `Copy`: a handle is the one claim on its answer, so the compiler's move check (on
+/// the plan's shadow) knows when no one can wait for it any more. `first!` uses that: a side
+/// given by value is consumed, and its losers are let go.
+pub struct Handle<R>(Slot, PhantomData<fn() -> R>);
+impl<R> Handle<R> {
+    /// Where its answer is filed.
+    pub fn slot(&self) -> Slot {
+        self.0
+    }
+}
+/// The plan's state is data: a copy of it, with a copy of its `Cx`, resumes the same. Only
+/// that copy may clone a handle; plan code cannot (`Handle` is not `Clone` to it: the shadow
+/// moves it).
+impl<R> Clone for Handle<R> {
+    fn clone(&self) -> Self {
+        Handle(self.0, PhantomData)
+    }
+}
+impl<R> core::fmt::Debug for Handle<R> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Handle({})", self.0 .0)
+    }
+}
+impl<R> PartialEq for Handle<R> {
+    fn eq(&self, o: &Self) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// A request type, and the type of its answer in the protocol's answer enum. Written by
+/// [`protocol!`] for each line; this is what lets an answer's type follow from its question.
+pub trait Asked<Got>: Sized {
+    /// The answer's type.
+    type Answer;
+    /// What its protocol line claims ([`Kind`]).
+    const KIND: Kind;
+    /// What part of the world it touches ([`Res`]).
+    const RES: Res = Res::WORLD;
+    /// Read the answer out of the answer enum. Only ever given the variant of its own line.
+    fn from_got(got: Got) -> Self::Answer;
+}
+
+/// What a plan can wait for: one answer, all of several (in the order they were asked), or
+/// a fold over several ([`Folding`]). `ready` may take answers in: a fold reads them as they
+/// come, and is ready when it stops.
+pub trait Waitable<Req, Got> {
+    /// What waiting gives.
+    type Out;
+    /// Whether it can be taken now; a fold reads what has arrived.
+    fn ready(&mut self, cx: &mut Cx<Req, Got>) -> bool;
+    /// Take it.
+    fn take(self, cx: &mut Cx<Req, Got>) -> Self::Out;
+}
+impl<R: Asked<Got>, Req: Clone, Got> Waitable<Req, Got> for Handle<R> {
+    type Out = R::Answer;
+    fn ready(&mut self, cx: &mut Cx<Req, Got>) -> bool {
+        cx.filed(self.0)
+    }
+    fn take(self, cx: &mut Cx<Req, Got>) -> R::Answer {
+        cx.take::<R>(self.0)
+    }
+}
+impl<R: Asked<Got>, Req: Clone, Got> Waitable<Req, Got> for Vec<Handle<R>> {
+    type Out = Vec<R::Answer>;
+    fn ready(&mut self, cx: &mut Cx<Req, Got>) -> bool {
+        self.iter().all(|h| cx.filed(h.0))
+    }
+    fn take(self, cx: &mut Cx<Req, Got>) -> Vec<R::Answer> {
+        self.into_iter().map(|h| cx.take::<R>(h.0)).collect()
+    }
+}
+
+// ------------------------------------------------------------------ a fold over many answers
+
+/// `each!(xs, |x| Request(..), fold)`: every request started together, and their answers
+/// given to `fold`, a machine over answers, which may stop early. When it stops, what it has
+/// not read is let go ([`Cx::forsake`]: a query is cancelled).
+///
+/// In what order the fold reads is its contract's to say, so the plan stays blind to arrival
+/// order either way. A fold that needs no order (`AnyOrder`) and not the whole of its input
+/// (it accepts a part an arrival chose: `CanExitEarly`, `AnyExit`) reads answers as they
+/// arrive: `any`, `all`, a sum. This is the crate's law for `until_err`: such a consumer
+/// answers rightly for whatever part arrived. Any other fold reads them in the order asked,
+/// and stops after a prefix: `find` gives the first match in asking order.
+///
+/// The fold's state is kept in the plan's state, erased: the `let` names what it answers,
+/// `let found: bool = each!(..)`.
+pub struct Folding<Req, Got, O>(Box<dyn Feed<Req, Got, O>>);
+impl<Req, Got, O> Clone for Folding<Req, Got, O> {
+    fn clone(&self) -> Self {
+        Folding(self.0.clone_box())
+    }
+}
+impl<Req, Got, O> core::fmt::Debug for Folding<Req, Got, O> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.show(f)
+    }
+}
+#[doc(hidden)]
+pub trait Feed<Req, Got, O> {
+    fn feed(&mut self, cx: &mut Cx<Req, Got>) -> bool;
+    fn finish(self: Box<Self>, cx: &mut Cx<Req, Got>) -> O;
+    fn clone_box(&self) -> Box<dyn Feed<Req, Got, O>>;
+    fn show(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result;
+}
+struct FoldOver<R, M> {
+    open: Vec<Handle<R>>,
+    fold: M,
+    stopped: bool,
+    arrival: bool,
+}
+impl<R, M: Clone> Clone for FoldOver<R, M> {
+    fn clone(&self) -> Self {
+        FoldOver {
+            open: self.open.clone(),
+            fold: self.fold.clone(),
+            stopped: self.stopped,
+            arrival: self.arrival,
+        }
+    }
+}
+impl<Req, Got, R, M> Feed<Req, Got, M::Footnote> for FoldOver<R, M>
+where
+    Req: Clone + 'static,
+    Got: 'static,
+    R: Asked<Got> + 'static,
+    M: BlackboxMachine<R::Answer> + Clone + core::fmt::Debug + 'static,
+{
+    fn feed(&mut self, cx: &mut Cx<Req, Got>) -> bool {
+        // allow(loop): read what is filed, in the fold's order, until it stops or must wait.
+        while !self.stopped && !self.open.is_empty() {
+            let next = if self.arrival {
+                self.open
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, h)| cx.arrival(h.slot()).map(|n| (n, i)))
+                    .min()
+                    .map(|(_, i)| i)
+            } else {
+                cx.filed(self.open[0].slot()).then_some(0)
+            };
+            let Some(i) = next else { return false };
+            let h = self.open.remove(i);
+            let answer = cx.take::<R>(h.slot());
+            self.stopped = self.fold.step(answer).is_break();
+        }
+        true
+    }
+    fn finish(self: Box<Self>, cx: &mut Cx<Req, Got>) -> M::Footnote {
+        self.open.iter().for_each(|h| cx.forsake(h.slot()));
+        self.fold.end()
+    }
+    fn clone_box(&self) -> Box<dyn Feed<Req, Got, M::Footnote>> {
+        Box::new(self.clone())
+    }
+    fn show(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{:?} over {} open, in {} order",
+            self.fold,
+            self.open.len(),
+            if self.arrival { "arrival" } else { "asking" }
+        )
+    }
+}
+impl<Req: Clone + 'static, Got: 'static, O> Folding<Req, Got, O> {
+    /// A fold over the answers of `open`, in the order its contract says (see above).
+    pub fn new<R, M>(open: Vec<Handle<R>>, fold: M) -> Self
+    where
+        R: Asked<Got> + 'static,
+        M: BlackboxMachine<R::Answer, Footnote = O> + Clone + core::fmt::Debug + 'static,
+        M::Contract: Clauses,
+        <<M::Contract as Clauses>::Consistency as AfterRekey>::Says: __OrderFree,
+        <<M::Contract as Clauses>::ExitPolicy as Exits>::NeedsWhole: __Set,
+    {
+        let arrival =
+            <<<M::Contract as Clauses>::Consistency as AfterRekey>::Says as __OrderFree>::FREE
+                && !<<<M::Contract as Clauses>::ExitPolicy as Exits>::NeedsWhole as __Set>::SET;
+        Folding(Box::new(FoldOver {
+            open,
+            fold,
+            stopped: false,
+            arrival,
+        }))
+    }
+}
+impl<Req, Got, O> Waitable<Req, Got> for Folding<Req, Got, O> {
+    type Out = O;
+    fn ready(&mut self, cx: &mut Cx<Req, Got>) -> bool {
+        self.0.feed(cx)
+    }
+    fn take(self, cx: &mut Cx<Req, Got>) -> O {
+        self.0.finish(cx)
+    }
+}
+#[doc(hidden)]
+pub trait __OrderFree {
+    const FREE: bool;
+}
+impl __OrderFree for AnyOrder {
+    const FREE: bool = true;
+}
+impl __OrderFree for ConsistentOrder {
+    const FREE: bool = false;
+}
+impl __OrderFree for Refused {
+    const FREE: bool = false;
+}
+#[doc(hidden)]
+pub trait __Set {
+    const SET: bool;
+}
+impl __Set for lattice::Yes {
+    const SET: bool = true;
+}
+impl __Set for lattice::No {
+    const SET: bool = false;
+}
+
+/// Is any answer `true` of `pred`? Reads as answers arrive, and stops at the first that is.
+pub fn any<A, F: Fn(&A) -> bool + Clone>(pred: F) -> AnyOf<F> {
+    AnyOf(pred, false)
+}
+/// Are all answers `true` of `pred`? Reads as answers arrive, and stops at the first that is
+/// not.
+pub fn all<A, F: Fn(&A) -> bool + Clone>(pred: F) -> AllOf<F> {
+    AllOf(pred, true)
+}
+/// The first answer, in the order asked, that `pred` is `true` of. Reads in asking order, so
+/// it waits for the answers before the match.
+pub fn find<A, F: Fn(&A) -> bool + Clone>(pred: F) -> FindOf<F, A> {
+    FindOf(pred, None)
+}
+#[derive(Clone)]
+/// The fold [`any`] gives.
+pub struct AnyOf<F>(F, bool);
+#[derive(Clone)]
+/// The fold [`all`] gives.
+pub struct AllOf<F>(F, bool);
+#[derive(Clone)]
+/// The fold [`find`] gives.
+pub struct FindOf<F, A>(F, Option<A>);
+impl<F> core::fmt::Debug for AnyOf<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "any(..) = {}", self.1)
+    }
+}
+impl<F> core::fmt::Debug for AllOf<F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "all(..) = {}", self.1)
+    }
+}
+impl<F, A: core::fmt::Debug> core::fmt::Debug for FindOf<F, A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "find(..) = {:?}", self.1)
+    }
+}
+/// May stop early, reads in no order, repeats change nothing.
+type Searching = Needs<Idempotent, AnyOrder, AnyEnding, CanExitEarly>;
+impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for AnyOf<F> {
+    type Yields = ();
+    type Footnote = bool;
+    type Contract = Searching;
+    fn step(&mut self, a: A) -> ControlFlow<(), ()> {
+        self.1 = (self.0)(&a);
+        if self.1 {
+            Break(())
+        } else {
+            Continue(())
+        }
+    }
+    fn end(self) -> bool {
+        self.1
+    }
+    fn end_boxed(self: Box<Self>) -> bool {
+        self.1
+    }
+}
+impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for AllOf<F> {
+    type Yields = ();
+    type Footnote = bool;
+    type Contract = Searching;
+    fn step(&mut self, a: A) -> ControlFlow<(), ()> {
+        self.1 = (self.0)(&a);
+        if self.1 {
+            Continue(())
+        } else {
+            Break(())
+        }
+    }
+    fn end(self) -> bool {
+        self.1
+    }
+    fn end_boxed(self: Box<Self>) -> bool {
+        self.1
+    }
+}
+impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
+    type Yields = ();
+    type Footnote = Option<A>;
+    /// Which match is first depends on the order: it reads in the order asked.
+    type Contract = Needs<RepeatsMatter, ConsistentOrder, AnyEnding, CanExitEarly>;
+    fn step(&mut self, a: A) -> ControlFlow<(), ()> {
+        if (self.0)(&a) {
+            self.1 = Some(a);
+            Break(())
+        } else {
+            Continue(())
+        }
+    }
+    fn end(self) -> Option<A> {
+        self.1
+    }
+    fn end_boxed(self: Box<Self>) -> Option<A> {
+        self.1
+    }
+}
+
+/// One side of `first!`: a handle, or several. The side that wins gives its answer; a
+/// collection drops the winner, so what is left can race again.
+///
+/// A side given by value is consumed, as `select!` drops a future given by value: what is
+/// left of it is let go ([`Cx::forsake`]), so a losing query is cancelled and stops holding
+/// back the next command. A side given as `&mut side` is kept. Which handles are dead is the
+/// compiler's move check, on the plan as written against handles that cannot be copied:
+/// waiting on a consumed side is refused,
+/// ```compile_fail,E0382
+/// use affine_cat::nonblocking::experimental::*;
+/// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
+/// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
+/// protocol! {
+///     #[derive(Clone, Debug)] pub enum Req;
+///     #[derive(Clone, Debug)] pub enum Got;
+///     pub trait World { query A(A) -> u32 = a; query B(B) -> u32 = b; }
+/// }
+/// plan! {
+///     pub fn p(n: u32) -> u32 in Req, Got {
+///         let a: Handle<A> = spawn!(A(n));
+///         let b: Handle<B> = spawn!(B(n));
+///         let _ = first!(a, b);
+///         let late = wait!(b); // `&mut b` above keeps it
+///         late
+///     }
+/// }
+/// fn main() {}
+/// ```
+/// and so is keeping a copy to wait on later:
+/// ```compile_fail,E0599
+/// use affine_cat::nonblocking::experimental::*;
+/// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
+/// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
+/// protocol! {
+///     #[derive(Clone, Debug)] pub enum Req;
+///     #[derive(Clone, Debug)] pub enum Got;
+///     pub trait World { query A(A) -> u32 = a; query B(B) -> u32 = b; }
+/// }
+/// plan! {
+///     pub fn p(n: u32) -> u32 in Req, Got {
+///         let a: Handle<A> = spawn!(A(n));
+///         let b: Handle<B> = spawn!(B(n));
+///         let spare: Handle<B> = b.clone();
+///         let _ = first!(a, b);
+///         let late = wait!(spare);
+///         late
+///     }
+/// }
+/// fn main() {}
+/// ```
+pub trait Racer<Req, Got> {
+    /// What the side gives when it wins.
+    type Won;
+    /// The slots of this side's requests.
+    fn slots(&self, out: &mut Vec<Slot>);
+    /// This side won with the answer in `slot`: take it.
+    fn win(&mut self, slot: Slot, cx: &mut Cx<Req, Got>) -> Self::Won;
+    /// A side given to `first!` by value, after the race: no one can wait for what is left.
+    fn forsake(self, cx: &mut Cx<Req, Got>)
+    where
+        Self: Sized,
+        Req: Clone,
+    {
+        let mut s = Vec::new();
+        self.slots(&mut s);
+        s.into_iter().for_each(|s| cx.forsake(s));
+    }
+}
+impl<R: Asked<Got>, Req: Clone, Got> Racer<Req, Got> for Handle<R> {
+    type Won = R::Answer;
+    fn slots(&self, out: &mut Vec<Slot>) {
+        out.push(self.0)
+    }
+    fn win(&mut self, slot: Slot, cx: &mut Cx<Req, Got>) -> R::Answer {
+        cx.take::<R>(slot)
+    }
+}
+/// A side lent with `&mut`: it races, and is kept.
+impl<T: Racer<Req, Got>, Req, Got> Racer<Req, Got> for &mut T {
+    type Won = T::Won;
+    fn slots(&self, out: &mut Vec<Slot>) {
+        (**self).slots(out)
+    }
+    fn win(&mut self, slot: Slot, cx: &mut Cx<Req, Got>) -> T::Won {
+        (**self).win(slot, cx)
+    }
+    fn forsake(self, _: &mut Cx<Req, Got>)
+    where
+        Self: Sized,
+        Req: Clone,
+    {
+    }
+}
+impl<R: Asked<Got>, Req: Clone, Got> Racer<Req, Got> for Vec<Handle<R>> {
+    type Won = R::Answer;
+    fn slots(&self, out: &mut Vec<Slot>) {
+        out.extend(self.iter().map(Handle::slot))
+    }
+    fn win(&mut self, slot: Slot, cx: &mut Cx<Req, Got>) -> R::Answer {
+        self.retain(|h| h.0 != slot);
+        cx.take::<R>(slot)
+    }
+}
+/// What `first!(a, b)` gives: the answer of whichever side came first. A sum, matched whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Either<L, R> {
+    /// The first side came first.
+    Left(L),
+    /// The second side came first.
+    Right(R),
+}
+
+/// One place a plan can wait, and where it can go from there: the plan's graph, known
+/// before it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepInfo {
+    /// The block the plan waits in.
+    pub id: u32,
+    /// What it waits for, in the words of its source.
+    pub label: &'static str,
+    /// The places it can wait next.
+    pub next: &'static [u32],
+    /// Whether the plan can finish from here.
+    pub may_finish: bool,
+}
+/// A plan's graph in Graphviz form.
+pub fn dot(name: &str, steps: &[StepInfo]) -> String {
+    let mut s = format!("digraph {name} {{\n");
+    // allow(loop): a printer
+    for st in steps {
+        s.push_str(&format!(
+            "  s{} [label=\"{}\"];\n",
+            st.id,
+            st.label.replace('"', "'")
+        ));
+        st.next
+            .iter()
+            .for_each(|n| s.push_str(&format!("  s{} -> s{n};\n", st.id)));
+        if st.may_finish {
+            s.push_str(&format!("  s{} -> done;\n", st.id));
+        }
+    }
+    s.push_str("}\n");
+    s
+}
+
+/// A plan instance's ledger: what it asked, what it awaits, what was filed for it, what it let
+/// go. App state, not the world's: plain data, copied and resumed with the plan's own state.
+/// What the world has in hand is the loop's and the bin's, and a plan never reads it.
+#[derive(Clone, Debug)]
+pub struct Cx<Req, Got> {
+    next: u32,
+    out: Vec<(Slot, Req, Kind)>,
+    held: VecDeque<(Slot, Req, Kind)>, // asked, not yet started: behind a command, or a command
+    /// Started and not answered: what the plan awaits (the world's own table of what it has
+    /// in hand is the loop's, `Flights`).
+    awaiting: BTreeMap<Slot, Kind>,
+    /// The resource each request touches.
+    res: BTreeMap<Slot, Res>,
+    /// The command running on each resource.
+    commands: BTreeMap<Res, Slot>,
+    pending: BTreeMap<Slot, Req>,
+    filed: BTreeMap<Slot, (u64, Got)>,
+    spent: std::collections::BTreeSet<Slot>,
+    /// Let go, and still running: its answer is not kept.
+    unwanted: std::collections::BTreeSet<Slot>,
+    /// Let go while in flight, and a query: for the loop to cancel.
+    cancel: Vec<Slot>,
+    arrivals: u64,
+}
+impl<Req, Got> Default for Cx<Req, Got> {
+    fn default() -> Self {
+        Cx {
+            next: 0,
+            out: Vec::new(),
+            held: VecDeque::new(),
+            awaiting: Default::default(),
+            res: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            filed: BTreeMap::new(),
+            spent: Default::default(),
+            unwanted: Default::default(),
+            cancel: Vec::new(),
+            arrivals: 0,
+        }
+    }
+}
+impl<Req: Clone, Got> Cx<Req, Got> {
+    /// Start a request; its answer is filed under the handle's slot.
+    pub fn spawn<R: Into<Req> + Asked<Got>>(&mut self, r: R) -> Handle<R> {
+        let slot = Slot(self.next);
+        self.next += 1;
+        let req = r.into();
+        self.pending.insert(slot, req.clone());
+        self.res.insert(slot, R::RES);
+        self.held.push_back((slot, req, R::KIND));
+        self.release();
+        Handle(slot, PhantomData)
+    }
+    /// Start what may start, resource by resource, in program order within each: `query` and
+    /// `commute` requests, up to the resource's next command; a command, once nothing asked
+    /// before it on its resource is still running or waiting; nothing on a resource while a
+    /// command runs on it. Other resources go on.
+    fn release(&mut self) {
+        let res_of = |s: &Slot, m: &BTreeMap<Slot, Res>| m.get(s).copied().unwrap_or(Res::WORLD);
+        // Resources with something earlier still held; with a command earlier still held or
+        // just started; with something started in this pass.
+        let (mut waiting, mut waiting_command, mut started) = (
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+            std::collections::BTreeSet::new(),
+        );
+        let mut start = Vec::new();
+        self.held
+            .iter()
+            .enumerate()
+            .for_each(|(i, (slot, _, kind))| {
+                let r = res_of(slot, &self.res);
+                let busy = self.commands.contains_key(&r);
+                let go = match kind {
+                    Kind::Command => {
+                        !busy
+                            && !waiting.contains(&r)
+                            && !started.contains(&r)
+                            && !self.awaiting.keys().any(|f| res_of(f, &self.res) == r)
+                    }
+                    _ => !busy && !waiting_command.contains(&r),
+                };
+                if go && *kind == Kind::Command {
+                    // Once started, it is running: nothing after it on `r` starts in this pass.
+                    waiting_command.insert(r);
+                }
+                if go {
+                    started.insert(r);
+                    start.push(i);
+                } else {
+                    waiting.insert(r);
+                    if *kind == Kind::Command {
+                        waiting_command.insert(r);
+                    }
+                }
+            });
+        start
+            .into_iter()
+            .rev()
+            .filter_map(|i| self.held.remove(i))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .for_each(|(slot, req, kind)| {
+                self.awaiting.insert(slot, kind);
+                if kind == Kind::Command {
+                    self.commands.insert(res_of(&slot, &self.res), slot);
+                }
+                self.out.push((slot, req, kind));
+            });
+    }
+    /// File an answer. A second answer for a slot, or one for a slot never asked, is dropped.
+    pub fn file(&mut self, slot: Slot, got: Got) {
+        if self.awaiting.remove(&slot).is_some() {
+            self.pending.remove(&slot);
+            self.commands.retain(|_, s| *s != slot);
+            self.arrivals += 1;
+            if !self.unwanted.remove(&slot) {
+                self.filed.insert(slot, (self.arrivals, got));
+            }
+            self.release();
+        }
+    }
+    /// Let a request go: no one will take its answer. A query is dropped (never sent, or
+    /// cancelled), so it no longer holds back a command. What changes the world still runs,
+    /// and still holds back the next command: program order is about the world, not about
+    /// who reads the answer.
+    pub fn forsake(&mut self, slot: Slot) {
+        if !self.spent.insert(slot) {
+            return;
+        }
+        self.filed.remove(&slot);
+        let kind = self
+            .held
+            .iter()
+            .chain(&self.out)
+            .find(|(s, _, _)| *s == slot)
+            .map(|(_, _, k)| *k)
+            .or_else(|| self.awaiting.get(&slot).copied());
+        match kind {
+            Some(Kind::Query) => {
+                let sent = !self.out.iter().any(|(s, _, _)| *s == slot);
+                self.held.retain(|(s, _, _)| *s != slot);
+                self.out.retain(|(s, _, _)| *s != slot);
+                self.pending.remove(&slot);
+                if self.awaiting.remove(&slot).is_some() && sent {
+                    self.cancel.push(slot);
+                }
+                self.release();
+            }
+            Some(_) => {
+                self.unwanted.insert(slot);
+            }
+            None => {}
+        }
+    }
+    /// Queries let go while in flight, since the last call: the loop cancels them.
+    pub fn cancelled(&mut self) -> Vec<Slot> {
+        core::mem::take(&mut self.cancel)
+    }
+    /// Whether an answer is filed under `slot`.
+    pub fn filed(&self, slot: Slot) -> bool {
+        self.filed.contains_key(&slot)
+    }
+    /// When the answer filed under `slot` arrived, counted in this instance's arrivals.
+    pub fn arrival(&self, slot: Slot) -> Option<u64> {
+        self.filed.get(&slot).map(|(n, _)| *n)
+    }
+    /// The answer filed under `slot`, as the answer to `R`.
+    pub fn take<R: Asked<Got>>(&mut self, slot: Slot) -> R::Answer {
+        let (_, got) = self
+            .filed
+            .remove(&slot)
+            .expect("a wait resumed before its answer was filed");
+        self.spent.insert(slot);
+        R::from_got(got)
+    }
+    /// Of `slots`, the one whose answer arrived first and has not been taken.
+    pub fn first_of(&self, slots: &[Slot]) -> Option<Slot> {
+        slots
+            .iter()
+            .filter_map(|s| self.filed.get(s).map(|(n, _)| (*n, *s)))
+            .min()
+            .map(|(_, s)| s)
+    }
+    /// The requests started since the last call, with their kinds.
+    pub fn requests(&mut self) -> Vec<(Slot, Req, Kind)> {
+        core::mem::take(&mut self.out)
+    }
+    /// The instance has finished, and no one can take its answers: every open request is let
+    /// go ([`Cx::forsake`]).
+    pub fn abandon(&mut self) {
+        let open: Vec<Slot> = (0..self.next)
+            .map(Slot)
+            .filter(|s| !self.spent.contains(s))
+            .collect();
+        open.into_iter().for_each(|s| self.forsake(s));
+    }
+    /// Asked and not yet started.
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+    /// What this instance asked and has not been answered: what it owes if it stalls.
+    pub fn waiting_on(&self) -> Vec<Req> {
+        self.pending.values().cloned().collect()
+    }
+}
+
+/// A plan's state, as generated by [`plan!`]: it runs until it finishes or waits.
+pub trait Plan: Sized {
+    /// The protocol's request enum.
+    type Req: Clone;
+    /// The protocol's answer enum.
+    type Got;
+    /// What the plan answers.
+    type Out;
+    /// What the plan needs of the order of arrivals: nothing ([`Any`]). A plan that races
+    /// accepts every order too; what it needs instead is a log ([`Races`]).
+    type Contract: Clauses;
+    /// [`Races`] if the plan, or a plan it calls, uses `first!`; else [`Blind`].
+    type Races;
+    /// Run until the plan finishes (`Some`) or waits (`None`).
+    fn run(&mut self, cx: &mut Cx<Self::Req, Self::Got>) -> Option<Self::Out>;
+    /// Where the plan is, in the words of its source: `charge = ask!(Charge), line 12`.
+    fn at(&self) -> String;
+    /// Every place the plan can wait, and what can follow each.
+    fn steps() -> &'static [StepInfo];
+}
+#[doc(hidden)]
+pub type __PlanContract = Any;
+#[doc(hidden)]
+pub trait __RaceOr<B> {
+    type Out;
+}
+impl __RaceOr<Blind> for Blind {
+    type Out = Blind;
+}
+impl __RaceOr<Races> for Blind {
+    type Out = Races;
+}
+impl<B> __RaceOr<B> for Races {
+    type Out = Races;
+}
+#[doc(hidden)]
+pub type __Either<A, B> = <A as __RaceOr<B>>::Out;
+#[doc(hidden)]
+pub type __Meet<A, B> = crate::execution::lattice::NeedMeet<A, B>;
+#[doc(hidden)]
+pub fn __never<T>() -> T {
+    unreachable!("the shadow of a plan is only type-checked")
+}
+/// What a plan's `direct` form calls at each wait.
+#[doc(hidden)]
+pub mod __direct {
+    use super::{Cx, Either, Racer, Slot, Waitable};
+    use std::vec::Vec;
+    pub type Pump<'p, Req, Got> = &'p mut dyn FnMut(&mut Cx<Req, Got>) -> bool;
+    pub fn wait<W: Waitable<Req, Got>, Req: Clone, Got>(
+        mut w: W,
+        cx: &mut Cx<Req, Got>,
+        pump: Pump<'_, Req, Got>,
+    ) -> W::Out {
+        // allow(loop): a blocking wait, the direct style this form exists to be.
+        while !w.ready(cx) {
+            assert!(pump(cx), "a wait whose answer never comes");
+        }
+        w.take(cx)
+    }
+    pub fn first<A: Racer<Req, Got>, B: Racer<Req, Got>, Req: Clone, Got>(
+        mut a: A,
+        mut b: B,
+        cx: &mut Cx<Req, Got>,
+        pump: Pump<'_, Req, Got>,
+    ) -> Either<A::Won, B::Won> {
+        let slots = |a: &A, b: &B| {
+            let mut s: Vec<Slot> = Vec::new();
+            a.slots(&mut s);
+            b.slots(&mut s);
+            s
+        };
+        // allow(loop): as `wait`.
+        let won = loop {
+            match cx.first_of(&slots(&a, &b)) {
+                Some(w) => break w,
+                None => assert!(pump(cx), "a race no answer comes to"),
+            }
+        };
+        let mut sa = Vec::new();
+        a.slots(&mut sa);
+        let w = if sa.contains(&won) {
+            Either::Left(a.win(won, cx))
+        } else {
+            Either::Right(b.win(won, cx))
+        };
+        a.forsake(cx);
+        b.forsake(cx);
+        w
+    }
+}
+
+/// Run a plan in direct style (its generated `direct`), against a bin: each wait pumps the
+/// bin until its answer is filed. Returns the answer and every request, in the order started.
+/// It numbers, starts, cancels and drains as [`Effects`] over [`Plans`] does, so on the same
+/// deterministic bin a plan's state machine and its direct form must agree: on the answer,
+/// and on every request the world sees. That is the macro's correctness, checked per plan.
+pub fn direct<B, Req: Clone, Got, Out>(
+    mut bin: B,
+    body: impl FnOnce(&mut Cx<Req, Got>, __direct::Pump<'_, Req, Got>) -> Out,
+) -> (Out, Vec<Req>)
+where
+    B: SinBin<(Seq, Req), (Seq, Got)>,
+{
+    let mut cx = Cx::default();
+    let (mut asked, mut next, mut flying) = (Vec::new(), 0, BTreeMap::<Seq, (Slot, Req)>::new());
+    let mut pump = |cx: &mut Cx<Req, Got>| -> bool {
+        let gone = cx.cancelled();
+        let ids: Vec<Seq> = flying
+            .iter()
+            .filter(|(_, (s, _))| gone.contains(s))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter().for_each(|id| {
+            if let Some((_, req)) = flying.remove(&id) {
+                bin.cancel(&(id, req));
+            }
+        });
+        cx.requests().into_iter().for_each(|(slot, req, _)| {
+            asked.push(req.clone());
+            flying.insert(next, (slot, req.clone()));
+            bin.start((next, req));
+            next += 1;
+        });
+        if flying.is_empty() {
+            return false;
+        }
+        let Some((id, got)) = bin.next() else {
+            return false;
+        };
+        if let Some((slot, _)) = flying.remove(&id) {
+            cx.file(slot, got);
+        }
+        true
+    };
+    let out = body(&mut cx, &mut pump);
+    cx.abandon();
+    // allow(loop): the drain after the plan finishes, as the loop's.
+    while pump(&mut cx) {}
+    (out, asked)
+}
+
+/// One plan instance as the loop runs it (over [`Plans`], recorded): its answer, if it
+/// finished, and every request in the order started. The other half of [`direct`].
+pub fn traced<P, B>(plan: P, bin: B) -> (Option<P::Out>, Vec<P::Req>)
+where
+    P: Plan<Contract = Any>,
+    P::Got: Clone,
+    B: SinBin<(Seq, P::Req), (Seq, P::Got)>,
+{
+    let mut log = Vec::new();
+    let (plans, asks) = Plans::start([((), plan)]);
+    let ended =
+        match Effects::recorded(bin, asks, &mut log, "one instance, traced").pump_into(plans) {
+            Continue(sink) => sink.end(),
+            Break(footnote) => footnote,
+        };
+    let asked = log
+        .into_iter()
+        .filter_map(|e| {
+            if let Event::Asked(_, r) = e {
+                Some(r)
+            } else {
+                None
+            }
+        })
+        .collect();
+    (ended.into_values().next().and_then(Result::ok), asked)
+}
+
+/// The world a plan's shadow is type-checked in: the same names, and a [`Handle`] that is
+/// neither `Copy` nor `Clone`. So the compiler's move check on the plan as written is the
+/// analysis that says when a handle is dead: after `first!` takes it by value, no code can
+/// wait for it.
+#[doc(hidden)]
+pub mod __shadow {
+    use super::{Asked, Either};
+    use core::marker::PhantomData;
+    use std::vec::Vec;
+    pub struct Handle<R>(PhantomData<fn() -> R>);
+    impl<R> Handle<R> {
+        pub fn slot(&self) -> super::Slot {
+            super::__never()
+        }
+    }
+    impl<R> core::fmt::Debug for Handle<R> {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("Handle")
+        }
+    }
+    pub struct Cx<Req, Got>(PhantomData<fn() -> (Req, Got)>);
+    impl<Req, Got> Cx<Req, Got> {
+        pub fn spawn<R: Into<Req> + Asked<Got>>(&mut self, _: R) -> Handle<R> {
+            Handle(PhantomData)
+        }
+    }
+    pub trait Wait<Got> {
+        type Out;
+    }
+    impl<R: Asked<Got>, Got> Wait<Got> for Handle<R> {
+        type Out = R::Answer;
+    }
+    impl<R: Asked<Got>, Got> Wait<Got> for Vec<Handle<R>> {
+        type Out = Vec<R::Answer>;
+    }
+    pub trait Race<Got> {
+        type Won;
+    }
+    impl<R: Asked<Got>, Got> Race<Got> for Handle<R> {
+        type Won = R::Answer;
+    }
+    impl<R: Asked<Got>, Got> Race<Got> for Vec<Handle<R>> {
+        type Won = R::Answer;
+    }
+    impl<T: Race<Got>, Got> Race<Got> for &mut T {
+        type Won = T::Won;
+    }
+    /// `each!(.., fold)`: the fold must read the requests' answers, and answer what the `let`
+    /// says.
+    type Ghost<T> = PhantomData<fn() -> T>;
+    pub struct Folding<Req, Got, O>(Ghost<Req>, Ghost<Got>, Ghost<O>);
+    impl<Req, Got, O> Folding<Req, Got, O> {
+        pub fn new<R: Asked<Got>, M: super::BlackboxMachine<R::Answer, Footnote = O>>(
+            _: Vec<Handle<R>>,
+            _: M,
+        ) -> Self {
+            Folding(PhantomData, PhantomData, PhantomData)
+        }
+    }
+    impl<Req, Got, O> Wait<Got> for Folding<Req, Got, O> {
+        type Out = O;
+    }
+    pub fn wait<W: Wait<Got>, Req, Got>(_: W, _: &Cx<Req, Got>) -> W::Out {
+        super::__never()
+    }
+    /// A side by value is consumed; `&mut side` is kept, to race again.
+    pub fn first<A: Race<Got>, B: Race<Got>, Req, Got>(
+        _: A,
+        _: B,
+        _: &Cx<Req, Got>,
+    ) -> Either<A::Won, B::Won> {
+        super::__never()
+    }
+}
+
+/// A plan that has not finished: its state, and the requests it is still waiting on.
+#[derive(Clone, Debug)]
+pub struct Stalled<P, Req> {
+    /// Where it stopped, in the words of its source.
+    pub at: String,
+    /// Its state, as it stopped: data, which can be printed or resumed.
+    pub state: P,
+    /// The requests it asked and was not answered: what it is owed.
+    pub waiting_on: Vec<Req>,
+}
+
+type Instance<P> = (P, Cx<<P as Plan>::Req, <P as Plan>::Got>);
+/// Many instances of a plan, keyed, as one machine for the loop. When an instance finishes,
+/// what it asked and no one can take is orphaned. Its queries are dropped: never sent if not
+/// yet sent, cancelled at the bin if in flight. Its `commute` and command requests still run,
+/// in program order, even those still held behind a command; their answers are not given.
+/// A plan that has not finished lets go of what it can no longer wait for: the losers of a
+/// `first!` that took them by value ([`Racer`]). A plan that races (`first!`) needs the order
+/// the answers came in, which only a recorded run gives:
+/// ```compile_fail,E0277
+/// use affine_cat::push_based::Faucet;
+/// use affine_cat::nonblocking::experimental::*;
+/// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
+/// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
+/// protocol! {
+///     #[derive(Clone, Debug)] pub enum Req;
+///     #[derive(Clone, Debug)] pub enum Got;
+///     pub trait World { query A(A) -> u32 = a; query B(B) -> u32 = b; }
+/// }
+/// struct Echo;
+/// impl World for Echo { fn a(&self, A(n): A) -> u32 { n } fn b(&self, B(n): B) -> u32 { n } }
+/// plan! {
+///     pub fn first(n: u32) -> bool in Req, Got {
+///         let a: Handle<A> = spawn!(A(n));
+///         let b: Handle<B> = spawn!(B(n));
+///         match first!(a, b) { Either::Left(_) => true, Either::Right(_) => false }
+///     }
+/// }
+/// fn main() {
+///     let (plans, asks) = Plans::start([(0, first::start(1))]);
+///     let _ = Effects::new(inline(Echo, Pick::Fifo), asks).pump_into(plans); // run it `Recorded`
+/// }
+/// ```
+///
+/// (A plan's module reads the items around it with `use super::*`, so `plan!` goes at module
+/// level, not inside a function.)
+pub struct Plans<K, P: Plan> {
+    live: BTreeMap<K, Instance<P>>,
+    /// Finished instances with requests still held behind a command.
+    draining: BTreeMap<K, Cx<P::Req, P::Got>>,
+    done: BTreeMap<K, P::Out>,
+    owner: BTreeMap<Seq, (K, Slot)>,
+    next: Seq,
+}
+impl<K: Ord + Clone, P: Plan> Plans<K, P> {
+    /// Start every instance; what they ask first.
+    pub fn start(
+        instances: impl core::iter::IntoIterator<Item = (K, P)>,
+    ) -> (Self, Asks<P::Req, P::Races>) {
+        let mut it = Plans {
+            live: BTreeMap::new(),
+            draining: BTreeMap::new(),
+            done: BTreeMap::new(),
+            owner: BTreeMap::new(),
+            next: 0,
+        };
+        let mut asks = Asks::new(Vec::new(), Vec::new());
+        instances.into_iter().for_each(|(k, p)| {
+            it.live.insert(k.clone(), (p, Cx::default()));
+            it.advance(k, &mut asks);
+        });
+        (it, asks)
+    }
+    fn advance(&mut self, k: K, asks: &mut Asks<P::Req, P::Races>) {
+        let Some((plan, cx)) = self.live.get_mut(&k) else {
+            return;
+        };
+        let out = plan.run(cx);
+        let Some(out) = out else {
+            Self::emit(&mut self.owner, &mut self.next, &k, cx, asks);
+            return;
+        };
+        let Some((_, mut cx)) = self.live.remove(&k) else {
+            return;
+        };
+        cx.abandon();
+        Self::emit(&mut self.owner, &mut self.next, &k, &mut cx, asks);
+        if cx.held() > 0 {
+            self.draining.insert(k.clone(), cx);
+        }
+        self.done.insert(k, out);
+    }
+    /// What an instance started since the last step, and the queries it let go in flight.
+    fn emit(
+        owner: &mut BTreeMap<Seq, (K, Slot)>,
+        next: &mut Seq,
+        k: &K,
+        cx: &mut Cx<P::Req, P::Got>,
+        asks: &mut Asks<P::Req, P::Races>,
+    ) {
+        let gone = cx.cancelled();
+        let seqs: Vec<Seq> = owner
+            .iter()
+            .filter(|(_, (o, s))| o == k && gone.contains(s))
+            .map(|(q, _)| *q)
+            .collect();
+        seqs.iter().for_each(|q| {
+            owner.remove(q);
+        });
+        asks.orphans.extend(seqs);
+        cx.requests().into_iter().for_each(|(slot, req, kind)| {
+            owner.insert(*next, (k.clone(), slot));
+            asks.start.push((*next, req, kind));
+            *next += 1;
+        });
+    }
+}
+impl<K: Ord + Clone, P: Plan> BlackboxMachine<(Seq, P::Got)> for Plans<K, P> {
+    type Yields = Asks<P::Req, P::Races>;
+    type Footnote = BTreeMap<K, Result<P::Out, Stalled<P, P::Req>>>;
+    type Contract = P::Contract;
+    fn step(&mut self, (seq, got): (Seq, P::Got)) -> ControlFlow<(), Self::Yields> {
+        let mut asks = Asks::new(Vec::new(), Vec::new());
+        let Some((k, slot)) = self.owner.remove(&seq) else {
+            return Continue(asks);
+        };
+        if let Some(cx) = self.draining.get_mut(&k) {
+            cx.file(slot, got);
+            Self::emit(&mut self.owner, &mut self.next, &k, cx, &mut asks);
+            if cx.held() == 0 {
+                self.draining.remove(&k);
+            }
+        } else if let Some((_, cx)) = self.live.get_mut(&k) {
+            cx.file(slot, got);
+            self.advance(k, &mut asks);
+        }
+        // Every instance has finished and started all it asked for: stop. The loop cancels the
+        // queries still in flight and waits for the rest. Not in a step that starts something:
+        // a stop carries no requests.
+        if self.live.is_empty() && self.draining.is_empty() && asks.start.is_empty() {
+            Break(())
+        } else {
+            Continue(asks)
+        }
+    }
+    fn end(self) -> Self::Footnote {
+        let stalled = self.live.into_iter().map(|(k, (state, cx))| {
+            (
+                k,
+                Err(Stalled {
+                    at: state.at(),
+                    waiting_on: cx.waiting_on(),
+                    state,
+                }),
+            )
+        });
+        self.done
+            .into_iter()
+            .map(|(k, o)| (k, Ok(o)))
+            .chain(stalled)
+            .collect()
+    }
+    fn end_boxed(self: Box<Self>) -> Self::Footnote {
+        (*self).end()
+    }
+}

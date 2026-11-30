@@ -1,0 +1,22 @@
+[package]
+name = "affine-cat-derive"
+version = "0.3.0"
+edition = "2021"
+license = "MPL-2.0"
+description = "Derive macros for affine-cat: #[derive(Recursive)] and friends."
+repository = "https://github.com/Lambda-Logan/affine_cat"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+# A range, not a caret requirement: the two crates are mutually dependent
+# (this one uses `cata::{run, Recursor}` at compile time; the main crate
+# dev-depends on this one), and new versions of both cannot enter the
+# registry if each requires the other's new version. The range lets this
+# crate publish first against an affine-cat already in the registry. Tighten
+# it if a release changes the `Recursor` surface.
+affine-cat = { path = "..", version = ">=0.1, <0.4" }

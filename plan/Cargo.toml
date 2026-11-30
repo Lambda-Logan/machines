@@ -1,0 +1,17 @@
+[package]
+name = "affine-cat-plan"
+version = "0.3.0"
+edition = "2021"
+license = "MPL-2.0"
+# `proc_macro::Span::line`, for the labels of the places a plan waits.
+rust-version = "1.88"
+description = "The `plan!` macro of affine-cat's `nonblocking::experimental`: straight-line code with waits, compiled to a state machine whose state is data."
+repository = "https://github.com/Lambda-Logan/affine_cat"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits"] }
+quote = "1"
+proc-macro2 = "1"

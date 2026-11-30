@@ -1,0 +1,3 @@
+# The workspace is linted with the settings ztd ships (ztd/clippy.toml).
+[env]
+CLIPPY_CONF_DIR = { value = "ztd", relative = true }

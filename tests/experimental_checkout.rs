@@ -1,0 +1,411 @@
+// Written against std's iterators and collections, not the crate's: what these drive is the
+// experimental module, whose contracts are on the loop, not on the iterators.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+#![cfg(feature = "experimental")]
+#[path = "../examples/experimental_checkout.rs"]
+mod checkout;
+use affine_cat::nonblocking::experimental::{Rng, Seq, Sim, SinBin};
+use checkout::*;
+use std::collections::BTreeMap;
+
+fn order(n: u32) -> Order {
+    Order {
+        id: OrderId(n),
+        sku: n,
+        cents: 100 * u64::from(n),
+    }
+}
+
+/// What must hold of the shop, whatever failed.
+fn invariants(ledger: &Ledger, outcomes: &BTreeMap<OrderId, Outcome>) {
+    outcomes.iter().for_each(|(id, outcome)| {
+        let hold_open = ledger.holds.get(id).is_some_and(|h| h.1);
+        let charged = ledger.charges.get(id).is_some_and(|c| !c.1);
+        let shipped = ledger.ships.contains_key(id);
+        match outcome {
+            Outcome::Shipped { .. } => {
+                assert!(
+                    charged && shipped && !hold_open,
+                    "order {}: shipped but {ledger:?}",
+                    id.0
+                )
+            }
+            Outcome::Failed(_) => {
+                assert!(
+                    !charged && !shipped && !hold_open,
+                    "order {}: {outcome:?} but {ledger:?}",
+                    id.0
+                )
+            }
+            Outcome::Stuck(_) => {} // a person looks
+        }
+        assert!(!shipped || charged, "order {}: shipped unpaid", id.0);
+    });
+}
+
+/// Plan `n` (base 6, one digit per kind of step): a fault on the step's first try, or
+/// `Down` or `Slow` on every try.
+fn plan(n: u32) -> impl Fn(OrderId, Kind, u32) -> Fault {
+    move |_, k, try_| {
+        let digit = n / 6u32.pow(KINDS.iter().position(|&x| x == k).unwrap() as u32) % 6;
+        match (digit, try_) {
+            (4, _) => Fault::Down,
+            (5, _) => Fault::Slow,
+            (_, 2..) => Fault::Ok,
+            (d, _) => [Fault::Ok, Fault::Down, Fault::Slow, Fault::Reject][d as usize],
+        }
+    }
+}
+
+#[test]
+fn every_fault_plan_for_one_order_keeps_the_books_and_both_versions_agree() {
+    let mut outcomes = BTreeMap::<String, usize>::new();
+    (0..6u32.pow(KINDS.len() as u32)).for_each(|n| {
+        let shop = Mock::new(plan(n));
+        let got = run(&[order(1)], Sim::new(&shop, 0, |r: &Req, _| latency(r)));
+        invariants(&shop.ledger.borrow(), &got);
+        let async_shop = Mock::new(plan(n));
+        let got_async = run_async(&[order(1)], &async_shop, latency);
+        assert_eq!(got, got_async, "plan {n}");
+        assert_eq!(
+            format!("{:?}", shop.ledger.borrow()),
+            format!("{:?}", async_shop.ledger.borrow()),
+            "plan {n}"
+        );
+        let plan_shop = Mock::new(plan(n));
+        let got_plan = run_plans(
+            &[order(1)],
+            Sim::new(&plan_shop, 0, |r: &Req, _| latency(r)),
+        );
+        assert_eq!(got, got_plan, "plan {n}");
+        assert_eq!(
+            format!("{:?}", shop.ledger.borrow()),
+            format!("{:?}", plan_shop.ledger.borrow()),
+            "plan {n}"
+        );
+        *outcomes
+            .entry(format!("{:?}", got[&OrderId(1)]))
+            .or_default() += 1;
+    });
+    // Every way it can end was reached.
+    [
+        "Declined",
+        "HoldFailed",
+        "OutOfStock",
+        "PaymentUnavailable",
+        "ShipFailed",
+        "emailed: false",
+        "emailed: true",
+        "Stuck(ChargeUnknown)",
+        "Stuck(ShipUnknown)",
+        "Stuck(RefundFailed)",
+        "Stuck(ReleaseFailed)",
+    ]
+    .into_iter()
+    .for_each(|want| {
+        assert!(
+            outcomes.keys().any(|k| k.contains(want)),
+            "{want} never reached: {outcomes:#?}"
+        );
+    });
+    println!("{outcomes:#?}");
+}
+
+#[test]
+fn many_orders_on_any_schedule_give_the_same_outcomes() {
+    let orders: Vec<Order> = (1..=40).map(order).collect();
+    (0..100).for_each(|seed| {
+        let faults = move |id: OrderId, k: Kind, try_: u32| {
+            let mut r =
+                Rng::new(seed * 1000 + u64::from(id.0) * 10 + k as u64 + u64::from(try_) * 7);
+            [
+                Fault::Ok,
+                Fault::Ok,
+                Fault::Down,
+                Fault::Slow,
+                Fault::Reject,
+            ][r.below(5) as usize]
+        };
+        let shop = Mock::new(faults);
+        let sim = Sim::new(&shop, seed, |_: &Req, rng: &mut Rng| 1 + rng.below(500));
+        let got = run(&orders, sim);
+        invariants(&shop.ledger.borrow(), &got);
+        let async_shop = Mock::new(faults);
+        assert_eq!(got, run_async(&orders, &async_shop, latency), "seed {seed}");
+        let plan_shop = Mock::new(faults);
+        let sim = Sim::new(&plan_shop, seed + 1000, |_: &Req, rng: &mut Rng| {
+            1 + rng.below(500)
+        });
+        let got_plan = run_plans(&orders, sim);
+        invariants(&plan_shop.ledger.borrow(), &got_plan);
+        assert_eq!(got, got_plan, "seed {seed}");
+    });
+}
+
+#[test]
+fn a_lost_answer_leaves_its_order_stuck_with_what_it_owes_and_no_other() {
+    struct Loses<B>(B, Box<dyn Fn(&Req) -> bool>);
+    impl<B: SinBin<(Seq, Req), (Seq, Got)>> SinBin<(Seq, Req), (Seq, Got)> for Loses<B> {
+        fn start(&mut self, (s, r): (Seq, Req)) {
+            if !(self.1)(&r) {
+                self.0.start((s, r))
+            }
+        }
+        fn next(&mut self) -> Option<(Seq, Got)> {
+            self.0.next()
+        }
+    }
+    let shop = Mock::new(|_, _, _| Fault::Ok);
+    let lose_3s_charge =
+        Box::new(|r: &Req| matches!(r, Req::Charge(Charge(o)) if o.id == OrderId(3)));
+    let orders: Vec<Order> = (1..=5).map(order).collect();
+    let got = run(
+        &orders,
+        Loses(Sim::new(&shop, 0, |r: &Req, _| latency(r)), lose_3s_charge),
+    );
+    assert_eq!(got[&OrderId(3)], Outcome::Stuck(Why::ChargeUnknown));
+    assert!(got
+        .iter()
+        .filter(|(id, _)| id.0 != 3)
+        .all(|(_, o)| matches!(o, Outcome::Shipped { .. })));
+    // The plan says what it owes by itself: the request it is still waiting on.
+    let plan_shop = Mock::new(|_, _, _| Fault::Ok);
+    let lose = Box::new(|r: &Req| matches!(r, Req::Charge(Charge(o)) if o.id == OrderId(3)));
+    let (plans, asks) = affine_cat::nonblocking::experimental::Plans::start(
+        orders.iter().map(|o| (o.id, checkout_plan::start(*o))),
+    );
+    use affine_cat::push_based::{ended, Faucet};
+    let footnote = ended::<_, (Seq, Got)>(
+        affine_cat::nonblocking::experimental::Effects::new(
+            Loses(Sim::new(&plan_shop, 0, |r: &Req, _| latency(r)), lose),
+            asks,
+        )
+        .pump_into(plans),
+    );
+    let stalled = footnote[&OrderId(3)]
+        .as_ref()
+        .expect_err("order 3 never finishes");
+    assert_eq!(stalled.waiting_on, [Req::Charge(Charge(order(3)))]);
+    assert!(
+        stalled.at.starts_with("charge = ask!(Charge), line "),
+        "{}",
+        stalled.at
+    );
+    // And the graph, before anything runs: after the charge comes the ship, a status check, or a release.
+    let charge = checkout_plan::STEPS
+        .iter()
+        .find(|s| s.label.starts_with("charge = ask!(Charge)"))
+        .unwrap();
+    let after: Vec<&str> = charge
+        .next
+        .iter()
+        .map(|n| {
+            checkout_plan::STEPS
+                .iter()
+                .find(|s| s.id == *n)
+                .unwrap()
+                .label
+        })
+        .collect();
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert!(
+        after
+            .iter()
+            .any(|l| l.starts_with("ship = call!(tries::<Ship>)")),
+        "{after:?}"
+    );
+    assert_eq!(footnote.values().filter(|r| r.is_ok()).count(), 4);
+}
+
+#[test]
+fn the_policy_is_a_table_testable_with_no_world() {
+    let o = order(1);
+    let h = HoldId(1);
+    assert_eq!(
+        next(
+            &o,
+            Step::Charging { hold: h },
+            Got::Charge(Err(Fail::Timeout))
+        ),
+        (
+            Step::Checking { hold: h, tries: 1 },
+            Some(Req::ChargeStatus(ChargeStatus(o.id)))
+        )
+    );
+    assert_eq!(
+        next(
+            &o,
+            Step::Checking { hold: h, tries: 1 },
+            Got::ChargeStatus(Ok(None))
+        ),
+        (
+            Step::Releasing {
+                why: Why::PaymentUnavailable,
+                tries: 1
+            },
+            Some(Req::Release(Release(o.id)))
+        )
+    );
+    assert_eq!(
+        next(
+            &o,
+            Step::Shipping {
+                hold: h,
+                charge: ChargeId(1),
+                tries: TRIES,
+                unsure: false
+            },
+            Got::Ship(Err(Fail::Down))
+        ),
+        (
+            Step::Refunding {
+                charge: ChargeId(1),
+                why: Why::ShipFailed,
+                tries: 1
+            },
+            Some(Req::Refund(Refund(o.id, ChargeId(1))))
+        )
+    );
+    // A timed-out ship may have left: never refunded.
+    assert_eq!(
+        next(
+            &o,
+            Step::Shipping {
+                hold: h,
+                charge: ChargeId(1),
+                tries: TRIES,
+                unsure: true
+            },
+            Got::Ship(Err(Fail::Down))
+        ),
+        (Step::Done(Outcome::Stuck(Why::ShipUnknown)), None)
+    );
+}
+
+#[test]
+fn a_checkout_stopped_at_any_step_resumes_from_its_saved_step() {
+    // Drive one checkout by hand, answering from the shop; at every step, save it, throw the
+    // run away, and resume from the save against the same shop.
+    let world = |n| Mock::new(plan(n));
+    [0, 2 * 6, 4 * 216, 6 + 2 * 36 + 4 * 1296]
+        .into_iter()
+        .for_each(|n| {
+            let o = order(1);
+            let answer = |shop: &Mock, r: Req| -> Got {
+                affine_cat::nonblocking::experimental::Request::answered_by(r, &shop)
+            };
+            let full = {
+                let shop = world(n);
+                let (mut step, mut ask) = begin(&o);
+                // allow(loop): a driver by hand, for the test
+                while let Some(r) = ask {
+                    (step, ask) = next(&o, step, answer(&shop, r));
+                }
+                step
+            };
+            let mut stops = 0;
+            // allow(loop): a stop after each step in turn
+            for stop_at in 0.. {
+                let shop = world(n);
+                let (mut step, mut ask) = begin(&o);
+                let mut saved = None;
+                // allow(loop): a driver by hand, for the test
+                for i in 0.. {
+                    let Some(r) = ask.take() else { break };
+                    if i == stop_at {
+                        saved = Some((step.clone(), r.clone())); // the whole of the run's state
+                        break;
+                    }
+                    (step, ask) = next(&o, step, answer(&shop, r));
+                }
+                let Some((step, pending)) = saved else { break };
+                let (mut step, mut ask) = (step, Some(pending));
+                // allow(loop): resumed
+                while let Some(r) = ask {
+                    (step, ask) = next(&o, step, answer(&shop, r));
+                }
+                assert_eq!(step, full, "plan {n}, stopped before step {stop_at}");
+                stops += 1;
+            }
+            assert!(stops >= 4, "plan {n}: {stops}");
+        });
+}
+
+#[test]
+fn a_plan_copied_between_any_two_steps_resumes_from_the_copy() {
+    use affine_cat::nonblocking::experimental::{Cx, Request};
+    // Drive one plan by hand: run it, answer what it asked, repeat. Before each answer, copy
+    // the plan and its requests, finish the original, then finish the copy against a fresh
+    // shop that has seen the same requests: both end the same.
+    type Run = (checkout_plan::State, Cx<Req, Got>);
+    fn finish(
+        (mut st, mut cx): Run,
+        shop: &Mock,
+        stop_after: Option<usize>,
+    ) -> (Option<Outcome>, Vec<Run>) {
+        let mut copies = vec![];
+        // allow(loop): a driver by hand, for the test
+        for step in 0.. {
+            if let Some(out) = checkout_plan::run(&mut st, &mut cx) {
+                return (Some(out), copies);
+            }
+            copies.push((st.clone(), cx.clone()));
+            if stop_after == Some(step) {
+                return (None, copies);
+            }
+            let asked = cx.requests();
+            if asked.is_empty() {
+                return (None, copies);
+            }
+            asked
+                .into_iter()
+                .for_each(|(slot, req, _)| cx.file(slot, req.answered_by(&shop)));
+        }
+        unreachable!()
+    }
+    [0, 2 * 6, 4 * 216, 6 + 2 * 36 + 4 * 1296, 5 * 6 + 5 * 216]
+        .into_iter()
+        .for_each(|n| {
+            let o = order(1);
+            let (whole, copies) = finish(
+                (checkout_plan::start(o), Cx::default()),
+                &Mock::new(plan(n)),
+                None,
+            );
+            assert!(copies.len() >= 3, "plan {n}: {} steps", copies.len());
+            copies.iter().enumerate().for_each(|(k, _)| {
+                // A shop that has seen the first k rounds of requests, then a copy taken there.
+                let shop = Mock::new(plan(n));
+                let (_, at_k) = finish((checkout_plan::start(o), Cx::default()), &shop, Some(k));
+                let copy = at_k.last().unwrap().clone();
+                let shown = format!("{:?}", copy.0);
+                assert!(shown.contains("__at"), "the state is data: {shown}");
+                let (out, _) = finish(copy, &shop, None);
+                assert_eq!(out, whole, "plan {n}, copied after step {k}");
+            });
+        });
+}
+
+#[test]
+fn the_checkout_plan_agrees_with_its_direct_form_under_every_fault_plan() {
+    // The state machine `plan!` made, and the body as written run in direct style, on the
+    // same world: same outcome, same requests in the same order, same books.
+    use affine_cat::nonblocking::experimental::{direct, traced};
+    (0..6u32.pow(KINDS.len() as u32)).for_each(|n| {
+        let (m, d) = (Mock::new(plan(n)), Mock::new(plan(n)));
+        let (out_m, asked_m) = traced(
+            checkout_plan::start(order(1)),
+            Sim::new(&m, 0, |r: &Req, _| latency(r)),
+        );
+        let (out_d, asked_d) = direct(Sim::new(&d, 0, |r: &Req, _| latency(r)), |cx, p| {
+            checkout_plan::direct(cx, p, order(1))
+        });
+        assert_eq!(out_m, Some(out_d), "plan {n}");
+        assert_eq!(asked_m, asked_d, "plan {n}");
+        assert_eq!(
+            format!("{:?}", m.ledger.borrow()),
+            format!("{:?}", d.ledger.borrow()),
+            "plan {n}"
+        );
+    });
+}

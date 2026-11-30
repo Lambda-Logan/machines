@@ -1,11 +1,61 @@
 [package]
-name = "machines"
-version = "0.0.0"
-edition = "2024"
-description = "Picture Edward Kmett's Haskell machines, but for Rust. Built on affine-cat."
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/Lambda-Logan/machines"
+repository = "https://github.com/Lambda-Logan/affine_cat"
+name = "affine-cat"
+version = "0.3.0"
+edition = "2021"
 readme = "README.md"
-keywords = ["stream", "transducer", "machines", "category-theory"]
+license = "MPL-2.0"
+rust-version = "1.80"
+description = "Category theory for Rust's affine reality: lawful duplication, streams and machines with checked contracts, graded functors, mutation-as-lens, and law-first recursion schemes."
+keywords = ["category-theory", "recursion-schemes", "affine", "state-machine", "zero-cost"]
+categories = ["data-structures", "rust-patterns", "no-std"]
+
+[features]
+default = ["std"]
+std = []
+# `nonblocking::experimental`: effects on machines, and `plan!`. Needs std, and the
+# `affine-cat-plan` proc macro.
+experimental = ["std", "dep:affine-cat-plan"]
 
 [dependencies]
+affine-cat-plan = { path = "plan", version = "0.3.0", optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dev-dependencies]
+affine-cat-derive = { path = "derive", version = "0.3.0" }
+# For `examples/experimental_checkout.rs`: the same checkout as an `async fn`, to compare.
+tokio = { version = "1", features = ["rt", "time", "test-util", "macros"] }
+
+[[example]]
+name = "experimental_app"
+required-features = ["experimental"]
+
+[[example]]
+name = "experimental_checkout"
+required-features = ["experimental"]
+
+[[example]]
+name = "experimental_fetch"
+required-features = ["experimental"]
+
+[[example]]
+name = "experimental_plans"
+required-features = ["experimental"]
+
+[[example]]
+name = "experimental_quotes"
+required-features = ["experimental"]
+
+[[example]]
+name = "experimental_show_state"
+required-features = ["experimental"]
+
+[[bench]]
+name = "dyn_fence"
+harness = false
+
+
+[workspace]
+members = [".", "derive", "plan", "ztd", "ztd-lint"]

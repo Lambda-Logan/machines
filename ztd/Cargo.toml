@@ -1,0 +1,20 @@
+[package]
+name = "ztd"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MPL-2.0"
+readme = "README.md"
+repository = "https://github.com/Lambda-Logan/affine_cat"
+description = "std's paths with affine-cat's contracts: replace `std::` with `ztd::`, and every stream says what it promises."
+keywords = ["iterator", "contracts", "collections", "affine"]
+categories = ["data-structures", "rust-patterns"]
+
+[features]
+default = ["std"]
+# std's paths. Without it, ztd lays out core's and alloc's.
+std = ["affine-cat/std"]
+
+[dependencies]
+affine-cat = { path = "..", version = "0.3.0", default-features = false }
+affine-cat-derive = { path = "../derive", version = "0.3.0" }
