@@ -6,7 +6,7 @@ use std::process::Command;
 
 /// A crate in a fresh directory, with a `Cargo.toml` and `src/lib.rs`.
 fn crate_with(name: &str, lib: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ztd-lint-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("machines-lint-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write(
         &dir,
@@ -26,7 +26,7 @@ fn write(dir: &Path, path: &str, text: &str) {
 
 /// The tool's exit success, stdout and stderr, run on `path`.
 fn lint(path: &Path) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_ztd-lint"))
+    let out = Command::new(env!("CARGO_BIN_EXE_machines-lint"))
         .arg(path)
         .output()
         .unwrap();
@@ -60,7 +60,7 @@ fn an_untagged_fence_in_a_markdown_file_included_as_docs_is_rust() {
     assert!(!ok);
     assert!(err.contains("README.md:4:1: a `loop`"), "{err}");
     assert!(!err.contains("PAIN.md"), "{err}");
-    assert!(err.contains("ztd-lint: 1 unmarked loop."), "{err}");
+    assert!(err.contains("machines-lint: 1 unmarked loop."), "{err}");
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn an_example_that_cannot_be_read_is_not_counted_as_a_loop() {
     let (ok, _, err) = lint(&dir);
     assert!(!ok);
     assert!(
-        err.contains("ztd-lint: 2 examples could not be read"),
+        err.contains("machines-lint: 2 examples could not be read"),
         "{err}"
     );
     assert!(!err.contains("loop"), "{err}");

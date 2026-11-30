@@ -1,13 +1,13 @@
-# Witness: ztd builds without std. Build it for a target with no std:
+# Witness: `machines`, and its `mtd` module, build without std. Build it for a target with no std:
 #   cargo build --target thumbv7em-none-eabi
 [package]
-name = "ztd-no-std-build"
+name = "machines-no-std-build"
 version = "0.0.0"
 edition = "2021"
 publish = false
 
 [dependencies]
-ztd = { path = "../..", default-features = false }
+machines = { path = "../..", default-features = false }
 
 # Not a member of the machines workspace: the workspace turns std on.
 [workspace]

@@ -18,7 +18,7 @@
 //!
 //! A count does not need an order:
 //! ```
-//! use ztd::{fold::count, machines::Machine, sync::mpsc::channel};
+//! use machines::mtd::{fold::count, machines::Machine, sync::mpsc::channel};
 //! let (tx, rx) = channel();
 //! let other = tx.clone();
 //! std::thread::spawn(move || other.send(1u32).unwrap()).join().unwrap();
@@ -28,14 +28,14 @@
 //! ```
 //! A list built from a channel has no first item, since which item came first was a race:
 //! ```compile_fail
-//! use ztd::{sync::mpsc::channel, vec::Vec};
+//! use machines::mtd::{sync::mpsc::channel, vec::Vec};
 //! let (tx, rx) = channel::<u32>();
 //! drop(tx);
 //! Vec::from_stream(rx).first();
 //! ```
 
-use machines::execution::*;
-use machines::iter::IntoIterator;
+use crate::execution::*;
+use crate::iter::IntoIterator;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
@@ -46,19 +46,19 @@ pub use std_mpsc::{RecvError, RecvTimeoutError, SendError, TryRecvError, TrySend
 pub type Arrivals = Provides<RepeatsMatter, AnyOrder, EndsOrStalls, CanExitEarly>;
 
 /// Every item, until every sender is gone.
-pub type Iter<'a, T> = machines::iter::Iter<std_mpsc::Iter<'a, T>, Arrivals>;
+pub type Iter<'a, T> = crate::iter::Iter<std_mpsc::Iter<'a, T>, Arrivals>;
 /// Every item waiting now.
-pub type TryIter<'a, T> = machines::iter::Iter<std_mpsc::TryIter<'a, T>, Arrivals>;
+pub type TryIter<'a, T> = crate::iter::Iter<std_mpsc::TryIter<'a, T>, Arrivals>;
 /// Every item, until every sender is gone, the receiver taken.
-pub type IntoIter<T> = machines::iter::Iter<std_mpsc::IntoIter<T>, Arrivals>;
+pub type IntoIter<T> = crate::iter::Iter<std_mpsc::IntoIter<T>, Arrivals>;
 
 /// The one claim this module makes, made once: std delivers every sent item exactly once,
 /// and the senders race, so nothing is said of order; the stream ends when every sender is
 /// gone, which may not happen.
 fn arrivals<I: core::iter::IntoIterator>(
     items: I,
-) -> machines::iter::Iter<I::IntoIter, Arrivals> {
-    machines::iter::declare::<Arrivals, _>(
+) -> crate::iter::Iter<I::IntoIter, Arrivals> {
+    crate::iter::declare::<Arrivals, _>(
         items,
         "std's channel gives each sent item once (no retries), in an order no reader can rely on \
          (senders race); it ends when every sender is gone, which may not happen",
@@ -188,8 +188,8 @@ impl<'a, T> IntoIterator for &'a Receiver<T> {
 #[warn(clippy::disallowed_methods, clippy::disallowed_types)]
 mod tests {
     use super::*;
-    use machines::fold::{sum, Sum};
-    use machines::machines::Machine;
+    use crate::fold::{sum, Sum};
+    use crate::machines::Machine;
 
     #[test]
     fn every_item_once_from_every_sender() {

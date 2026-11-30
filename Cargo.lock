@@ -8,6 +8,8 @@ version = "0.3.0"
 dependencies = [
  "machines-derive",
  "machines-plan",
+ "proc-macro2",
+ "syn 2.0.119",
  "tokio",
 ]
 
@@ -102,19 +104,3 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
-
-[[package]]
-name = "ztd"
-version = "0.3.0"
-dependencies = [
- "machines",
- "machines-derive",
-]
-
-[[package]]
-name = "ztd-lint"
-version = "0.3.0"
-dependencies = [
- "proc-macro2",
- "syn 2.0.119",
-]

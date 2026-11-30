@@ -24,7 +24,7 @@
 //! its state is then `State<R>`, and a call names them, `call!(tries::<Hold>(..))`. Only
 //! types: a lifetime would put a borrow in the state, which is data.
 // A proc macro over syn's trees, read with std's iterators and kept in std's collections, as
-// `ztd-lint` is; its few loops are marked.
+// `machines-lint` is; its few loops are marked.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use proc_macro::TokenStream as TS;

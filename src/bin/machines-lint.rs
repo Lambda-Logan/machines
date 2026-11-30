@@ -1,4 +1,4 @@
-//! `ztd-lint [--allowed] [PATH ...]`: the loops in the Rust and Markdown files under each
+//! `machines-lint [--allowed] [PATH ...]`: the loops in the Rust and Markdown files under each
 //! path (the current directory by default), skipping `target` and hidden directories. It
 //! fails when a loop is not marked as allowed, or a file or a Rust example cannot be read.
 //! `--allowed` lists the loops that are marked, with their reasons.
@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use ztd_lint::{
+use machines::lint::{
     check_included_markdown, check_markdown, check_rust, doc_includes, Include, Report,
 };
 
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     {
         Ok(found) => found.concat(),
         Err(e) => {
-            eprintln!("ztd-lint: {e}");
+            eprintln!("machines-lint: {e}");
             return ExitCode::from(2);
         }
     };
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
     }
     if loops.is_empty() && examples.is_empty() && unread.is_empty() {
         println!(
-            "ztd-lint: {} files, no unmarked loops; {} marked as allowed (`--allowed` lists them)",
+            "machines-lint: {} files, no unmarked loops; {} marked as allowed (`--allowed` lists them)",
             reports.len(),
             allowed.len()
         );
@@ -146,7 +146,7 @@ fn main() -> ExitCode {
     summary
         .into_iter()
         .flatten()
-        .for_each(|line| eprintln!("ztd-lint: {line}"));
+        .for_each(|line| eprintln!("machines-lint: {line}"));
     ExitCode::FAILURE
 }
 

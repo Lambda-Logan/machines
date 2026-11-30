@@ -46,7 +46,7 @@
 //! * An environment changed on the way down (scopes, binders): `#[recursive(scope)]`, or
 //!   [`Recursor`].
 //! * A family of mutually recursive types: `#[recursive_family]`.
-//! * Many children: the crate's [`Vec`](crate::collections::Vec) (`ztd::vec::Vec`), not std's.
+//! * Many children: the crate's [`Vec`](crate::collections::Vec) (`machines::mtd::vec::Vec`), not std's.
 //!   The algebra gets the children's answers in a `Vec` with the contract the field was
 //!   written with, since a map keeps every guarantee: `Vec<Box<Self>>` is the list contract,
 //!   so the answers read in order (`sum().fold(xs)`, `xs.join(", ")`) with no claim.
@@ -494,7 +494,7 @@ pub trait Recursive {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}`",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)",
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `machines::mtd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `machines::mtd::prelude`)",
     note = "a container of your own implements `cata::Hole` and `cata::Holes` (`deref_holes!` for a pointer)"
 )]
 pub trait Hole<T> {
@@ -516,7 +516,7 @@ pub trait Hole<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}`",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)",
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `machines::mtd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `machines::mtd::prelude`)",
     note = "a container of your own implements `cata::Hole` and `cata::Holes` (`deref_holes!` for a pointer)"
 )]
 pub trait Holes<T>: Hole<T> {
@@ -705,7 +705,7 @@ deref_holes! { [T, F: FnOnce() -> T] std::sync::LazyLock<T, F> }
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}` that can be moved out (a consuming fold)",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)"
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `machines::mtd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `machines::mtd::prelude`)"
 )]
 pub trait HolesMove<T>: Hole<T> {
     /// Fold every child by value, consuming the container.
@@ -822,7 +822,7 @@ impl<T> HolesMove<T> for Thunk<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}` that can be built (`embed`, a rewrite)",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)"
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `machines::mtd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `machines::mtd::prelude`)"
 )]
 pub trait HolesWrap<T>: Hole<T> {
     /// Wrap a finished child (or shaped collection of children).

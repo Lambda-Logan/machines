@@ -6,18 +6,18 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use ::std::iter::FromIterator as StdFromIterator;
-use ::ztd::collections::{BTreeMap, HashMap};
-use ::ztd::fold::{FoldFrom, Sum};
-use ::ztd::prelude::*;
+use ::machines::mtd::collections::{BTreeMap, HashMap};
+use ::machines::mtd::fold::{FoldFrom, Sum};
+use ::machines::mtd::prelude::*;
 
 type StdVec<T> = ::std::vec::Vec<T>;
 
 #[test]
 fn an_option_is_none_if_any_item_is() {
     let items = || vec![Some(String::from("a")), None, Some(String::from("b"))];
-    let ztd: Option<String> = items().into_iter().collect();
+    let mtd: Option<String> = items().into_iter().collect();
     let std = <Option<String> as StdFromIterator<_>>::from_iter(items().into_std());
-    assert_eq!((ztd.clone(), std), (None, None));
+    assert_eq!((mtd.clone(), std), (None, None));
     let all: Option<Vec<u32>> = vec![Some(1u32), Some(2)].into_iter().collect();
     let std_all =
         <Option<StdVec<u32>> as StdFromIterator<_>>::from_iter(::std::vec![Some(1u32), Some(2)]);
@@ -34,9 +34,9 @@ fn a_result_is_the_first_error() {
             Err(2),
         ]
     };
-    let ztd: Result<String, u8> = items().into_iter().collect();
+    let mtd: Result<String, u8> = items().into_iter().collect();
     let std = <Result<String, u8> as StdFromIterator<_>>::from_iter(items().into_std());
-    assert_eq!((ztd, std), (Err(1), Err(1)));
+    assert_eq!((mtd, std), (Err(1), Err(1)));
 }
 
 #[test]
@@ -48,11 +48,11 @@ fn a_map_keeps_the_last_value() {
             ("a", String::from("y")),
         ]
     };
-    let ztd: BTreeMap<&str, String> = pairs().into_iter().collect();
+    let mtd: BTreeMap<&str, String> = pairs().into_iter().collect();
     let std = <::std::collections::BTreeMap<&str, String> as StdFromIterator<_>>::from_iter(
         pairs().into_std(),
     );
-    assert_eq!(ztd.into_std(), std);
+    assert_eq!(mtd.into_std(), std);
     let hashed: HashMap<&str, String> = pairs().into_iter().collect();
     let std_hashed = <::std::collections::HashMap<&str, String> as StdFromIterator<_>>::from_iter(
         pairs().into_std(),
@@ -64,11 +64,11 @@ fn a_map_keeps_the_last_value() {
             ("p", ::std::path::PathBuf::from("/b")),
         ]
     };
-    let ztd_paths: BTreeMap<&str, ::std::path::PathBuf> = paths().into_iter().collect();
+    let mtd_paths: BTreeMap<&str, ::std::path::PathBuf> = paths().into_iter().collect();
     let std_paths = <::std::collections::BTreeMap<&str, ::std::path::PathBuf> as StdFromIterator<
         _,
     >>::from_iter(paths().into_std());
-    assert_eq!(ztd_paths.into_std(), std_paths);
+    assert_eq!(mtd_paths.into_std(), std_paths);
 }
 
 #[test]
@@ -87,9 +87,9 @@ fn a_map_of_summaries_keeps_the_last_under_collect_and_merges_under_accumulate()
 
 #[test]
 fn texts_and_pairs_join_as_std_does() {
-    let ztd: String = vec!["ab", "c"].into_iter().collect();
+    let mtd: String = vec!["ab", "c"].into_iter().collect();
     let std = <String as StdFromIterator<_>>::from_iter(::std::vec!["ab", "c"]);
-    assert_eq!(ztd, std);
+    assert_eq!(mtd, std);
     let (n, c): (Vec<u8>, String) = vec![(1u8, 'x'), (2, 'y')].into_iter().collect();
     let (sn, sc) =
         <(StdVec<u8>, String) as StdFromIterator<_>>::from_iter(::std::vec![(1u8, 'x'), (2, 'y')]);
@@ -98,11 +98,11 @@ fn texts_and_pairs_join_as_std_does() {
 
 #[test]
 fn sets_heaps_and_queues_are_built_as_std_builds_them() {
-    let set: ::ztd::collections::BTreeSet<u8> = vec![3u8, 1, 3].into_iter().collect();
+    let set: ::machines::mtd::collections::BTreeSet<u8> = vec![3u8, 1, 3].into_iter().collect();
     let std_set =
         <::std::collections::BTreeSet<u8> as StdFromIterator<_>>::from_iter(::std::vec![3u8, 1, 3]);
     assert_eq!(set.into_std(), std_set);
-    let heap: ::ztd::collections::BinaryHeap<u8> = vec![2u8, 9, 4].into_iter().collect();
+    let heap: ::machines::mtd::collections::BinaryHeap<u8> = vec![2u8, 9, 4].into_iter().collect();
     let std_heap =
         <::std::collections::BinaryHeap<u8> as StdFromIterator<_>>::from_iter(::std::vec![
             2u8, 9, 4
@@ -111,7 +111,7 @@ fn sets_heaps_and_queues_are_built_as_std_builds_them() {
         heap.into_std().into_sorted_vec(),
         std_heap.into_sorted_vec()
     );
-    let queue: ::ztd::collections::VecDeque<u8> = vec![1u8, 2].into_iter().collect();
+    let queue: ::machines::mtd::collections::VecDeque<u8> = vec![1u8, 2].into_iter().collect();
     let std_queue =
         <::std::collections::VecDeque<u8> as StdFromIterator<_>>::from_iter(::std::vec![1u8, 2]);
     assert_eq!(queue.into_std(), std_queue);
@@ -119,7 +119,7 @@ fn sets_heaps_and_queues_are_built_as_std_builds_them() {
 
 #[test]
 fn a_fold_in_means_what_std_s_extend_does() {
-    let mut set = ::ztd::collections::HashSet::from([1u8]);
+    let mut set = ::machines::mtd::collections::HashSet::from([1u8]);
     let _ = vec![1u8, 2].into_iter().fold(&mut set);
     let mut std_set = ::std::collections::HashSet::from([1u8]);
     ::std::iter::Extend::extend(&mut std_set, ::std::vec![1u8, 2]);
@@ -176,8 +176,8 @@ fn a_map_is_rebuilt_from_its_own_entries() {
     let sorted: BTreeMap<&str, u32> = m.into_iter().collect();
     let keys: Vec<&str> = sorted.into_keys().collect();
     assert_eq!(keys, vec!["a", "b"]);
-    let some: Option<::ztd::collections::HashSet<u32>> =
-        ::ztd::collections::HashSet::from([1u32, 2])
+    let some: Option<::machines::mtd::collections::HashSet<u32>> =
+        ::machines::mtd::collections::HashSet::from([1u32, 2])
             .into_iter()
             .map(Some)
             .collect();
@@ -188,8 +188,8 @@ fn a_map_is_rebuilt_from_its_own_entries() {
 fn std_evens(len: u32) -> ::std::iter::Filter<::std::ops::Range<u32>, fn(&u32) -> bool> {
     ::std::iter::Iterator::filter(0..len, |x: &u32| (x * 3) % 2 == 0)
 }
-/// The same, on ztd's adapters over a `vec!`.
-fn ztd_evens(len: u32) -> impl Iterator<Item = u32, Contract = ::ztd::execution::Plain> + Clone {
+/// The same, on mtd's adapters over a `vec!`.
+fn mtd_evens(len: u32) -> impl Iterator<Item = u32, Contract = ::machines::mtd::execution::Plain> + Clone {
     let v: Vec<u32> = (0..len).collect();
     v.into_iter().filter(|x| (x * 3) % 2 == 0)
 }
@@ -201,12 +201,12 @@ fn std_tripled(len: u32) -> StdVec<u32> {
 fn step_by_on_an_adapter_is_std_s() {
     let cases = (0..9u32).flat_map(|len| (1..5usize).map(move |step| (len, step)));
     assert!(cases.all(|(len, step)| {
-        let ztd: Vec<u32> = ztd_evens(len).map(|x| x * 3).step_by(step).collect();
+        let mtd: Vec<u32> = mtd_evens(len).map(|x| x * 3).step_by(step).collect();
         let std: StdVec<u32> = ::std::iter::Iterator::collect(::std::iter::Iterator::step_by(
             ::std::iter::IntoIterator::into_iter(std_tripled(len)),
             step,
         ));
-        ztd.into_std() == std
+        mtd.into_std() == std
     }));
 }
 
@@ -214,27 +214,27 @@ fn step_by_on_an_adapter_is_std_s() {
 fn cycle_on_an_adapter_is_std_s() {
     let cases = (0..6u32).flat_map(|len| (0..12usize).map(move |n| (len, n)));
     assert!(cases.all(|(len, n)| {
-        let ztd: Vec<u32> = ztd_evens(len).map(|x| x * 3).cycle().take(n).collect();
+        let mtd: Vec<u32> = mtd_evens(len).map(|x| x * 3).cycle().take(n).collect();
         let std: StdVec<u32> = ::std::iter::Iterator::collect(::std::iter::Iterator::take(
             ::std::iter::Iterator::cycle(::std::iter::IntoIterator::into_iter(std_tripled(len))),
             n,
         ));
-        ztd.into_std() == std
+        mtd.into_std() == std
     }));
 }
 
 #[test]
 fn an_adapter_stored_then_reversed_is_std_s_rev() {
     assert!((0..9u32).all(|len| {
-        let stored: Vec<u32> = ztd_evens(len).map(|x| x * 3).collect();
-        let ztd: Vec<u32> = stored.into_iter().rev().collect();
+        let stored: Vec<u32> = mtd_evens(len).map(|x| x * 3).collect();
+        let mtd: Vec<u32> = stored.into_iter().rev().collect();
         let std: StdVec<u32> = ::std::iter::Iterator::collect(::std::iter::Iterator::rev(
             ::std::iter::IntoIterator::into_iter(std_tripled(len)),
         ));
-        ztd.into_std() == std
+        mtd.into_std() == std
     }));
     // A stream with no order: `sorted()` gives it one, then `rev()` reads from the largest.
-    let ids = ::ztd::collections::HashSet::from([3u32, 1, 2]);
+    let ids = ::machines::mtd::collections::HashSet::from([3u32, 1, 2]);
     let largest_first: Vec<u32> = ids.into_iter().sorted().rev().collect();
     assert_eq!(largest_first, vec![3, 2, 1]);
 }
@@ -249,7 +249,7 @@ fn until_err_is_std_s_map_while_and_the_first_error() {
             vec![],
         ]
     };
-    let ztd: Vec<(Vec<u32>, Result<(), char>)> = cases()
+    let mtd: Vec<(Vec<u32>, Result<(), char>)> = cases()
         .into_iter()
         .map(|case| {
             let mut oks = case.into_iter().until_err();
@@ -273,10 +273,10 @@ fn until_err_is_std_s_map_while_and_the_first_error() {
                 (oks, first.map_or(Ok(()), Err))
             },
         ));
-    let ztd: StdVec<(StdVec<u32>, Result<(), char>)> = ztd
+    let mtd: StdVec<(StdVec<u32>, Result<(), char>)> = mtd
         .into_iter()
         .map(|(read, end)| (read.into_std(), end))
         .collect::<Vec<_>>()
         .into_std();
-    assert_eq!(ztd, std);
+    assert_eq!(mtd, std);
 }

@@ -1,10 +1,10 @@
-//! Code written against `ztd` as a replacement for std: no implicit prelude, `ztd::prelude`.
+//! Code written against `machines::mtd` as a replacement for std: no implicit prelude, `machines::mtd::prelude`.
 #![no_implicit_prelude]
 
-use ::ztd::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
-use ::ztd::execution::{ByHand, Plain};
-use ::ztd::fold::{count, last, max, min, product, reduce, sum, FoldFrom, Last, Max, Min, Sum};
-use ::ztd::prelude::*;
+use ::machines::mtd::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use ::machines::mtd::execution::{ByHand, Plain};
+use ::machines::mtd::fold::{count, last, max, min, product, reduce, sum, FoldFrom, Last, Max, Min, Sum};
+use ::machines::mtd::prelude::*;
 
 #[test]
 fn word_frequencies() {
@@ -35,8 +35,8 @@ fn a_text_is_read_in_order() {
     assert_eq!(shout, "QUIET");
     let joined: Box<str> = "a-b".split('-').collect();
     assert_eq!(&*joined, "ab");
-    let path: ::std::path::PathBuf = ::ztd::path::Path::new("/usr/lib").components().collect();
-    assert_eq!(path, ::ztd::path::Path::new("/usr/lib"));
+    let path: ::std::path::PathBuf = ::machines::mtd::path::Path::new("/usr/lib").components().collect();
+    assert_eq!(path, ::machines::mtd::path::Path::new("/usr/lib"));
     let longest =
         reduce::<Max<usize>>().fold_wrapped("to be or not".split(' ').map(|w| Max(w.len())));
     assert_eq!(longest, Some(Max(3)));
@@ -72,7 +72,7 @@ fn folds_are_machines() {
     assert_eq!(count().fold(t.split(' ')), 3);
     assert_eq!(
         (sum().fold(0u32..4), product().fold(1u32..4)),
-        (Sum(6), ::ztd::fold::Product(6))
+        (Sum(6), ::machines::mtd::fold::Product(6))
     );
     assert_eq!(min().fold_wrapped(0u8..3), Some(Min(0)));
     assert_eq!(
@@ -83,14 +83,14 @@ fn folds_are_machines() {
     assert_eq!(seen, "abc");
     // One pass, two answers: machines compose where methods cannot.
     let mean =
-        ::ztd::machines::Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
+        ::machines::mtd::machines::Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
     assert_eq!(mean.fold_wrapped(1u32..=5), Some(3));
     // The crate's totals saturate (or check), in every order.
     assert_eq!(sum().fold(vec![u8::MAX, 1]), Sum(u8::MAX));
-    let secs = |s| ::ztd::time::Duration::from_secs(s);
+    let secs = |s| ::machines::mtd::time::Duration::from_secs(s);
     assert_eq!(sum().fold(vec![secs(1), secs(2)]), Sum(secs(3)));
     let wrapped =
-        ::ztd::collections::HashSet::from([::ztd::num::Wrapping(200u8), ::ztd::num::Wrapping(100)]);
+        ::machines::mtd::collections::HashSet::from([::machines::mtd::num::Wrapping(200u8), ::machines::mtd::num::Wrapping(100)]);
     assert_eq!(
         (
             sum().fold(wrapped.clone()).0 .0,
@@ -174,7 +174,7 @@ fn a_list_written_by_hand_claims_nothing_until_sorted() {
     assert_eq!(chunks, 2);
     let newest = list.into_iter().rev().first();
     assert_eq!(newest, Some(3));
-    let pairs: Vec<(u8, char)> = ::ztd::iter::zip(0u8..2, 'x'..='y').collect();
+    let pairs: Vec<(u8, char)> = ::machines::mtd::iter::zip(0u8..2, 'x'..='y').collect();
     assert_eq!(pairs, vec![(0, 'x'), (1, 'y')]);
     assert!(from_std.contains(&9));
     let sorted = v.sorted();
@@ -183,7 +183,7 @@ fn a_list_written_by_hand_claims_nothing_until_sorted() {
 
 #[test]
 fn channels_count_without_an_order() {
-    let (tx, rx) = ::ztd::sync::mpsc::channel();
+    let (tx, rx) = ::machines::mtd::sync::mpsc::channel();
     let other = tx.clone();
     ::std::thread::spawn(move || other.send(1u8).unwrap())
         .join()
@@ -206,24 +206,24 @@ fn a_borrow_reads_what_is_left() {
 
 #[test]
 fn every_std_path_is_here() {
-    let _: ::ztd::time::Duration = ::ztd::time::Duration::from_secs(1);
-    let _: ::ztd::rc::Rc<u8> = ::ztd::rc::Rc::new(1);
-    let _: ::ztd::num::NonZeroU8 = ::ztd::num::NonZeroU8::MIN;
-    let _: ::ztd::collections::hash_map::RandomState = ::std::default::Default::default();
-    let _: fn(u8) -> ::ztd::iter::Once<u8> = ::ztd::iter::once;
-    let _ = ::ztd::f64::consts::PI;
-    let _ = ::ztd::mem::size_of::<u8>();
+    let _: ::machines::mtd::time::Duration = ::machines::mtd::time::Duration::from_secs(1);
+    let _: ::machines::mtd::rc::Rc<u8> = ::machines::mtd::rc::Rc::new(1);
+    let _: ::machines::mtd::num::NonZeroU8 = ::machines::mtd::num::NonZeroU8::MIN;
+    let _: ::machines::mtd::collections::hash_map::RandomState = ::std::default::Default::default();
+    let _: fn(u8) -> ::machines::mtd::iter::Once<u8> = ::machines::mtd::iter::once;
+    let _ = ::machines::mtd::f64::consts::PI;
+    let _ = ::machines::mtd::mem::size_of::<u8>();
     let mut m = HashMap::new();
-    let entry: ::ztd::collections::hash_map::Entry<'_, char, u8> = m.entry('a');
+    let entry: ::machines::mtd::collections::hash_map::Entry<'_, char, u8> = m.entry('a');
     *entry.or_insert(0) += 1;
     assert_eq!(m[&'a'], 1);
 }
 
-/// `#[derive(Finite)]` from ztd: variants numbered in declaration order, and the round trip.
+/// `#[derive(Finite)]`: variants numbered in declaration order, and the round trip.
 #[test]
 fn a_fieldless_enum_is_finite() {
-    use ::ztd::base::Finite;
-    #[derive(Clone, Copy, PartialEq, Eq, Debug, ::ztd::Finite)]
+    use ::machines::mtd::base::Finite;
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, ::machines_derive::Finite)]
     enum Mode {
         Start,
         Field,

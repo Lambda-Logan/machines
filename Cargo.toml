@@ -27,9 +27,14 @@ std = []
 # `nonblocking::experimental`: effects on machines, and `plan!`. Needs std, and the
 # `machines-plan` proc macro.
 experimental = ["std", "dep:machines-plan"]
+# The loop finder, as the `machines-lint` binary.
+lint = ["std", "dep:syn", "dep:proc-macro2"]
 
 [dependencies]
 machines-plan = { path = "plan", version = "0.3.0", optional = true }
+# For the `machines-lint` binary only (feature `lint`).
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit", "printing"], optional = true }
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"], optional = true }
 
 [package.metadata.docs.rs]
 all-features = true
@@ -63,10 +68,20 @@ required-features = ["experimental"]
 name = "experimental_show_state"
 required-features = ["experimental"]
 
+# The loop finder's own tests run the binary, so they need the same feature.
+[[test]]
+name = "machines_lint_cli"
+required-features = ["lint"]
+
+[[bin]]
+name = "machines-lint"
+path = "src/bin/machines-lint.rs"
+required-features = ["lint"]
+
 [[bench]]
 name = "dyn_fence"
 harness = false
 
 
 [workspace]
-members = [".", "derive", "plan", "ztd", "ztd-lint"]
+members = [".", "derive", "plan"]

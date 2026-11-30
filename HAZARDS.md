@@ -86,7 +86,7 @@ These are not seams in the contracts, but they can still change an answer:
 * **Floats in your own states.** Float addition gives different results in different
   orders, so a float total does not really meet `AnyOrder`. The library's `Sum` refuses
   floats; your own `Mean` will not unless you make it.
-* **Loops you write by hand**: the compiler checks nothing in them (`ztd-lint` finds them).
+* **Loops you write by hand**: the compiler checks nothing in them (`machines-lint` finds them).
 * **Time, I/O and other threads**, beyond what a contract says about them.
 
 ## What not to test

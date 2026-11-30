@@ -3,7 +3,7 @@
 //! ```
 //! use machines::{fold::Last, iter::Iterator};
 //! // A text's pieces come in order, so its last word is an answer. (With std's prelude in
-//! // scope too, name the trait; with ztd's prelude alone, `.fold` is enough.)
+//! // scope too, name the trait; with mtd's prelude alone, `.fold` is enough.)
 //! assert_eq!(Iterator::fold("to be or not".split(' '), Last("")), Last("not"));
 //! ```
 //!
@@ -29,7 +29,7 @@
 //!   array or a slice: it holds items in the order something put them there, and the same
 //!   items in another order are often the same answer (a bag, a set). Its order may come
 //!   from a `HashSet`, so std's containers get no contract: [`crate::collections`] and
-//!   ztd's `sync::mpsc` have doppelgängers that record the contract of what filled them. A
+//!   mtd's `sync::mpsc` have doppelgängers that record the contract of what filled them. A
 //!   container with several slots (`[T; N]`, `[T]`, `Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`, `Cow<[T]>`) has
 //!   no doppelgänger of its own: a [`crate::collections::Vec`] is one, and `vec![..]` its
 //!   literal. `Option` and `Result` hold at most one item, so they have one possible
@@ -138,9 +138,9 @@
 //! ## Decisions
 //! * **Method names.** A type that implements std's `Iterator` and this crate's has two
 //!   `map`s, two `next`s, ... and std's prelude keeps std's trait in scope, so a method call
-//!   is ambiguous (E0034) wherever this crate's trait is imported too. `ztd` is an
+//!   is ambiguous (E0034) wherever this crate's trait is imported too. `machines::mtd` is an
 //!   alternative to std, not a companion: a crate or module that writes
-//!   `#![no_implicit_prelude]` and `use ::ztd::prelude::*;` sees only this crate's traits, and
+//!   `#![no_implicit_prelude]` and `use ::machines::mtd::prelude::*;` sees only this crate's traits, and
 //!   `text.split(' ').map(f)` is this crate's `map`, with its contract checked. Passing a std
 //!   source where an [`IntoIterator`] is taken (`fold_wrapped`, `fold`, `chain`, `zip`) works under
 //!   either prelude. The other choice, implementing only `IntoIterator` for std sources,
@@ -194,7 +194,7 @@
 //! contract::<core::iter::Enumerate<core::slice::Iter<'static, u8>>>();
 //! ```
 //! An adapter whose output needs an order has no contract over a stream without one (see
-//! `ztd`'s docs for `Enumerate` over `env::Vars`), and a closure with state is not run over
+//! `machines::mtd`'s docs for `Enumerate` over `env::Vars`), and a closure with state is not run over
 //! one:
 //! ```compile_fail
 //! fn contract<I: machines::iter::IntoIterator>() {}
@@ -343,7 +343,7 @@ source! {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a reader of the operating system: its bytes may be a container's, in whatever order the container was filled",
     label = "needs a file, the standard input, a socket or a child's pipe",
-    note = "read the container itself: a ztd `Vec` or `Seq` keeps its contract; a bare slice claims nothing (`Vec::<u8, ByHand>::from(s)`)",
+    note = "read the container itself: a mtd `Vec` or `Seq` keeps its contract; a bare slice claims nothing (`Vec::<u8, ByHand>::from(s)`)",
     note = "a reader behind `dyn` may hide a container: name the reader's type"
 )]
 pub trait OsReader: os::Sealed {}

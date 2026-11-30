@@ -27,8 +27,8 @@ machines-derive = { path = "../machines/derive" }
 After the release, the same two lines read `machines = "0.3"` and
 `machines-derive = "0.3"`.
 
-To rewrite an existing application, use `ztd` instead. `ztd` gives this library's
-types at std's own module paths. Read [`ztd/REWRITING.md`](ztd/REWRITING.md)
+To rewrite an existing application, use `machines::mtd` instead. `machines::mtd` gives this library's
+types at std's own module paths. Read [`docs/rewriting.md`](docs/rewriting.md)
 before you start.
 
 ## The problem

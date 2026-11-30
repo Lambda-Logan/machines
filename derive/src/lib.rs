@@ -35,36 +35,17 @@ use syn::{parse_macro_input, parse_quote, Data, DeriveInput, Fields, Type};
 
 use machines::cata::{run, Recursor};
 
-/// The path the expansion names the library by: `::machines`, or `::ztd` when the crate
-/// being compiled depends on ztd and not on machines. Read from its `Cargo.toml`, since a
-/// derive cannot ask the compiler.
+/// The path every expansion names the library by.
+///
+/// This was read from the crate's `Cargo.toml`, because a crate could depend on the
+/// separate `ztd` crate instead of the library, and the expansion had to name whichever
+/// one was present. `ztd` is now the library's own `mtd` module, so there is one answer.
 #[allow(non_upper_case_globals)]
 const AC: Krate = Krate;
 struct Krate;
 impl quote::ToTokens for Krate {
     fn to_tokens(&self, out: &mut proc_macro2::TokenStream) {
-        out.extend(krate());
-    }
-}
-fn krate() -> proc_macro2::TokenStream {
-    let manifest = std::env::var("CARGO_MANIFEST_DIR")
-        .ok()
-        .and_then(|d| std::fs::read_to_string(std::path::Path::new(&d).join("Cargo.toml")).ok())
-        .unwrap_or_default();
-    let names = |name: &str| {
-        manifest.lines().any(|l| {
-            let l = l.trim_start();
-            l.strip_prefix(name)
-                .is_some_and(|rest| rest.trim_start().starts_with(['=', '.']))
-                || l.starts_with(&format!("[dependencies.{name}]"))
-                || l.starts_with(&format!("[dev-dependencies.{name}]"))
-        })
-    };
-    let own = std::env::var("CARGO_PKG_NAME").unwrap_or_default();
-    if own != "ztd" && !names("machines") && !names("machines") && names("ztd") {
-        quote!(::ztd)
-    } else {
-        quote!(::machines)
+        out.extend(quote!(::machines));
     }
 }
 

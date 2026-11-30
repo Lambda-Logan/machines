@@ -1,12 +1,12 @@
-//! ztd without std: core's and alloc's paths, the crate's prelude, `vec!`, a fold and a
+//! mtd without std: core's and alloc's paths, the crate's prelude, `vec!`, a fold and a
 //! `BTreeMap`. It builds for `thumbv7em-none-eabi`, which has no std.
 #![no_std]
 #![no_implicit_prelude]
 extern crate alloc;
 
-use ::ztd::collections::BTreeMap;
-use ::ztd::fold::{FoldFrom, Sum};
-use ::ztd::prelude::*;
+use ::machines::mtd::collections::BTreeMap;
+use ::machines::mtd::fold::{FoldFrom, Sum};
+use ::machines::mtd::prelude::*;
 
 /// The total of a basket's prices.
 pub fn total() -> Sum<u32> {
@@ -26,7 +26,7 @@ pub fn adapters() -> (Vec<u32>, [usize; 4], Vec<u32>, Result<(), char>) {
         .filter(|x| x % 2 == 0)
         .collect();
     let stepped: Vec<u32> = evens.into_iter().cycle().take(5).step_by(2).collect();
-    let squares: [usize; 4] = ::ztd::array::from_fn(|i| i * i);
+    let squares: [usize; 4] = ::machines::mtd::array::from_fn(|i| i * i);
     let mut oks = vec![Ok(1u32), Ok(2), Err('x'), Ok(3)]
         .into_iter()
         .until_err();

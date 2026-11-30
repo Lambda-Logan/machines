@@ -47,7 +47,7 @@
 //! contract true of it: [`crate::std_iters`] lists them and argues each. Their own methods
 //! share names with std's `Iterator`, which std's prelude keeps in scope, so on them a method
 //! call is ambiguous unless the module replaces std's prelude (`#![no_implicit_prelude]` with
-//! `ztd::prelude`); passing one where an [`IntoIterator`] is taken (`fold_wrapped`, `chain`, `zip`,
+//! `machines::mtd::prelude`); passing one where an [`IntoIterator`] is taken (`fold_wrapped`, `chain`, `zip`,
 //! `flat_map`) works anywhere. The collections of [`crate::collections`] are sources too.
 //!
 //! A stream's methods are its steps (`map`, `filter`, `enumerate`, `take`, `zip`, ...) and
@@ -70,7 +70,7 @@
 //! `for_each`, `try_for_each`, `reduce` and `scan` put the work in a closure with no stated
 //! law, and `max_by`, `min_by`, `is_sorted_by` and `rposition` take a comparator or count
 //! from the far end with no law either. Fold into a state, run a machine, or give a key
-//! (`max_by_key`); ztd's clippy settings refuse std's forms. [`Iterator::next`] is sealed
+//! (`max_by_key`); mtd's clippy settings refuse std's forms. [`Iterator::next`] is sealed
 //! ([`crate::sealing`]): items are read by the methods, which say what they need.
 //! ```
 //! use machines::{execution::*, iter::{declare, Iterator}};
@@ -1349,7 +1349,7 @@ pub type Sorted<T, U, E> =
     message = "`{Self}` has no contract",
     label = "this is read where a contract is needed",
     note = "a std container holds whatever order it was given, so it has none: use the \
-            container of the same name from `ztd::collections` (or `machines::collections`)",
+            container of the same name from `machines::mtd::collections` (or `machines::collections`)",
     note = "to state what a std iterator does promise, see `iter::declare`; to promise \
             nothing, `iter::from_unseen`; a std iterator, `iter::from_std`"
 )]
@@ -1510,7 +1510,7 @@ impl<I: Iterator + ?Sized> Iterator for alloc::boxed::Box<I> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not built from a stream of `{T}` here",
     label = "`collect` builds a `FromIterator` of the crate's",
-    note = "a std container has no contract: collect the one of the same name from `ztd::collections` (`machines::collections`), and leave with `into_std()` at an API boundary",
+    note = "a std container has no contract: collect the one of the same name from `machines::mtd::collections` (`machines::collections`), and leave with `into_std()` at an API boundary",
     note = "a boxed or shared slice (`Box<[T]>`, `Rc<[T]>`): collect a `collections::Vec`, then `into_std()` and convert; merging into a state (a total, a map of totals) is a fold: `items.fold(state)`"
 )]
 pub trait FromIterator<T>: Sized {

@@ -1,4 +1,4 @@
-# ztd
+# mtd
 
 std, with no loops. Every stream says what it means. Every answer says what it needs. The
 compiler checks one against the other.
@@ -6,11 +6,11 @@ compiler checks one against the other.
 ## Start here
 
 ```text
-Cargo.toml   ztd = { path = ".../machines/ztd" }
+Cargo.toml   machines = { path = ".../machines" }
 every module #![no_implicit_prelude]
-             use ::ztd::prelude::*;          // std's prelude, with ztd's Iterator and Vec
-imports      std::x  ->  ::ztd::x            // same paths
-lints        ztd/clippy.toml + ztd-lint      // see Lints, below
+             use ::machines::mtd::prelude::*;          // std's prelude, with mtd's Iterator and Vec
+imports      std::x  ->  ::machines::mtd::x            // same paths
+lints        clippy.toml + machines-lint      // see Lints, below
 ```
 
 **Do not translate loops. Name the algebra.**
@@ -21,8 +21,8 @@ lints        ztd/clippy.toml + ztd-lint      // see Lints, below
 
 ```rust
 #![no_implicit_prelude]
-use ::ztd::prelude::*;
-use ::ztd::fold::{Max, Sum};
+use ::machines::mtd::prelude::*;
+use ::machines::mtd::fold::{Max, Sum};
 
 // std: let mut t = 0; let mut m = 0; for c in &costs { t += c; m = m.max(*c); }
 let costs = vec![3u32, 9, 4];
@@ -51,7 +51,7 @@ tables.
 
 **When stuck:** what is the answer, as a value that eats one item? Write that type. Fold.
 
-Next: `REWRITING.md` (in the docs: `ztd::rewriting`) is the full playbook: loop shapes,
+Next: `REWRITING.md` (in the docs: `machines::mtd::rewriting`) is the full playbook: loop shapes,
 patterns, errors and fixes. `HAZARDS.md` says what to test.
 
 ## Sources
@@ -84,7 +84,7 @@ from a `HashSet` looks ordered and is not. So a slice still reads, but claims no
 
 * **`fold` takes a state.** `xs.fold(Sum(0))`, not `xs.fold(0, |a, b| a + b)`.
 * **`next` is sealed.** Read with `first`, `nth(0)`, `find`, or a fold.
-* **No `for` over ztd containers.** A fold, a `map`, or a `collect`.
+* **No `for` over mtd containers.** A fold, a `map`, or a `collect`.
 * **Loops by another name are gone:** `for_each`, `try_for_each`, `reduce`, `scan`,
   `max_by`, `min_by`, `is_sorted_by`, `rposition`. Fold into a state, run a machine, or give a
   key (`max_by_key`).
@@ -112,10 +112,10 @@ from a `HashSet` looks ordered and is not. So a slice still reads, but claims no
 
 ```rust
 #![no_implicit_prelude]
-use ::ztd::prelude::*;
-use ::ztd::collections::HashMap;
-use ::ztd::execution::ByHand;
-use ::ztd::fold::{FoldFrom, Sum};
+use ::machines::mtd::prelude::*;
+use ::machines::mtd::collections::HashMap;
+use ::machines::mtd::execution::ByHand;
+use ::machines::mtd::fold::{FoldFrom, Sum};
 
 let text = "the cat saw the other cat";
 let counts = FoldFrom(HashMap::<&str, Sum<u32>>::new()).fold(text.split_whitespace().map(|w| (w, 1)));
@@ -128,12 +128,12 @@ picked.push(1);
 assert_eq!(picked.sorted().first(), Some(&1));
 ```
 
-Code that keeps std's prelude can import ztd's names one by one. A std source is then passed
+Code that keeps std's prelude can import mtd's names one by one. A std source is then passed
 to a machine, not chained, since a method on it would be found in both `Iterator`s (E0034):
 
 ```rust
-use ztd::fold::count;
-use ztd::machines::Machine;
+use machines::mtd::fold::count;
+use machines::mtd::machines::Machine;
 assert_eq!(count().fold_wrapped("one two three".split(' ')), Some(3));
 ```
 
@@ -148,25 +148,25 @@ stopped vectorization in one port: 1.3x to 1.7x).
 
 ## Paths
 
-| ztd | what it is |
+| mtd | what it is |
 |---|---|
-| `ztd::vec::{Vec, IntoIter, Drain}`, `ztd::vec!` | the crate's `Vec`, its iterators, its literal |
+| `machines::mtd::vec::{Vec, IntoIter, Drain}`, `machines::mtd::vec!` | the crate's `Vec`, its iterators, its literal |
 | `Vec::from(array)`, `Vec::from(&array)`, `Vec::<u8, Text>::from(string)` | an array or a text's bytes: list contract (std: `to_vec`, `into_bytes`) |
 | `Vec::<T, ByHand>::from(slice)` | a bare slice: claims nothing |
 | `a.eat(x)`, `a.eat(b)`, `a.eat(&array)` | std's `push`, `append`, `extend_from_slice`: an item, or a run (`Vec`, `Seq`, array) that claims at least `a`'s `G`; a bare slice only into a `Vec` by hand |
 | `xs.fold(&mut a)`, `pairs.fold(map.overwrites())` | std's `extend`: there is no `Extend`; the fold needs what `collect` needs |
 | `a.split_off(i)`, `vs.concat()` | std's, keeping `G`; `split_off` needs positions or a `Vec` by hand |
-| `ztd::io::read_to_end(reader)`, `ztd::fs::read(path)` | a reader's or a file's bytes: `Vec<u8, Text>`; only readers of the system (std only) |
-| `ztd::collections::{Seq, HashMap, HashSet, BTreeMap, BTreeSet, VecDeque, BinaryHeap, LinkedList}` | the crate's collections, and their modules with std's other items (`Entry`, ...) |
-| `ztd::sync::mpsc` | channels whose receiver is a stream |
-| `ztd::array::from_fn` | std's, taking `Fn` |
-| `ztd::iter` | the crate's iterator traits and combinators, with std's sources and adapter types |
-| `ztd::{base, cata, data, execution, fold, machines, push_based, scan, sealing, slots, std_iters}` | every module of the `machines` crate, at the same path |
-| `ztd::rewriting` | the rewriting playbook |
-| `ztd::prelude` | std's prelude (`Option`, `Some`, `Ok`, `String`, `Box`, ...) with the crate's `Iterator`, `IntoIterator`, `FromIterator`, `Vec`, `vec!`, `Sealed`; std's `Extend` refused |
+| `machines::mtd::io::read_to_end(reader)`, `machines::mtd::fs::read(path)` | a reader's or a file's bytes: `Vec<u8, Text>`; only readers of the system (std only) |
+| `machines::mtd::collections::{Seq, HashMap, HashSet, BTreeMap, BTreeSet, VecDeque, BinaryHeap, LinkedList}` | the crate's collections, and their modules with std's other items (`Entry`, ...) |
+| `machines::mtd::sync::mpsc` | channels whose receiver is a stream |
+| `machines::mtd::array::from_fn` | std's, taking `Fn` |
+| `machines::mtd::iter` | the crate's iterator traits and combinators, with std's sources and adapter types |
+| `machines::mtd::{base, cata, data, execution, fold, machines, push_based, scan, sealing, slots, std_iters}` | every module of the `machines` crate, at the same path |
+| `machines::mtd::rewriting` | the rewriting playbook |
+| `machines::mtd::prelude` | std's prelude (`Option`, `Some`, `Ok`, `String`, `Box`, ...) with the crate's `Iterator`, `IntoIterator`, `FromIterator`, `Vec`, `vec!`, `Sealed`; std's `Extend` refused |
 | everything else | std's, at the same path |
 
-Without std, depend on ztd with `default-features = false` from a `no_std` crate with
+Without std, depend on mtd with `default-features = false` from a `no_std` crate with
 `extern crate alloc;`: the paths are core's and alloc's, and the prelude is core's with alloc's
 `Box`, `String`, `ToString`, `ToOwned` and the same swaps. Missing then is what needs std:
 `HashMap`, `HashSet`, `sync::mpsc`, `fs`, `io`, `env`, `thread`, `time::{Instant, SystemTime}`,
@@ -176,32 +176,32 @@ Without std, depend on ztd with `default-features = false` from a `no_std` crate
 
 Two tools. Use both.
 
-* **Clippy with `ztd/clippy.toml`.** Refuses every method of std's `Iterator` (with what to
+* **Clippy with `clippy.toml`.** Refuses every method of std's `Iterator` (with what to
   use instead), std's closure-driven sources, std's methods outside `Iterator` that run an
   `FnMut` per item (`array::from_fn`, `fill_with`, `sort_by`, `binary_search_by`, `retain`,
   `dedup_by`, ...), std's ways to a std `Vec` that drop a contract (`to_vec`, `concat`,
   `join`, `into_bytes`, `fs::read`, `read_to_end`), std's collections (`Vec`, `VecDeque`,
-  `LinkedList`, `BinaryHeap`, `BTreeMap`, `BTreeSet`, `HashMap`, `HashSet`: use ztd's, which
+  `LinkedList`, `BinaryHeap`, `BTreeMap`, `BTreeSet`, `HashMap`, `HashSet`: use mtd's, which
   carry what filled them), and interior mutability (`Cell`, `RefCell`, `Mutex`, atomics,
-  `thread_local!`, ...). ztd's types under std's names are not caught: clippy matches by path.
+  `thread_local!`, ...). mtd's types under std's names are not caught: clippy matches by path.
 * **Crossing to std.** Where an API needs std's collection, cross with `into_std()` (out) or
   `From` (in), and mark the site: `#[allow(clippy::disallowed_types, reason = "..")]`, the
   reason saying why std's type is needed there (Rust 1.81+; before, a comment above it).
-* **`ztd-lint`** finds every `for`, `while`, `while let` and `loop`: in code, in macros, and
+* **`machines-lint`** finds every `for`, `while`, `while let` and `loop`: in code, in macros, and
   in the Rust examples of doc comments and Markdown files.
 
-Set up: copy `ztd/clippy.toml` to the crate root, or in `.cargo/config.toml`:
+Set up: copy `clippy.toml` to the crate root, or in `.cargo/config.toml`:
 
 ```toml
 [env]
-CLIPPY_CONF_DIR = { value = "path/to/ztd", relative = true }
+CLIPPY_CONF_DIR = { value = "path/to/machines", relative = true }
 ```
 
 Run:
 
 ```text
 cargo clippy --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::disallowed_macros
-cargo run --manifest-path path/to/machines/ztd-lint/Cargo.toml -- path/to/crate
+cargo run --manifest-path path/to/machines/machines-lint/Cargo.toml -- path/to/crate
 ```
 
 **Check the setup once.** A silent run may mean clippy did not find the file. Add
@@ -215,13 +215,13 @@ A loop that must stay says why, on its line or the line above:
 
 Gotchas:
 
-* **Markdown.** `ztd-lint` reads the fences rustdoc compiles. In a `.md` file that a `.rs`
+* **Markdown.** `machines-lint` reads the fences rustdoc compiles. In a `.md` file that a `.rs`
   file includes as docs (`#[doc = include_str!("README.md")]`), a fence with no language is
   Rust, so tag pasted errors and shell output there as `text`; in any other `.md` file, only a
   fence tagged `rust` (or `no_run`, `ignore`, `compile_fail`, ...) is.
 * **Dependencies' macros.** A `macro_rules!` from another crate expands into yours and is
   linted as yours (`bencher::benchmark_main!` is one).
-* **Doc examples.** Clippy does not lint doctests; `ztd-lint` does.
+* **Doc examples.** Clippy does not lint doctests; `machines-lint` does.
 * **`#[allow]`.** `#[allow(clippy::disallowed_methods)]` lifts the lint with no reason
   required. Write one anyway. For `thread_local!`, only a crate-root `#![allow]` works.
 

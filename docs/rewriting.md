@@ -1,11 +1,11 @@
-# Rewriting a project with ztd
+# Rewriting a project with mtd
 
 Read this before you rewrite anything. Every example here compiles; the ones marked
 `compile_fail` show the error you will see.
 
 ## The shift
 
-Do not translate loops. A loop says *how*. ztd wants *what*:
+Do not translate loops. A loop says *how*. mtd wants *what*:
 
 1. **What does the input mean?** That is its contract.
 2. **What is the answer?** That is a state: a value that eats one item.
@@ -13,8 +13,8 @@ Do not translate loops. A loop says *how*. ztd wants *what*:
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::fold::{Max, Sum};
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::fold::{Max, Sum};
 
 // std: let mut t = 0; let mut m = 0; for c in &costs { t += c; m = m.max(*c); }
 let costs = vec![3u32, 9, 4];
@@ -120,16 +120,16 @@ Each consumer states what it needs. A stronger contract always satisfies a weake
 | `?` inside the loop | `collect::<Result<Vec<_>, _>>()`, `xs.try_fold(state)`, or `xs.until_err()` (the `Ok`s up to the first `Err`; in order, `.end()` gives it; with no order, only `any` and `all` read them, and the `Err` is not read back) |
 | `while` with no input stream | `unfold(seed, step, lawful_reasoning)`: a claim, see below |
 | `while let Some(x) = it.next()` | not available: `next` is sealed. Fold, `first`, or `nth(0)` |
-| recursion over a tree | `#[derive(Recursive)]` and a `FoldAlg` (`ztd::cata`); many children in ztd's `Vec`, whose answers come in order |
+| recursion over a tree | `#[derive(Recursive)]` and a `FoldAlg` (`machines::mtd::cata`); many children in mtd's `Vec`, whose answers come in order |
 | writing into a slice by index | `machines::slots::Slots`, or `data::map_in_place` |
 | `v.sort(); v` | `xs.sorted()` |
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::collections::HashMap;
-use ::ztd::fold::{FoldFrom, Sum};
-use ::ztd::machines::{Machine, Mealy};
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::collections::HashMap;
+use ::machines::mtd::fold::{FoldFrom, Sum};
+use ::machines::mtd::machines::{Machine, Mealy};
 
 let words = "a b a c a";
 let counts = FoldFrom(HashMap::<&str, Sum<u32>>::new()).fold(words.split(' ').map(|w| (w, 1)));
@@ -157,9 +157,9 @@ refusal. `try_fold` stops at the first refusal.
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::execution::Strict;
-use ::ztd::machines::MutatedBy;
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::execution::Strict;
+use ::machines::mtd::machines::MutatedBy;
 
 #[derive(Default)]
 struct Minutes { total: u64, num: u64 }
@@ -191,10 +191,10 @@ inner loop is a machine that carries the cell to the left.
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
+# use ::machines::mtd::prelude::*;
 use ::std::convert::Infallible;
-use ::ztd::execution::Strict;
-use ::ztd::machines::{Mealy, MutatedBy};
+use ::machines::mtd::execution::Strict;
+use ::machines::mtd::machines::{Mealy, MutatedBy};
 
 struct Row<'b> { b: &'b str, row: Vec<usize> }
 
@@ -226,7 +226,7 @@ assert_eq!(levenshtein("kitten", "sitting"), 3);
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
+# use ::machines::mtd::prelude::*;
 let field: String = "abc,def".chars().take_while(|c| *c != ',').collect();
 assert_eq!((field.as_str(), field.len()), ("abc", 3)); // 3 bytes consumed
 ```
@@ -238,10 +238,10 @@ machine that may halt.
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
+# use ::machines::mtd::prelude::*;
 use ::std::ops::ControlFlow::{self, Break, Continue};
-use ::ztd::execution::Strict;
-use ::ztd::machines::{Folds, Machine};
+use ::machines::mtd::execution::Strict;
+use ::machines::mtd::machines::{Folds, Machine};
 
 /// The number at the front of a text: it stops at the first non-digit.
 struct LeadingNumber;
@@ -277,8 +277,8 @@ in one port that changed which error was reported, and only the ported tests cau
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::iter::unfold;
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::iter::unfold;
 
 let words = unfold(
     "let x  = 42",
@@ -297,7 +297,7 @@ assert_eq!(words, vec!["let", "x", "=", "42"]);
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
+# use ::machines::mtd::prelude::*;
 let law = |n: u32| n.to_string().parse::<u32>() == Ok(n);
 assert_eq!((0..1000u32).find(|n| !law(*n)), None);
 ```
@@ -332,11 +332,11 @@ Make the algebra do the work; do not undo it. Three moves, each with a law:
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
+# use ::machines::mtd::prelude::*;
 use ::std::convert::Infallible;
-use ::ztd::collections::Seq;
-use ::ztd::execution::Counted;
-use ::ztd::machines::MutatedBy;
+use ::machines::mtd::collections::Seq;
+use ::machines::mtd::execution::Counted;
+use ::machines::mtd::machines::MutatedBy;
 
 /// Newlines, counted a run at a time. Law: eating a run = eating its bytes in order, and a
 /// count ignores order, so runs may come in any order, each once.
@@ -375,9 +375,9 @@ assert_eq!(text.chunks(2).fold(Newlines::default()).0, 3);
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::collections::HashSet;
-use ::ztd::execution::{lattice::Yes, Clauses, Ending, Exits, No, Plain, RepeatsMatter};
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::collections::HashSet;
+use ::machines::mtd::execution::{lattice::Yes, Clauses, Ending, Exits, No, Plain, RepeatsMatter};
 
 // A total needs each item once, that the stream not go on for ever (one bit of the finiteness
 // clause), and the whole stream, not a part an arrival chose (one bit of the exit clause).
@@ -404,12 +404,12 @@ assert_eq!(evens(5).sum::<u32>(), 6);
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::execution::{Ends, Satisfies};
-use ::ztd::fold::{take_first, Sum};
-use ::ztd::iter::forever;
-use ::ztd::machines::{ContractMorphism, InfalliblyMutatedBy, Machine};
-use ::ztd::push_based::{ended, Faucet, Sink, SinkEnds};
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::execution::{Ends, Satisfies};
+use ::machines::mtd::fold::{take_first, Sum};
+use ::machines::mtd::iter::forever;
+use ::machines::mtd::machines::{ContractMorphism, InfalliblyMutatedBy, Machine};
+use ::machines::mtd::push_based::{ended, Faucet, Sink, SinkEnds};
 
 // Any state, over any stream that meets its need and ends.
 fn fold_all<I, S>(xs: I, s: S) -> S
@@ -451,15 +451,15 @@ assert_eq!(run(&take_first(), forever(5u32, |n| (n, n + 1), "from n alone")), So
 std hands back a std `Vec` in many places. A std `Vec` claims nothing, and every fold refuses
 it. Take the crate's `Vec` instead:
 
-| std | ztd | contract |
+| std | mtd | contract |
 |---|---|---|
 | `b"ab".to_vec()`, `array.to_vec()` | `Vec::from(b"ab")`, `Vec::from(&array)`; moved: `Vec::from(array)` | list contract |
 | `slice.to_vec()` | `seq.to_vec()` for a `Seq`; a bare slice: `Vec::<T, ByHand>::from(slice)` | the `Seq`'s; nothing |
 | `s.into_bytes()` | `Vec::<u8, Text>::from(s)` (no copy) | `Text` |
-| `fs::read(path)` | `ztd::fs::read(path)` | `Text` |
-| `r.read_to_end(&mut buf)` | `let buf = ztd::io::read_to_end(r)?;` (a file, stdin, a socket, a pipe) | `Text` |
-| `[a, b].concat()` | `vec![a, b].concat()`, `Seq::from(&[a, b]).concat()` (ztd `Vec`s or `Seq`s) | outer and inner, as `flatten` |
-| `parts.join(", ")` | `parts.join(", ")` on a ztd `Vec` of texts | (a `String`) |
+| `fs::read(path)` | `machines::mtd::fs::read(path)` | `Text` |
+| `r.read_to_end(&mut buf)` | `let buf = machines::mtd::io::read_to_end(r)?;` (a file, stdin, a socket, a pipe) | `Text` |
+| `[a, b].concat()` | `vec![a, b].concat()`, `Seq::from(&[a, b]).concat()` (mtd `Vec`s or `Seq`s) | outer and inner, as `flatten` |
+| `parts.join(", ")` | `parts.join(", ")` on a mtd `Vec` of texts | (a `String`) |
 | `a.push(x)`, `a.append(&mut b)`, `a.extend_from_slice(&arr)` | `a.eat(x)`, `a.eat(b)`, `a.eat(&arr)`: a `Vec`, a `Seq` or an array that claims at least `G` | `G` |
 | `buf.extend_from_slice(s)` (a bare slice) | `buf.eat(s)`, on a `Vec<T, ByHand>` | nothing |
 | `a.extend(xs)` | `xs.fold(&mut a)` (a map, last value winning: `xs.fold(map.overwrites())`); there is no `Extend` | what `collect` needs |
@@ -470,8 +470,8 @@ the container's. Read the container.
 
 ```rust
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::execution::{ByHand, Text};
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::execution::{ByHand, Text};
 
 let method: Vec<u8> = Vec::from(b"GET ");                // std: b"GET ".to_vec()
 let mut line = vec![method, Vec::from(b"/")].concat();   // std: [a, b].concat()
@@ -560,7 +560,7 @@ socket's lines).
 | `this stream has no order that is the same on every run, and this consumer needs one` | you asked an order question of an unordered stream | ask an order-free question (`max`, `Sum`), collect into a set, or `sorted()` first |
 | `` `X` is not a state that eats `Y` `` | `fold` takes a state, not `(init, closure)` | `xs.fold(Sum(0))`; for your own answer, implement `InfalliblyMutatedBy<Y>` |
 | `this method takes 1 argument but 0 arguments were supplied` on `next()` | `next` is sealed | `first()`, `nth(0)`, or a fold |
-| `` `Vec<T>` is not an iterator `` on a `for` loop | ztd containers have no `for` | a fold, a `map`, or a `collect` |
+| `` `Vec<T>` is not an iterator `` on a `for` loop | mtd containers have no `for` | a fold, a `map`, or a `collect` |
 | `no order` on a slice (`&[T]`) | a bare slice claims nothing | take a `Seq` (`vec.as_seq()`, `Seq::from(&array)`), or `Seq::declare` with its reasoning |
 | E0271 on `Contract` | a returned `impl Iterator` hides its contract, or a generic bound is too weak | name the contract: `Contract = Plain` |
 | `multiple impls ... OrderMetBy<_>` | an empty `vec![]` with no type | write the type |
@@ -574,8 +574,8 @@ socket's lines).
 
 ```rust,compile_fail
 # #![no_implicit_prelude]
-# use ::ztd::prelude::*;
-use ::ztd::collections::HashSet;
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::collections::HashSet;
 let ids = HashSet::from([1u32, 2, 3]);
 let _ = ids.into_iter().last(); // no order: there is no last member of a set
 ```
@@ -597,11 +597,11 @@ those, not the folds.
 
 ## Lints
 
-Copy `ztd/clippy.toml` into your crate, or point `CLIPPY_CONF_DIR` at it. Then:
+Copy `clippy.toml` into your crate, or point `CLIPPY_CONF_DIR` at it. Then:
 
 ```text
 cargo clippy --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::disallowed_macros
-cargo run --manifest-path path/to/machines/ztd-lint/Cargo.toml -- path/to/crate
+cargo run --manifest-path path/to/machines/machines-lint/Cargo.toml -- path/to/crate
 ```
 
 A loop that must stay says why, on its line or the line above:
@@ -629,7 +629,7 @@ weaker one is needed.
 
 ### For Haskellers
 
-| ztd | Haskell |
+| mtd | Haskell |
 |---|---|
 | list contract, bag, set | `[a]`, `MultiSet a`, `Set a` |
 | `xs.fold(state)` | `foldl' (flip eat) state xs`; for a monoid, `foldMap` |

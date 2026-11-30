@@ -1,7 +1,7 @@
 #![no_std]
 #![warn(missing_docs)]
 // The library gives contracts to std's iterators and containers, so it reads them directly;
-// what it exposes is checked. Application code is linted with ztd/clippy.toml, and so are
+// what it exposes is checked. Application code is linted with clippy.toml, and so are
 // the tests in each module.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -10,7 +10,7 @@
 //! No loops. A stream says what it means. An answer says what it needs. The compiler checks
 //! one against the other.
 //!
-//! Rewriting an application? Use `ztd`: std's paths, this crate's types. Read its
+//! Rewriting an application? Use `machines::mtd`: std's paths, this crate's types. Read its
 //! `rewriting` guide first. This page is the library underneath.
 //!
 //! ```
@@ -44,10 +44,10 @@
 //! * [`iter`] — iterators with contracts, and their combinators; `items.fold(state)`.
 //! * [`collections`] — std's collections read as streams with contracts, and `vec!`. A
 //!   `Vec` carries the contract of the stream it holds, and offers each method only where
-//!   that contract makes its answer true. std's channels are ztd's (`ztd::sync::mpsc`).
+//!   that contract makes its answer true. std's channels are mtd's (`machines::mtd::sync::mpsc`).
 //! * [`std_iters`] — std's iterators over values (texts, paths, ranges, `Option`), std's I/O
 //!   sources, and std's adapters over them, each with the strongest contract true of it.
-//!   The `ztd` crate lays all of this out at std's paths.
+//!   The `machines::mtd` crate lays all of this out at std's paths.
 //! * [`machines`] — states ([`machines::MutatedBy`], which may refuse an item, and
 //!   [`machines::InfalliblyMutatedBy`], which does not; [`machines::HasUnit`],
 //!   [`machines::Monoid`]), machines ([`machines::Machine`]: behaviour through `&self`, a
@@ -110,7 +110,7 @@
 //!
 //! | shape | pulled | pushed |
 //! |---|---|---|
-//! | source | `from_std`, `from_unseen`, `declare`, `unfold`, `forever`; `std_iters`; `collections`; ztd's `sync::mpsc` | every iterator; a faucet of one's own (a walk that reads the sink's heartbeat) |
+//! | source | `from_std`, `from_unseen`, `declare`, `unfold`, `forever`; `std_iters`; `collections`; mtd's `sync::mpsc` | every iterator; a faucet of one's own (a walk that reads the sink's heartbeat) |
 //! | map | `Map` (a closure is a machine), `Values`, `Filter`, `Each` (a fold per item) | the same machines, in front of a sink |
 //! | step with memory | `Mealy`, `Enumerate`, `FirstSeen`, `PerKey` | a [`machines::BlackboxMachine`] |
 //! | compose | `then` | `then`, started (`start_at`) |
@@ -241,7 +241,13 @@ pub mod fold;
 #[doc = include_str!("../HAZARDS.md")]
 pub mod hazards {}
 pub mod iter;
+/// Finds the loops in a crate: `for`, `while`, `while let` and `loop`, in code, in
+/// macros and in doc examples. The `machines-lint` binary runs it.
+#[cfg(feature = "lint")]
+pub mod lint;
 pub mod machines;
+/// std's module paths, carrying this crate's types. See [`mtd`].
+pub mod mtd;
 pub mod nonblocking;
 pub mod push_based;
 pub mod scan;

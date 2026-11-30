@@ -1,8 +1,8 @@
-//! # ztd-lint — the loops in a crate
+//! # lint — the loops in a crate
 //!
-//! Application code written against `ztd` runs machines over streams with contracts, and has
+//! Application code written against `mtd` runs machines over streams with contracts, and has
 //! no loops: a loop is control flow that no contract sees. Clippy refuses std's iterator
-//! methods and interior mutability with the settings in `ztd/clippy.toml`, but it has no lint
+//! methods and interior mutability with the settings in `clippy.toml`, but it has no lint
 //! for a loop, so this finds them: every `for`, `while`, `while let` and `loop`, in code,
 //! inside macro invocations and `macro_rules!` bodies, and in the Rust examples of doc
 //! comments and Markdown files.
@@ -30,6 +30,13 @@
 // A tool over syn's trees and the file system, read with std's iterators and kept in std's
 // collections (syn's and std::fs's own types); it has no loops.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
+// This module was its own crate and had std's prelude. As a module of a `no_std`
+// crate it must name what it uses. The `lint` feature turns `std` on.
+use ::std::borrow::ToOwned;
+use ::std::string::{String, ToString};
+use ::std::vec::Vec;
+use ::std::{format, vec};
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
