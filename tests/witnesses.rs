@@ -2,11 +2,11 @@
 //! measurement that isn't re-verified is a future lie (we committed the
 //! phantom-MSRV version of that sin once; this file is the penance).
 
-// Written against affine-cat with std's prelude: its `Vec`s are std's, filled from streams
+// Written against machines with std's prelude: its `Vec`s are std's, filled from streams
 // with contracts, where the contract ends (a crossing to std).
 #![allow(clippy::disallowed_types)]
-use affine_cat::cata::{pair_owned, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
-use affine_cat_derive::Recursive;
+use machines::cata::{pair_owned, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
+use machines_derive::Recursive;
 use counters::{Relaxed, FORCED, LIVE, PEAK};
 
 /// What the witnesses count, from `Drop` and from inside thunks, where no machine's state
@@ -137,8 +137,8 @@ fn documented_numbers_still_hold() {
 
 // ===== #[recursive(scope)]: the AbsorbEnv theorems, live =====
 mod scoped {
-    use affine_cat::cata::{FoldAlg, ScopedEnv};
-    use affine_cat_derive::Recursive;
+    use machines::cata::{FoldAlg, ScopedEnv};
+    use machines_derive::Recursive;
 
     /// de Bruijn depth with saved-snapshot frames — the exact model of
     /// AbsorbEnv.agda (enter = suc, exit = restore saved).
@@ -245,12 +245,12 @@ mod scoped {
 
 // ===== derive robustness: named fields, generics, via-form =====
 mod robust {
-    use affine_cat::cata::{FoldAlg, IntoFoldAlg};
-    use affine_cat::collections::Vec;
-    use affine_cat::fold::sum;
-    use affine_cat::machines::Machine;
-    use affine_cat::vec;
-    use affine_cat_derive::Recursive;
+    use machines::cata::{FoldAlg, IntoFoldAlg};
+    use machines::collections::Vec;
+    use machines::fold::sum;
+    use machines::machines::Machine;
+    use machines::vec;
+    use machines_derive::Recursive;
 
     // named-field variants: patterns and layers in struct-variant syntax
     #[derive(Recursive)]
@@ -367,16 +367,16 @@ mod robust {
 
 // ===== try_fold2: the non-scoped family drivers, first coverage =====
 mod family_plain {
-    use affine_cat::vec;
+    use machines::vec;
 
-    use affine_cat::fold::sum;
-    use affine_cat::iter::{IntoIterator, Iterator};
-    use affine_cat::machines::{Compose, Machine};
-    use affine_cat_derive::recursive_family;
+    use machines::fold::sum;
+    use machines::iter::{IntoIterator, Iterator};
+    use machines::machines::{Compose, Machine};
+    use machines_derive::recursive_family;
 
     #[recursive_family]
     mod ast {
-        use affine_cat::collections::Vec;
+        use machines::collections::Vec;
         pub enum Expr {
             Num(i64),
             Sum(Box<Expr>, Box<Expr>),
@@ -477,13 +477,13 @@ mod family_plain {
 
 // ===== zero-coverage sweep: shipped paths never executed =====
 mod coverage_sweep {
-    use affine_cat::cata::{IntoFoldAlg, ScopedEnv, ScopedEnvWith, Thunk};
-    use affine_cat::collections::Vec;
-    use affine_cat::fold::sum;
-    use affine_cat::iter::{IntoIterator, Iterator};
-    use affine_cat::machines::Machine;
-    use affine_cat::vec;
-    use affine_cat_derive::{recursive_family, Recursive};
+    use machines::cata::{IntoFoldAlg, ScopedEnv, ScopedEnvWith, Thunk};
+    use machines::collections::Vec;
+    use machines::fold::sum;
+    use machines::iter::{IntoIterator, Iterator};
+    use machines::machines::Machine;
+    use machines::vec;
+    use machines_derive::{recursive_family, Recursive};
 
     // (1) codata under the consuming derive.
     #[derive(Recursive)]
@@ -551,7 +551,7 @@ mod coverage_sweep {
     // never generated before)
     #[recursive_family]
     mod q {
-        use affine_cat::collections::Vec;
+        use machines::collections::Vec;
         pub enum Cond {
             #[allow(dead_code)]
             T,
@@ -672,8 +672,8 @@ mod coverage_sweep {
 
 // ===== Forced holes get the borrowed face ONLY =====
 mod forced_hole_gate {
-    use affine_cat::cata::{FoldAlg, Hole, Holes};
-    use affine_cat_derive::Recursive;
+    use machines::cata::{FoldAlg, Hole, Holes};
+    use machines_derive::Recursive;
     use core::ops::ControlFlow;
     use std::rc::Rc;
 
@@ -729,10 +729,10 @@ mod forced_hole_gate {
 
 // ===== Vec IS a scope stack, no newtype =====
 mod blanket_scoped_env {
-    use affine_cat::cata::FoldAlg;
-    use affine_cat::collections::Vec;
-    use affine_cat::execution::ByHand;
-    use affine_cat_derive::Recursive;
+    use machines::cata::FoldAlg;
+    use machines::collections::Vec;
+    use machines::execution::ByHand;
+    use machines_derive::Recursive;
 
     /// A scope stack is written by hand, so it is the crate's `Vec` that claims nothing.
     type Stack = Vec<u32, ByHand>;
@@ -769,8 +769,8 @@ mod blanket_scoped_env {
 
 // ===== composition-gap witnesses =====
 mod composition_blankets {
-    use affine_cat::cata::{pair, FoldAlg};
-    use affine_cat_derive::Recursive;
+    use machines::cata::{pair, FoldAlg};
+    use machines_derive::Recursive;
     use std::rc::Rc;
 
     // shared pointers auto-classify as borrowed-face holes: plain field,
@@ -819,8 +819,8 @@ mod composition_blankets {
 
 // ===== [persona delta] custom pointer, plain field, no attribute =====
 mod custom_pointer_no_attr {
-    use affine_cat::cata::{FoldAlg, Hole, Holes};
-    use affine_cat_derive::Recursive;
+    use machines::cata::{FoldAlg, Hole, Holes};
+    use machines_derive::Recursive;
     use core::ops::ControlFlow;
 
     struct P<T>(Box<T>);

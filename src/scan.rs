@@ -8,18 +8,18 @@
 //! A retry in place is a repeat of a prefix's answer, so it needs no more of retries than
 //! the fold does: `Running(max())` reads a feed that may repeat, `Running(count())` does not.
 //! ```
-//! use affine_cat::{collections::Vec, execution::*, fold::{max, Max}, iter::declare, prelude::*, scan::Running};
+//! use machines::{collections::Vec, execution::*, fold::{max, Max}, iter::declare, prelude::*, scan::Running};
 //! let highs: Vec<Max<u32>, Stutters> = declare::<Stutters, _>([2u32, 2, 87], "a retried step").through(Running(max())).collect();
 //! assert_eq!(highs.last(), Some(&Max(87)));
 //! ```
 //! ```compile_fail,E0277
-//! use affine_cat::{execution::*, fold::count, iter::declare, prelude::*, scan::Running};
+//! use machines::{execution::*, fold::count, iter::declare, prelude::*, scan::Running};
 //! // error: items of this stream may arrive more than once, and this consumer sees each arrival
 //! let _ = declare::<Stutters, _>([2u32, 2, 87], "a retried step").through(Running(count()));
 //! ```
 //!
 //! ```
-//! use affine_cat::{execution::*, fold::{sum, Sum}, iter::{declare, Iterator}, machines::Machine, scan::Running};
+//! use machines::{execution::*, fold::{sum, Sum}, iter::{declare, Iterator}, machines::Machine, scan::Running};
 //! let ticks = declare::<Plain, _>([3u32, 1, 4], "in arrival order");
 //! let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
 //! assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
@@ -34,21 +34,21 @@
 //! over a fold's provisional totals (`MustFinish`), a running maximum is provisional too, and
 //! cut short it is refused:
 //! ```compile_fail,E0277
-//! use affine_cat::{fold::{max, sum}, prelude::*, scan::Running, vec};
+//! use machines::{fold::{max, sum}, prelude::*, scan::Running, vec};
 //! let totals = vec![3u32, 1, 4].into_iter().through(sum::<u32>());
 //! // error: only the whole of this stream is an answer, and this consumer reads part of it
 //! let _ = totals.through(Running(max())).take(1).count();
 //! ```
 //! Over the stream itself it is cut short as before:
 //! ```
-//! use affine_cat::{fold::max, prelude::*, scan::Running, vec};
+//! use machines::{fold::max, prelude::*, scan::Running, vec};
 //! let highs = vec![3u32, 1, 4].into_iter().through(Running(max()));
 //! assert_eq!(highs.take(2).count(), 2);
 //! ```
 //!
 //! A running total sees the order, so a stream that promises none is refused:
 //! ```compile_fail
-//! use affine_cat::{execution::*, fold::sum, iter::{declare, Iterator}, scan::Running};
+//! use machines::{execution::*, fold::sum, iter::{declare, Iterator}, scan::Running};
 //! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading per sensor");
 //! readings.through(Running(sum()));
 //! ```

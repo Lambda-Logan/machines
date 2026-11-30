@@ -3,7 +3,7 @@
 //! a consumer writes; a future `#[derive(Recursive)]` would delete the
 //! section marked BOILERPLATE.
 
-use affine_cat::cata::{at_any, pair, FoldAlg, Recursive};
+use machines::cata::{at_any, pair, FoldAlg, Recursive};
 
 // ---- the consumer's IR ----
 enum Expr {

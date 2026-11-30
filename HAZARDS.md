@@ -48,8 +48,8 @@ state directly, with no contracts involved:
 | `RepeatsMatter, ConsistentOrder` | nothing to test: it trusts nothing |
 
 ```rust
-use affine_cat::machines::{HasUnit, InfalliblyMutatedBy, MutatedBy};
-use affine_cat::execution::*;
+use machines::machines::{HasUnit, InfalliblyMutatedBy, MutatedBy};
+use machines::execution::*;
 use core::convert::Infallible;
 
 /// The ids seen: repeats and order mean nothing to it.

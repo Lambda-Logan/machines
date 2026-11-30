@@ -9,5 +9,5 @@ publish = false
 [dependencies]
 ztd = { path = "../..", default-features = false }
 
-# Not a member of the affine-cat workspace: the workspace turns std on.
+# Not a member of the machines workspace: the workspace turns std on.
 [workspace]

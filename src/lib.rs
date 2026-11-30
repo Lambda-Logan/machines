@@ -5,7 +5,7 @@
 // the tests in each module.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-//! # affine-cat
+//! # machines
 //!
 //! No loops. A stream says what it means. An answer says what it needs. The compiler checks
 //! one against the other.
@@ -14,7 +14,7 @@
 //! `rewriting` guide first. This page is the library underneath.
 //!
 //! ```
-//! use affine_cat::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
+//! use machines::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
 //! // `vec!` carries the list contract: it has an order, so it has a last item.
 //! assert_eq!(vec![2u32, 2, 87].into_iter().fold(Last(0)), Last(87));
 //! // A set's members come in any order. A total does not care.
@@ -249,9 +249,20 @@ pub mod sealing;
 pub mod slots;
 pub mod std_iters;
 
+/// The traits of [`machines`], at the crate root.
+///
+/// A state and a machine are the two things application code writes, so their traits are
+/// reachable as `machines::Machine` as well as `machines::machines::Machine`. The structs
+/// stay in [`machines`], because names such as `Map` and `Take` belong beside the module's
+/// other items.
+pub use machines::{
+    BlackboxMachine, Compose, ContractMorphism, HasUnit, InfalliblyMutatedBy, Machine, Monoid,
+    MutatedBy,
+};
+
 /// The traits and the collections, for glob import. The collections take the place of std's.
 /// `vec!` is not here: a macro from a glob import is ambiguous with std's, so it is imported
-/// by name (`use affine_cat::vec;`).
+/// by name (`use machines::vec;`).
 pub mod prelude {
     pub use crate::base::{Comonoid, Wysiwyg};
     pub use crate::collections::{BTreeMap, BTreeSet, BinaryHeap, LinkedList, Vec, VecDeque};

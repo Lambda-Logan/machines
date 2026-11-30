@@ -3,8 +3,8 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use std::cell::RefCell;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,7 +78,7 @@ fn seeded(d: &Depot, seed: u64) -> Sim<&Depot, Req> {
     Sim::new(d, seed, |_: &Req, r: &mut Rng| 1 + r.below(100))
 }
 /// Run with the loop that refuses racing logic: these plans are blind to arrival order.
-fn run<P: Plan<Req = Req, Got = Got, Contract = affine_cat::execution::Any, Races = Blind>>(
+fn run<P: Plan<Req = Req, Got = Got, Contract = machines::execution::Any, Races = Blind>>(
     p: P,
     bin: impl SinBin<(Seq, Req), (Seq, Got)>,
 ) -> P::Out

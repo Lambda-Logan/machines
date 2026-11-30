@@ -2,10 +2,10 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
-use affine_cat::execution::Strict;
-use affine_cat::machines::BlackboxMachine;
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::execution::Strict;
+use machines::machines::BlackboxMachine;
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use core::ops::ControlFlow::{self, Continue};
 use std::cell::Cell;
 use std::collections::BTreeSet;

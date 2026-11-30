@@ -1,8 +1,8 @@
 //! The transformation family: a constant-folding REWRITE via into_fold.
 //! Payloads are MOVED (the non-Clone Tag proves zero duplication), and
 //! the identity rewrite doubles as an embed check.
-use affine_cat::cata::{pair, pair_owned, FoldAlg, IntoFoldAlg, Rebuild};
-use affine_cat_derive::Recursive;
+use machines::cata::{pair, pair_owned, FoldAlg, IntoFoldAlg, Rebuild};
+use machines_derive::Recursive;
 
 pub struct Tag(pub String); // deliberately not Clone
 

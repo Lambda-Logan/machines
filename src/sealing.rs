@@ -12,7 +12,7 @@ use core::marker::PhantomData as P;
 ///
 /// It lives for one call: an impl cannot keep it in a field and hand it out later.
 /// ```compile_fail
-/// use affine_cat::{execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
+/// use machines::{execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
 /// struct Leak<'a>(Option<Sealed<'a>>);
 /// faucet_by_pull! { ['a] Leak<'a> => u32, Plain; }
 /// impl<'a> Iterator for Leak<'a> {
@@ -33,7 +33,7 @@ impl Sealed<'_> {
     /// std `Iterator` impl that gives this stream to std, or a visitor that hands each item
     /// to a closure.
     /// ```
-    /// use affine_cat::{execution::*, iter::{declare, Iterator}, sealing::Sealed};
+    /// use machines::{execution::*, iter::{declare, Iterator}, sealing::Sealed};
     /// let mut bag = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "a bag");
     /// let any = bag.next(Sealed::unchecked("Either arrival is a right answer here."));
     /// assert!(matches!(any, Some(3 | 1)));

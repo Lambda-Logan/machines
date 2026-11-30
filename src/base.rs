@@ -1,7 +1,7 @@
 //! # `base` — copying, round trips, lenses
 //!
 //! ```
-//! use affine_cat::base::{Comonoid, Rc};
+//! use machines::base::{Comonoid, Rc};
 //! let (a, b) = 7u32.dup(); // a copy, made on purpose
 //! assert_eq!(a, b);
 //! let shared = Rc::from(String::from("read-only"));
@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 ///
 /// # Laws
 /// ```
-/// use affine_cat::base::Comonoid;
+/// use machines::base::Comonoid;
 /// let x = String::from("witness");
 /// let (a, b) = x.clone().dup();
 /// drop(a);
@@ -84,18 +84,18 @@ impl<T: Clone> Comonoid for T {
 /// `Copy` does not imply it: a `&Cell<_>` is `Copy`, and its copies share the cell (test
 /// `copy_diagonal_on_shared_cell_breaks_the_independence_law`):
 /// ```compile_fail
-/// fn wysiwyg<T: affine_cat::base::Wysiwyg>(_: T) {}
+/// fn wysiwyg<T: machines::base::Wysiwyg>(_: T) {}
 /// wysiwyg(&core::cell::Cell::new(1u32));
 /// ```
 /// Breaking the law is a logic error, not undefined behaviour, so the trait is not
 /// `unsafe`. Nothing checks it but the structure: the leaf impls below hold no interior
 /// mutability, the structural ones pass it through what they own or point to, and
-/// `#[derive(Wysiwyg)]` (in `affine-cat-derive`) checks every field.
+/// `#[derive(Wysiwyg)]` (in `machines-derive`) checks every field.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` must show only what it holds: nothing seen through `&` may change",
     label = "needs `Wysiwyg`",
     note = "it is copied (for two machines, or for each run), and a copy that shares a `Cell`, `RefCell` or `Rc` would let one see the other's changes",
-    note = "for a type of your own with no interior mutability: `#[derive(Wysiwyg)]` (`affine-cat-derive`), which checks every field"
+    note = "for a type of your own with no interior mutability: `#[derive(Wysiwyg)]` (`machines-derive`), which checks every field"
 )]
 pub trait Wysiwyg {}
 
@@ -192,8 +192,8 @@ wysiwyg_tuples! {
 /// ([`crate::machines::DfaMachine`]). `#[derive(Finite)]` numbers a fieldless enum's variants
 /// in declaration order; `u8`, `bool`, `()`, pairs and `Option` of finite types are finite.
 /// ```
-/// use affine_cat::base::Finite;
-/// use affine_cat_derive::Finite;
+/// use machines::base::Finite;
+/// use machines_derive::Finite;
 /// #[derive(Clone, Copy, PartialEq, Eq, Debug, Finite)]
 /// enum Mode { Start, InField, Quoted }
 /// assert_eq!(Mode::N, 3);
@@ -204,7 +204,7 @@ wysiwyg_tuples! {
 /// Laws: `index(x) < N`, and `from_index(index(x)) == x`, so no two values share an index.
 /// `from_index(i)` is asked only for `i < N`. The derive counts fieldless variants only:
 /// ```compile_fail
-/// use affine_cat_derive::Finite;
+/// use machines_derive::Finite;
 /// // error: #[derive(Finite)] counts fieldless variants only
 /// #[derive(Clone, Copy, PartialEq, Eq, Finite)]
 /// enum Token { Byte(u8), End }
@@ -338,14 +338,14 @@ shared!(
     /// std's `Arc` of the value is.
     ///
     /// ```
-    /// use affine_cat::base::{Arc, Comonoid};
+    /// use machines::base::{Arc, Comonoid};
     /// let (a, b) = Arc::from(vec![1, 2, 3]).dup(); // no vector is copied
     /// assert_eq!((a.len(), &*a), (3, &*b));
     /// ```
     ///
     /// A value with interior mutability cannot be shared this way:
     /// ```compile_fail
-    /// use affine_cat::base::Arc;
+    /// use machines::base::Arc;
     /// let _ = Arc::from(core::cell::Cell::new(1));
     /// ```
     Arc, StdArc, target_has_atomic = "ptr"

@@ -3,8 +3,8 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![allow(dead_code)]
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Price(pub u32);

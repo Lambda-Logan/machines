@@ -1,7 +1,7 @@
 //! # `execution` — what a stream promises about how it runs
 //!
 //! ```
-//! use affine_cat::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
+//! use machines::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
 //! // `vec!` carries the list contract: it promises an order, so it has a last item.
 //! assert_eq!(vec![2u32, 2, 87].into_iter().fold(Last(0)), Last(87));
 //! // A set promises none; a total does not need one.
@@ -98,7 +98,7 @@ use core::marker::PhantomData as P;
 /// only where the crate's traits make it a law: implementing [`crate::iter::Iterator`],
 /// [`crate::iter::IntoIterator`] or [`crate::machines::MutatedBy`].
 /// ```compile_fail
-/// use affine_cat::execution::*;
+/// use machines::execution::*;
 /// struct Mine;
 /// impl Clauses for Mine {
 ///     type Idempotence = RepeatsMatter;
@@ -166,31 +166,31 @@ pub struct Per<AcrossKeys, WithinKey>(P<(AcrossKeys, WithinKey)>);
 /// A fold reads to the end ([`Ends`] = {ends, stalls}), so it refuses what may go on for ever.
 /// `filter` of a stream that never ends never ends either: it stalls or goes on.
 /// ```compile_fail,E0277
-/// use affine_cat::{iter::forever, prelude::*};
+/// use machines::{iter::forever, prelude::*};
 /// let evens = forever(0u32, |n| (n, n + 1), "the naturals").filter(|n| n % 2 == 0);
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = evens.count();
 /// ```
 /// Taken first, it ends, or stalls if nothing more passes, and a fold reads it:
 /// ```
-/// use affine_cat::{iter::forever, prelude::*};
+/// use machines::{iter::forever, prelude::*};
 /// let evens = forever(0u32, |n| (n, n + 1), "the naturals").filter(|n| n % 2 == 0);
 /// assert_eq!(evens.take(3).count(), 3);
 /// ```
 /// `cycle` of a stream that ends goes on for ever unless it is empty:
 /// ```compile_fail,E0277
-/// use affine_cat::{prelude::*, vec};
+/// use machines::{prelude::*, vec};
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = vec![1u8, 2].into_iter().cycle().count();
 /// ```
 /// A claim may say it does anything ([`AnyEnding`]), but not nothing ([`Refused`]):
 /// ```
-/// use affine_cat::{execution::*, iter::declare, prelude::*};
+/// use machines::{execution::*, iter::declare, prelude::*};
 /// let any = declare::<Provides<RepeatsMatter, ConsistentOrder, AnyEnding, CanExitEarly>, _>([1u8], "a claim");
 /// assert_eq!(any.first(), Some(1));
 /// ```
 /// ```compile_fail,E0277
-/// use affine_cat::{execution::*, iter::declare};
+/// use machines::{execution::*, iter::declare};
 /// // error: `Refused` is no behaviour at all: no stream gives it
 /// let _ = declare::<Provides<RepeatsMatter, ConsistentOrder, Refused, CanExitEarly>, _>([1u8], "a claim");
 /// ```
@@ -209,7 +209,7 @@ pub type AlwaysEnds = Fin<Halts, No, No>;
 /// listener's connections). As a need: only a stream that never ends: a server, which answers
 /// only by stopping.
 /// ```
-/// use affine_cat::{execution::*, iter::{forever, IntoIterator}, vec};
+/// use machines::{execution::*, iter::{forever, IntoIterator}, vec};
 /// fn needs_endless<I: IntoIterator>(_: I) where I::Contract: Satisfies<Needs<Idempotent, AnyOrder, NeverEnds, AnyExit>> {}
 /// fn needs_nothing<I: IntoIterator>(_: I) where I::Contract: Satisfies<Any> {}
 /// needs_endless(forever(0u8, |n| (n, n), "every step gives the seed"));
@@ -218,7 +218,7 @@ pub type AlwaysEnds = Fin<Halts, No, No>;
 /// ```
 /// A stream that ends does not meet it:
 /// ```compile_fail,E0277
-/// use affine_cat::{execution::*, iter::IntoIterator, vec};
+/// use machines::{execution::*, iter::IntoIterator, vec};
 /// fn needs_endless<I: IntoIterator>(_: I) where I::Contract: Satisfies<Needs<Idempotent, AnyOrder, NeverEnds, AnyExit>> {}
 /// needs_endless(vec![1u8]); // this stream may end, and this consumer needs one that never ends
 /// ```
@@ -267,20 +267,20 @@ pub struct CanExitEarly;
 /// Law: for a consumer whose answer on a part is right and does not depend on order, the part
 /// before the first stop in any arrival order is one such part.
 /// ```
-/// use affine_cat::{collections::HashSet, prelude::*};
+/// use machines::{collections::HashSet, prelude::*};
 /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
 /// assert!(parsed.into_iter().until_err().all(|n| n > 3)); // every `Ok` read is above 3
 /// ```
 /// Which `Err` cut it is not read back (`UntilErr::end` asks an order): in no order it is an
 /// arrival's choice. In order, `all_then_end` gives both:
 /// ```
-/// use affine_cat::{prelude::*, vec};
+/// use machines::{prelude::*, vec};
 /// let parsed = vec![Ok(4u32), Ok(5), Err('x'), Ok(1)];
 /// assert_eq!(parsed.into_iter().until_err().all_then_end(|n| n > 3), (true, Err('x')));
 /// ```
 /// A consumer that reads to the end refuses it, by the exit clause:
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::HashSet, prelude::*};
+/// use machines::{collections::HashSet, prelude::*};
 /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
 /// // error: this stream is a part of a stream with no order (`SoFar`), and this consumer needs the whole
 /// let n = parsed.into_iter().until_err().count();
@@ -574,12 +574,12 @@ use lattice::{Bit, Yes};
 /// misplaced clause is refused there, with a message, rather than wherever the stream is next
 /// read (where the blanket `Idempotent: IdempotenceMetBy<G>` would take anything).
 /// ```compile_fail,E0277
-/// use affine_cat::{execution::*, iter::declare, prelude::*};
+/// use machines::{execution::*, iter::declare, prelude::*};
 /// // error: `AnyOrder` is not an idempotence clause
 /// let _ = declare::<Provides<AnyOrder, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u8], "swapped").max();
 /// ```
 /// ```
-/// use affine_cat::{execution::*, iter::declare, prelude::*};
+/// use machines::{execution::*, iter::declare, prelude::*};
 /// let _ = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u8], "a set").max();
 /// ```
 #[diagnostic::on_unimplemented(
@@ -1008,7 +1008,7 @@ pub type Ends = Needs<Idempotent, AnyOrder, EndsOrStalls, MustFinish>;
 /// bound (`I::Contract: MeetsEnds`): it does not go on for ever, and it is whole. Rust implies
 /// the bits of a supertrait's associated types, so a bound on this is a bound on both.
 /// ```
-/// use affine_cat::{execution::*, prelude::*, vec};
+/// use machines::{execution::*, prelude::*, vec};
 /// fn biggest<I: IntoIterator<Item = u32>>(xs: I) -> Option<u32>
 /// where
 ///     I::Contract: MeetsEnds,
@@ -1048,7 +1048,7 @@ pub type InOrder = Needs<Idempotent, ConsistentOrder, AnyEnding, AnyExit>;
 ///
 /// [^p1]: Proved in `agda/`: `Square.not-a-band`.
 /// ```
-/// use affine_cat::{execution::*, fold::Last, iter::declare, prelude::*};
+/// use machines::{execution::*, fold::Last, iter::declare, prelude::*};
 /// let ids = declare::<Stutters, _>([2u32, 2, 87], "a retried step");
 /// assert_eq!(ids.fold(Last(0)), Last(87));
 /// ```
@@ -1343,7 +1343,7 @@ stable!(std::ffi::OsStr std::ffi::OsString std::time::Instant std::time::SystemT
 /// [`StableOrd`] for the same reason, and every `StableOrd` type is `StableEq` (a supertrait:
 /// an `impl StableOrd` comes with an `impl StableEq`).
 /// ```
-/// use affine_cat::{collections::HashSet, execution::*, iter::declare, prelude::*};
+/// use machines::{collections::HashSet, execution::*, iter::declare, prelude::*};
 /// type Bag = Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>;
 /// let names: HashSet<&str> = declare::<Bag, _>(["a", "A", "a"], "one reading each").collect();
 /// assert_eq!(names.len(), 2);
@@ -1351,7 +1351,7 @@ stable!(std::ffi::OsStr std::ffi::OsString std::time::Instant std::time::SystemT
 /// A key equal up to case is refused: `["A", "a"]` and `["a", "A"]` are one bag, and the set
 /// would keep `"A"` or `"a"`:
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::HashSet, execution::*, iter::declare, prelude::*};
+/// use machines::{collections::HashSet, execution::*, iter::declare, prelude::*};
 /// #[derive(Debug, Clone, Copy)]
 /// struct Ci(&'static str);
 /// impl PartialEq for Ci { fn eq(&self, o: &Self) -> bool { self.0.eq_ignore_ascii_case(o.0) } }

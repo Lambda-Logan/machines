@@ -5,7 +5,7 @@
 //!   Duplication is the algebra's decision at the leaf, paid only if it
 //!   keeps a payload.
 //! * A hole is ANY single-argument wrapper chain terminating in `Self`,
-//!   resolved through `affine_cat::cata::Holes` — a custom owning
+//!   resolved through `machines::cata::Holes` — a custom owning
 //!   pointer with a `Holes` impl works as a plain field, no attribute.
 //!   The `{Box, Vec, Option, Thunk}` list gates the CONSUMING face
 //!   only: other wrappers (`Rc`, `Arc`, custom pointers) fold
@@ -21,8 +21,8 @@
 //!   `Recursive` (`examples/arena.rs` is the worked witness).
 //!   If a wrapper lacks the needed impl, the error names the trait.
 //! * The wrapper-chain classifier is itself a fold over `syn::Type` using
-//!   [`affine_cat::cata::Recursor`] (the Mendler face on a foreign AST —
-//!   the crate folds its own dogfood; `affine-cat` is a real dependency
+//!   [`machines::cata::Recursor`] (the Mendler face on a foreign AST —
+//!   the crate folds its own dogfood; `machines` is a real dependency
 //!   of this proc-macro, so the link resolves).
 
 // A proc-macro reads syn's trees with std's iterators and holds them in std's collections
@@ -33,10 +33,10 @@ use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, parse_quote, Data, DeriveInput, Fields, Type};
 
-use affine_cat::cata::{run, Recursor};
+use machines::cata::{run, Recursor};
 
-/// The path the expansion names the library by: `::affine_cat`, or `::ztd` when the crate
-/// being compiled depends on ztd and not on affine-cat. Read from its `Cargo.toml`, since a
+/// The path the expansion names the library by: `::machines`, or `::ztd` when the crate
+/// being compiled depends on ztd and not on machines. Read from its `Cargo.toml`, since a
 /// derive cannot ask the compiler.
 #[allow(non_upper_case_globals)]
 const AC: Krate = Krate;
@@ -61,10 +61,10 @@ fn krate() -> proc_macro2::TokenStream {
         })
     };
     let own = std::env::var("CARGO_PKG_NAME").unwrap_or_default();
-    if own != "ztd" && !names("affine-cat") && !names("affine_cat") && names("ztd") {
+    if own != "ztd" && !names("machines") && !names("machines") && names("ztd") {
         quote!(::ztd)
     } else {
-        quote!(::affine_cat)
+        quote!(::machines)
     }
 }
 
@@ -542,7 +542,7 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
             return syn::Error::new_spanned(
                 ty,
                 "derive(Recursive): a recursive field must sit behind a pointer \
-                 or container implementing affine_cat::cata::Holes",
+                 or container implementing machines::cata::Holes",
             )
             .to_compile_error()
             .into();
@@ -855,19 +855,19 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
         // the warning at the suspect field itself
         let triggers = positivity_suspects.iter().map(|sp| {
             quote::quote_spanned! {*sp=>
-                __affine_cat_positivity_suspect();
+                __machines_positivity_suspect();
             }
         });
         quote! {
-            #[deprecated(note = "affine-cat: payload mentions `dyn ... Self ...` — \
+            #[deprecated(note = "machines: payload mentions `dyn ... Self ...` — \
                 possible non-positive occurrence; folds over values built from \
                 such payloads may not terminate (no positivity checker exists; \
                 see examples/walls.rs). Silence with #[recursive(payload)] if \
                 intentional.")]
             #[allow(dead_code)]
-            fn __affine_cat_positivity_suspect() {}
+            fn __machines_positivity_suspect() {}
             #[allow(dead_code)]
-            fn __affine_cat_positivity_trigger() {
+            fn __machines_positivity_trigger() {
                 #(#triggers)*
             }
         }
@@ -1169,7 +1169,7 @@ fn family_is_scoped(enums: &[&mut syn::ItemEnum]) -> bool {
 /// family-specific algebra trait `{E1}{E2}Fold<Env>` (Out1/Out2,
 /// reduce per sort), and mutual drivers. If any field carries
 /// `#[recursive(scope)]`, the drivers are `fold_in2` over a
-/// `ScopedEnv`(affine_cat::cata::ScopedEnv) with Drop-guard
+/// `ScopedEnv`(machines::cata::ScopedEnv) with Drop-guard
 /// bracketing (balanced on normal exit and panic — the AbsorbEnv
 /// discipline); otherwise plain `fold2` over `&Env`.
 ///
@@ -1741,10 +1741,10 @@ pub fn recursive_family(
 
 // ============================ derive(Wysiwyg) ============================
 
-/// Derive `affine_cat::base::Wysiwyg` structurally: emit the marker impl
+/// Derive `machines::base::Wysiwyg` structurally: emit the marker impl
 /// **plus a compile-time per-field check** that every field type is itself
 /// `Wysiwyg` — the same induction the hand-written structural impls in
-/// `affine_cat::base` perform, mechanized per type. A value shows nothing
+/// `machines::base` perform, mechanized per type. A value shows nothing
 /// but its fields, so if nothing seen through a shared reference to any
 /// field can change, nothing seen through one to the whole can.
 ///
@@ -1801,7 +1801,7 @@ fn expand_wysiwyg(ast: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             // structural obligation, failing loudly (E0277) if unmet.
             #[allow(dead_code, non_snake_case)]
             // The parameter brings the type's implied bounds (`T: 'a` for `&'a [T]`).
-            fn __affine_cat_wysiwyg_field_check #impl_g (_: &#name #ty_g) #where_c {
+            fn __machines_wysiwyg_field_check #impl_g (_: &#name #ty_g) #where_c {
                 fn __assert<__T: #AC::base::Wysiwyg>() {}
                 #( __assert::<#field_tys>(); )*
             }
@@ -1811,7 +1811,7 @@ fn expand_wysiwyg(ast: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
 // ============================ derive(Finite) ============================
 
-/// Derive `affine_cat::base::Finite` for a fieldless enum: `N` is the number of variants, and
+/// Derive `machines::base::Finite` for a fieldless enum: `N` is the number of variants, and
 /// a variant's index is its place in declaration order (not its discriminant). The type must
 /// also be `Copy + Eq`, which `Finite` requires: derive `Clone, Copy, PartialEq, Eq` beside it.
 ///

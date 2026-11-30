@@ -4,8 +4,8 @@
 #![cfg(feature = "experimental")]
 #[path = "../examples/experimental_quotes.rs"]
 mod quotes;
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use quotes::*;
 
 fn ordered(t: &Table, logic: BestQuote) -> (Option<(Supplier, u64)>, u64) {

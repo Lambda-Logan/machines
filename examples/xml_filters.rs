@@ -1,5 +1,5 @@
 //! A small port of HXT (the Haskell XML Toolbox) — its arrow-based XML filters — over
-//! [`affine_cat::push_based`].
+//! [`machines::push_based`].
 //!
 //! HXT's core is the *list arrow* `newtype LA a b = LA (a -> [b])`: one input, many outputs,
 //! composed by `concatMap`. Every XML filter (`getChildren`, `deep`, `hasName`, `getText`)
@@ -26,10 +26,10 @@
 // example is written with std's prelude, and its contracts end at those `Vec`s.
 #![allow(clippy::disallowed_types)]
 
-use affine_cat::execution::{Clauses, Plain, Satisfies};
-use affine_cat::fold::take_first;
-use affine_cat::machines::{BlackboxMachine, Machine};
-use affine_cat::push_based::{ended, Faucet, Sink, SinkEnds};
+use machines::execution::{Clauses, Plain, Satisfies};
+use machines::fold::take_first;
+use machines::machines::{BlackboxMachine, Machine};
+use machines::push_based::{ended, Faucet, Sink, SinkEnds};
 use core::ops::ControlFlow::{self, Break, Continue};
 
 /// A minimal XML node.

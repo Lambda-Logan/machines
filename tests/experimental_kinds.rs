@@ -3,8 +3,8 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -92,7 +92,7 @@ fn sim(shop: &Shop, seed: u64) -> Sim<&Shop, Req> {
         }
     })
 }
-fn run<P: Plan<Req = Req, Got = Got, Contract = affine_cat::execution::Any, Races = Blind>>(
+fn run<P: Plan<Req = Req, Got = Got, Contract = machines::execution::Any, Races = Blind>>(
     instances: Vec<(u32, P)>,
     bin: impl SinBin<(Seq, Req), (Seq, Got)>,
 ) -> BTreeMap<u32, P::Out>
@@ -292,7 +292,7 @@ fn slow_sim(shop: &Shop, seed: u64) -> Sim<&Shop, Req> {
     })
 }
 /// One instance, recorded (it races); the answer and the clock when the loop stopped.
-fn race<P: Plan<Req = Req, Got = Got, Contract = affine_cat::execution::Any>>(
+fn race<P: Plan<Req = Req, Got = Got, Contract = machines::execution::Any>>(
     p: P,
     shop: &Shop,
     seed: u64,
@@ -371,7 +371,7 @@ fn agree<P>(
     run_direct: impl Fn(&mut Cx<Req, Got>, &mut dyn FnMut(&mut Cx<Req, Got>) -> bool) -> P::Out,
     bin: fn(&Shop, u64) -> Sim<&Shop, Req>,
 ) where
-    P: Plan<Req = Req, Got = Got, Contract = affine_cat::execution::Any>,
+    P: Plan<Req = Req, Got = Got, Contract = machines::execution::Any>,
     P::Out: PartialEq + std::fmt::Debug,
 {
     (0..200).for_each(|seed| {
@@ -443,7 +443,7 @@ fn every_plan_here_agrees_with_its_direct_form() {
 
 mod machine {
     use super::*;
-    use affine_cat::machines::BlackboxMachine;
+    use machines::machines::BlackboxMachine;
     use core::ops::ControlFlow::{self, Break, Continue};
 
     pub enum Ev {
@@ -460,7 +460,7 @@ mod machine {
     impl BlackboxMachine<Ev> for OneAnswer {
         type Yields = Vec<Req>;
         type Footnote = ();
-        type Contract = affine_cat::execution::Any;
+        type Contract = machines::execution::Any;
         fn step(&mut self, ev: Ev) -> ControlFlow<(), Vec<Req>> {
             match ev {
                 Ev::Go => Continue(vec![Req::Peek(Peek(1)), Req::Peek(Peek(100))]),

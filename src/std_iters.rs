@@ -1,7 +1,7 @@
 //! # `std_iters` — std's iterators over values, with contracts
 //!
 //! ```
-//! use affine_cat::{fold::Last, iter::Iterator};
+//! use machines::{fold::Last, iter::Iterator};
 //! // A text's pieces come in order, so its last word is an answer. (With std's prelude in
 //! // scope too, name the trait; with ztd's prelude alone, `.fold` is enough.)
 //! assert_eq!(Iterator::fold("to be or not".split(' '), Last("")), Last("not"));
@@ -175,7 +175,7 @@
 //! ## Examples
 //! A text's words, counted, and its first word; passing the split works under std's prelude:
 //! ```
-//! use affine_cat::{fold::{count, sum, Sum}, iter::Iterator, machines::Machine};
+//! use machines::{fold::{count, sum, Sum}, iter::Iterator, machines::Machine};
 //! let text = "to be or not to be";
 //! assert_eq!(count().fold_wrapped(text.split_whitespace()), Some(6));
 //! assert_eq!(Iterator::first(text.split(' ')), Some("to"));
@@ -183,21 +183,21 @@
 //! ```
 //! An `Option` is at most one item:
 //! ```
-//! use affine_cat::{collections::Vec, vec};
+//! use machines::{collections::Vec, vec};
 //! assert_eq!(Vec::from_stream(Some(3u8)), vec![3]);
 //! ```
 //!
 //! ## Refusals
 //! std's containers have no contract, and neither do std's adapters over them:
 //! ```compile_fail
-//! fn contract<I: affine_cat::iter::IntoIterator>() {}
+//! fn contract<I: machines::iter::IntoIterator>() {}
 //! contract::<core::iter::Enumerate<core::slice::Iter<'static, u8>>>();
 //! ```
 //! An adapter whose output needs an order has no contract over a stream without one (see
 //! `ztd`'s docs for `Enumerate` over `env::Vars`), and a closure with state is not run over
 //! one:
 //! ```compile_fail
-//! fn contract<I: affine_cat::iter::IntoIterator>() {}
+//! fn contract<I: machines::iter::IntoIterator>() {}
 //! contract::<core::iter::Map<std::env::Vars, fn((String, String)) -> String>>();
 //! ```
 
@@ -354,12 +354,12 @@ pub type ReadToEnd<R> = WithEnd<In<std::io::Bytes<R>>, AlwaysEnds>;
 /// A reader's bytes, to its end, as the crate's `Vec`: [`Text`], the bytes in the order
 /// the system gave them. std's `Read::read_to_end` fills a std `Vec`, which claims nothing.
 /// ```
-/// use affine_cat::{collections::Vec, execution::Text, std_iters::read_to_end};
+/// use machines::{collections::Vec, execution::Text, std_iters::read_to_end};
 /// use std::io::Read;
 /// let bytes: Vec<u8, Text> = read_to_end(std::io::repeat(7).take(3)).unwrap();
 /// assert_eq!((bytes.len(), bytes.last()), (3, Some(&7)));
 /// assert_eq!(bytes, Vec::from([7u8; 3]));
-/// let each: Result<Vec<u8>, _> = affine_cat::iter::Iterator::collect(std::io::repeat(7).take(3).bytes());
+/// let each: Result<Vec<u8>, _> = machines::iter::Iterator::collect(std::io::repeat(7).take(3).bytes());
 /// assert_eq!(each.unwrap(), bytes);
 /// ```
 /// Law: what `io::Bytes` over the same reader gives, collected, when no read fails. It
@@ -369,7 +369,7 @@ pub type ReadToEnd<R> = WithEnd<In<std::io::Bytes<R>>, AlwaysEnds>;
 /// Only a reader of the system ([`OsReader`]): a reader over a container would turn the
 /// container's order, which may claim nothing, into a text.
 /// ```compile_fail,E0277
-/// use affine_cat::std_iters::read_to_end;
+/// use machines::std_iters::read_to_end;
 /// let bytes = read_to_end(&b"ab"[..]); // `&[u8]` is not a reader of the operating system: ...
 /// ```
 #[cfg(feature = "std")]
@@ -539,11 +539,11 @@ adapter! {
 /// | `Take` of `I` | `I`'s through `lattice::Taking` |
 /// | `Zip`, `Chain`, `FlatMap`, `Flatten` | `lattice::Zipped`, `Chained`, `Flattened` |
 /// ```
-/// use affine_cat::{fold::Sum, iter::{from_std, Iterator}};
+/// use machines::{fold::Sum, iter::{from_std, Iterator}};
 /// assert_eq!(Iterator::fold(from_std(0u32..4), Sum(0)), Sum(6)); // {ends}
 /// ```
 /// ```compile_fail,E0277
-/// use affine_cat::{fold::Sum, iter::{from_std, Iterator}};
+/// use machines::{fold::Sum, iter::{from_std, Iterator}};
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = Iterator::fold(from_std(0u32..), Sum(0)); // {never}
 /// ```
@@ -555,7 +555,7 @@ adapter! {
 ///     fn next(&mut self) -> Option<u8> { None }
 /// }
 /// // error: the crate does not know what `Mine` gives
-/// let _ = affine_cat::iter::from_std(Mine);
+/// let _ = machines::iter::from_std(Mine);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "the crate does not know what `{Self}` gives",

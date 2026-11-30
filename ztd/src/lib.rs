@@ -174,22 +174,24 @@ pub mod task {
     pub use core::task::*;
 }
 
-pub use affine_cat::faucet_by_pull;
-pub use affine_cat::vec;
-pub use affine_cat::{
+// Each path starts at `::machines`, the crate. A bare `machines::` would resolve to the
+// `machines` module imported on the next line, and then the module paths do not exist.
+pub use ::machines::faucet_by_pull;
+pub use ::machines::vec;
+pub use ::machines::{
     base, cata, data, execution, fold, machines, push_based, scan, sealing, slots, std_iters,
 };
 /// The derives: `#[derive(Recursive)]` (tree folds, [`cata`]), `#[derive(Wysiwyg)]`
 /// ([`base::Wysiwyg`]), `#[derive(Finite)]` ([`base::Finite`]), and the `#[recursive_family]`
-/// attribute. Their expansions name `::ztd` when your crate depends on ztd and not on affine-cat.
-pub use affine_cat_derive::{recursive_family, Finite, Recursive, Wysiwyg};
+/// attribute. Their expansions name `::ztd` when your crate depends on ztd and not on machines.
+pub use machines_derive::{recursive_family, Finite, Recursive, Wysiwyg};
 
 #[doc = include_str!("../REWRITING.md")]
 pub mod rewriting {}
 
 /// std's `vec`, with the crate's [`Vec`](vec::Vec) and what reads it in place of std's.
 pub mod vec {
-    pub use affine_cat::collections::vec::{Drain, IntoIter, Vec};
+    pub use machines::collections::vec::{Drain, IntoIter, Vec};
     #[cfg(not(feature = "std"))]
     pub use alloc_crate::vec::*;
     #[cfg(feature = "std")]
@@ -199,11 +201,11 @@ pub mod vec {
 /// std's `collections`, with the crate's collections, each with its module, in place of
 /// std's. Without std: alloc's, with no `HashMap` or `HashSet`.
 pub mod collections {
-    pub use affine_cat::collections::{
+    pub use machines::collections::{
         BTreeMap, BTreeSet, BinaryHeap, Counts, LinkedList, Seq, Splits, VecDeque, Writable,
     };
     #[cfg(feature = "std")]
-    pub use affine_cat::collections::{HashMap, HashSet};
+    pub use machines::collections::{HashMap, HashSet};
     #[cfg(not(feature = "std"))]
     pub use alloc_crate::collections::*;
     #[cfg(feature = "std")]
@@ -212,7 +214,7 @@ pub mod collections {
     /// std's `hash_map`, with [`HashMap`] and what reads it in place of std's.
     #[cfg(feature = "std")]
     pub mod hash_map {
-        pub use affine_cat::collections::hash_map::{
+        pub use machines::collections::hash_map::{
             Drain, HashMap, IntoIter, IntoKeys, IntoValues, Iter, IterMut, Keys, Values, ValuesMut,
         };
         pub use std::collections::hash_map::*;
@@ -220,14 +222,14 @@ pub mod collections {
     /// std's `hash_set`, with [`HashSet`] and what reads it in place of std's.
     #[cfg(feature = "std")]
     pub mod hash_set {
-        pub use affine_cat::collections::hash_set::{
+        pub use machines::collections::hash_set::{
             Difference, Drain, HashSet, Intersection, IntoIter, Iter, SymmetricDifference, Union,
         };
         pub use std::collections::hash_set::*;
     }
     /// std's `btree_map`, with [`BTreeMap`] and what reads it in place of std's.
     pub mod btree_map {
-        pub use affine_cat::collections::btree_map::{
+        pub use machines::collections::btree_map::{
             BTreeMap, IntoIter, IntoKeys, IntoValues, Iter, IterMut, Keys, Range, RangeMut, Values,
             ValuesMut,
         };
@@ -238,7 +240,7 @@ pub mod collections {
     }
     /// std's `btree_set`, with [`BTreeSet`] and what reads it in place of std's.
     pub mod btree_set {
-        pub use affine_cat::collections::btree_set::{
+        pub use machines::collections::btree_set::{
             BTreeSet, Difference, Intersection, IntoIter, Iter, Range, SymmetricDifference, Union,
         };
         #[cfg(not(feature = "std"))]
@@ -248,7 +250,7 @@ pub mod collections {
     }
     /// std's `vec_deque`, with [`VecDeque`] and what reads it in place of std's.
     pub mod vec_deque {
-        pub use affine_cat::collections::vec_deque::{Drain, IntoIter, Iter, IterMut, VecDeque};
+        pub use machines::collections::vec_deque::{Drain, IntoIter, Iter, IterMut, VecDeque};
         // std's other items, if a toolchain has any: at 1.80 the crate replaces them all.
         #[cfg(not(feature = "std"))]
         #[allow(unused_imports)]
@@ -259,7 +261,7 @@ pub mod collections {
     }
     /// std's `linked_list`, with [`LinkedList`] and what reads it in place of std's.
     pub mod linked_list {
-        pub use affine_cat::collections::linked_list::{IntoIter, Iter, IterMut, LinkedList};
+        pub use machines::collections::linked_list::{IntoIter, Iter, IterMut, LinkedList};
         #[cfg(not(feature = "std"))]
         pub use alloc_crate::collections::linked_list::*;
         #[cfg(feature = "std")]
@@ -267,7 +269,7 @@ pub mod collections {
     }
     /// std's `binary_heap`, with [`BinaryHeap`] and what reads it in place of std's.
     pub mod binary_heap {
-        pub use affine_cat::collections::binary_heap::{BinaryHeap, Drain, IntoIter, Iter};
+        pub use machines::collections::binary_heap::{BinaryHeap, Drain, IntoIter, Iter};
         #[cfg(not(feature = "std"))]
         pub use alloc_crate::collections::binary_heap::*;
         #[cfg(feature = "std")]
@@ -321,7 +323,7 @@ pub mod array {
 /// std.
 #[cfg(feature = "std")]
 pub mod io {
-    pub use affine_cat::std_iters::read_to_end;
+    pub use machines::std_iters::read_to_end;
     pub use std::io::*;
 }
 
@@ -378,8 +380,8 @@ pub mod sync {
 /// std.
 pub mod iter {
     #[cfg(feature = "std")]
-    pub use affine_cat::iter::Join;
-    pub use affine_cat::iter::{
+    pub use machines::iter::Join;
+    pub use machines::iter::{
         declare, forever, from_std, from_unseen, unfold, unfold_ending, zip, Chain, Cycle, FlatMap,
         FromIterator, IntoIterator, Iter, Iterator, Merge, Needed, OnlySome, Peekable, Reversible,
         Skip, Sorted, StepBy, Take, Through, ThroughTee, UntilErr, UntilNone, Unzip, Zip,
@@ -463,12 +465,12 @@ pub mod iter {
 /// `assert_eq!`, not `println!` or `dbg!`.
 pub mod prelude {
     pub use crate::iter::Extend;
-    pub use affine_cat::base::{Comonoid, Wysiwyg};
-    pub use affine_cat::collections::Vec;
-    pub use affine_cat::iter::{FromIterator, IntoIterator, Iterator};
-    pub use affine_cat::machines::{Compose, HasUnit, InfalliblyMutatedBy, Machine, MutatedBy};
-    pub use affine_cat::sealing::Sealed;
-    pub use affine_cat::vec;
+    pub use machines::base::{Comonoid, Wysiwyg};
+    pub use machines::collections::Vec;
+    pub use machines::iter::{FromIterator, IntoIterator, Iterator};
+    pub use machines::machines::{Compose, HasUnit, InfalliblyMutatedBy, Machine, MutatedBy};
+    pub use machines::sealing::Sealed;
+    pub use machines::vec;
     #[cfg(not(feature = "std"))]
     pub use alloc_crate::{
         borrow::ToOwned,

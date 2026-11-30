@@ -121,7 +121,7 @@ Each consumer states what it needs. A stronger contract always satisfies a weake
 | `while` with no input stream | `unfold(seed, step, lawful_reasoning)`: a claim, see below |
 | `while let Some(x) = it.next()` | not available: `next` is sealed. Fold, `first`, or `nth(0)` |
 | recursion over a tree | `#[derive(Recursive)]` and a `FoldAlg` (`ztd::cata`); many children in ztd's `Vec`, whose answers come in order |
-| writing into a slice by index | `affine_cat::slots::Slots`, or `data::map_in_place` |
+| writing into a slice by index | `machines::slots::Slots`, or `data::map_in_place` |
 | `v.sort(); v` | `xs.sorted()` |
 
 ```rust
@@ -601,7 +601,7 @@ Copy `ztd/clippy.toml` into your crate, or point `CLIPPY_CONF_DIR` at it. Then:
 
 ```text
 cargo clippy --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::disallowed_macros
-cargo run --manifest-path path/to/affine_cat/ztd-lint/Cargo.toml -- path/to/crate
+cargo run --manifest-path path/to/machines/ztd-lint/Cargo.toml -- path/to/crate
 ```
 
 A loop that must stay says why, on its line or the line above:

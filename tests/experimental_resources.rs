@@ -3,8 +3,8 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -102,7 +102,7 @@ fn sim(shop: &Shop, seed: u64) -> Sim<&Shop, Req> {
         }
     })
 }
-fn run<P: Plan<Req = Req, Got = Got, Contract = affine_cat::execution::Any, Races = Blind>>(
+fn run<P: Plan<Req = Req, Got = Got, Contract = machines::execution::Any, Races = Blind>>(
     p: P,
     bin: impl SinBin<(Seq, Req), (Seq, Got)>,
 ) -> P::Out
@@ -205,7 +205,7 @@ fn a_cache_keeps_a_resource_across_another_resources_command() {
 /// A cell whose write is named on `db` and whose read is not: the claim says they touch
 /// different things, which is false.
 mod mislabelled {
-    use affine_cat::nonblocking::experimental::*;
+    use machines::nonblocking::experimental::*;
     #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub struct Put(pub u32);
     #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -246,7 +246,7 @@ mod mislabelled {
 
 /// The same cell, named rightly: both on `db`.
 mod labelled {
-    use affine_cat::nonblocking::experimental::*;
+    use machines::nonblocking::experimental::*;
     #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub struct Put(pub u32);
     #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -1,4 +1,4 @@
-# affine-cat
+# machines
 
 No loops. A stream says what it means. An answer says what it needs. The compiler checks
 one against the other.
@@ -15,11 +15,11 @@ needs. A `for` loop states nothing, so application code folds instead.
 A total does not depend on order; a running total does:
 
 ```rust
-use affine_cat::execution::*;
-use affine_cat::fold::{sum, Sum};
-use affine_cat::iter::{declare, Iterator};
-use affine_cat::machines::Machine;
-use affine_cat::scan::Running;
+use machines::execution::*;
+use machines::fold::{sum, Sum};
+use machines::iter::{declare, Iterator};
+use machines::machines::Machine;
+use machines::scan::Running;
 
 // One reading per sensor, in no particular order: enough for a total.
 let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading per sensor");
@@ -38,7 +38,7 @@ why in its `lawful_reasoning`, so every claim is easy to find.
 One pass over a byte stream, two answers:
 
 ```rust
-use affine_cat::iter::{from_std, Iterator};
+use machines::iter::{from_std, Iterator};
 use std::collections::BTreeSet;
 
 let text = b"mississippi";
@@ -50,9 +50,9 @@ assert_eq!((all.len(), distinct.len()), (10, 7));
 A closure is a machine, and machines compose into zero-sized values:
 
 ```rust
-use affine_cat::execution::*;
-use affine_cat::iter::{declare, Iterator};
-use affine_cat::machines::{Compose, Map};
+use machines::execution::*;
+use machines::iter::{declare, Iterator};
+use machines::machines::{Compose, Map};
 
 let classify = Map(|status: u16| status / 100).then(Map(|class: u16| matches!(class, 4 | 5)));
 assert_eq!(core::mem::size_of_val(&classify), 0); // fused away
@@ -64,8 +64,8 @@ assert_eq!(flags, [false, true]);
 Recursion schemes over your own trees: one traversal, two algebras, no `Clone`:
 
 ```rust
-use affine_cat::cata::{pair, FoldAlg};
-use affine_cat_derive::Recursive;
+use machines::cata::{pair, FoldAlg};
+use machines_derive::Recursive;
 
 #[derive(Recursive)]
 enum Expr {
@@ -129,7 +129,7 @@ Every fenced block above is a test in `tests/readme.rs`.
 | `cata` | Recursion schemes via `#[derive(Recursive)]` |
 | `slots` | Positions as names: a table written by index |
 | `sealing` | The seal on `Iterator::next` |
-| `affine-cat-derive` | `#[derive(Recursive)]`, `#[recursive_family]`, `#[derive(Wysiwyg)]` |
+| `machines-derive` | `#[derive(Recursive)]`, `#[recursive_family]`, `#[derive(Wysiwyg)]` |
 
 ## ztd: std's paths
 

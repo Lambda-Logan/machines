@@ -1,7 +1,7 @@
 # `nonblocking::experimental`: the design
 
 Effects on machines, and `plan!`. Behind the crate's `experimental` feature, which needs std,
-the `affine-cat-plan` proc macro, and Rust 1.88 for that macro. The crate's `Contract` and its
+the `machines-plan` proc macro, and Rust 1.88 for that macro. The crate's `Contract` and its
 lattice are used as they are; nothing here changes them. Marks: **[ran]** executed by the
 tests named; **[argued]** reasoning only.
 

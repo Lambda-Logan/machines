@@ -1,4 +1,4 @@
-// Written against affine-cat with std's prelude, as the README is: its `Vec` and sets are
+// Written against machines with std's prelude, as the README is: its `Vec` and sets are
 // std's, filled from streams with contracts, where the contract ends (a crossing to std).
 #![allow(clippy::disallowed_types)]
 // Short uses of the crate, compiled and run; the `readme_block_*` tests below are the
@@ -6,8 +6,8 @@
 
 #[test]
 fn snippet_pieces() {
-    use affine_cat::iter::{declare, Iterator};
-    use affine_cat::machines::{Compose, Map};
+    use machines::iter::{declare, Iterator};
+    use machines::machines::{Compose, Map};
 
     // A closure is a machine; `then` composes. Two closures compose to nothing at run time.
     let status_class = Map(|status: u16| status / 100);
@@ -15,28 +15,28 @@ fn snippet_pieces() {
     let classify = status_class.then(is_server_error);
     assert_eq!(core::mem::size_of_val(&classify), 0);
 
-    let statuses = declare::<affine_cat::execution::Plain, _>([503u16, 404], "responses");
+    let statuses = declare::<machines::execution::Plain, _>([503u16, 404], "responses");
     let flags: Vec<bool> = statuses.through(classify).collect();
     assert_eq!(flags, [true, false]);
 }
 
 #[test]
 fn snippet_duplicate_to() {
-    use affine_cat::iter::{declare, Iterator};
-    use affine_cat::machines::{Map, Pair, These};
+    use machines::iter::{declare, Iterator};
+    use machines::machines::{Map, Pair, These};
 
     // Both read every item, each its own copy.
     let p = Pair(Map(|s: String| s.len()), Map(|s: String| s.to_uppercase()));
-    let words = declare::<affine_cat::execution::Plain, _>(["dia".to_string()], "one word");
+    let words = declare::<machines::execution::Plain, _>(["dia".to_string()], "one word");
     let both: Vec<These<usize, String>> = words.through(p).collect();
     assert_eq!(both, [These::Both(3, "DIA".to_string())]);
 }
 
 #[test]
 fn snippet_result_pipelines() {
-    use affine_cat::fold::sum;
-    use affine_cat::iter::{declare, Iterator};
-    use affine_cat::machines::{Compose, Machine};
+    use machines::fold::sum;
+    use machines::iter::{declare, Iterator};
+    use machines::machines::{Compose, Machine};
 
     // Per item, `Result`'s own methods; across items, stop at the first error.
     let parse = |s: &str| s.parse::<i64>().map_err(|_| "not a number");
@@ -47,23 +47,23 @@ fn snippet_result_pipelines() {
         (Ok(42), Err("not positive"), Err("not a number"))
     );
 
-    let lines = || declare::<affine_cat::execution::Plain, _>(["4", "2", "x", "-1"], "lines");
+    let lines = || declare::<machines::execution::Plain, _>(["4", "2", "x", "-1"], "lines");
     assert_eq!(
         sum().until_err().fold_wrapped(lines().map(checked)),
         Some(Err("not a number"))
     );
-    let fine = declare::<affine_cat::execution::Plain, _>(["4", "2"], "lines");
+    let fine = declare::<machines::execution::Plain, _>(["4", "2"], "lines");
     assert_eq!(
         sum().until_err().fold_wrapped(fine.map(checked)),
-        Some(Ok(affine_cat::fold::Sum(6)))
+        Some(Ok(machines::fold::Sum(6)))
     );
 }
 
 #[test]
 fn snippet_your_own_state() {
-    use affine_cat::execution::*;
-    use affine_cat::iter::Iterator;
-    use affine_cat::machines::MutatedBy;
+    use machines::execution::*;
+    use machines::iter::Iterator;
+    use machines::machines::MutatedBy;
     use core::convert::Infallible;
 
     /// How many bigrams are "ss".
@@ -80,12 +80,12 @@ fn snippet_your_own_state() {
 
     // A count of "ss" needs no order, but it needs each window once, which a std
     // iterator does not promise: the claim says why.
-    let windows = affine_cat::iter::declare::<
-        affine_cat::execution::Provides<
+    let windows = machines::iter::declare::<
+        machines::execution::Provides<
             RepeatsMatter,
             AnyOrder,
-            affine_cat::execution::AlwaysEnds,
-            affine_cat::execution::CanExitEarly,
+            machines::execution::AlwaysEnds,
+            machines::execution::CanExitEarly,
         >,
         _,
     >(b"mississippi".windows(2), "each window once");
@@ -94,9 +94,9 @@ fn snippet_your_own_state() {
 
 #[test]
 fn snippet_your_own_machine() {
-    use affine_cat::execution::*;
-    use affine_cat::iter::declare;
-    use affine_cat::machines::{Keeps, Machine};
+    use machines::execution::*;
+    use machines::iter::declare;
+    use machines::machines::{Keeps, Machine};
     use core::ops::ControlFlow::{self, Break, Continue};
 
     /// Yields items until their total would pass the budget; its footnote is the total.
@@ -123,14 +123,14 @@ fn snippet_your_own_machine() {
         }
     }
 
-    let costs = declare::<affine_cat::execution::Plain, _>([4u32, 3, 5, 1], "in order");
+    let costs = declare::<machines::execution::Plain, _>([4u32, 3, 5, 1], "in order");
     assert_eq!(Budget(9).fold_wrapped(costs), Some(7));
 }
 
 #[test]
 fn snippet_cps() {
-    use affine_cat::execution::*;
-    use affine_cat::push_based::{Faucet, Sink, SinkEnds};
+    use machines::execution::*;
+    use machines::push_based::{Faucet, Sink, SinkEnds};
     use core::ops::ControlFlow::{self, Continue};
 
     // A faucet of one's own: the items of a slice, doubled, pushed into whatever sink it is
@@ -161,7 +161,7 @@ fn snippet_cps() {
 
 #[test]
 fn snippet_functors() {
-    use affine_cat::data::{MapFn, MapOnce, Zip};
+    use machines::data::{MapFn, MapOnce, Zip};
 
     fn double_all<T: MapFn<i32>>(t: T) -> T::Output<i32> {
         t.fmap(|x| x * 2)
@@ -182,7 +182,7 @@ fn snippet_functors() {
 
 #[test]
 fn snippet_lens() {
-    use affine_cat::base::lens;
+    use machines::base::lens;
 
     struct Engine {
         rpm: u32,
@@ -203,19 +203,19 @@ fn snippet_lens() {
 
 #[test]
 fn readme_block_contracts() {
-    use affine_cat::execution::*;
-    use affine_cat::fold::{sum, Sum};
-    use affine_cat::iter::{declare, Iterator};
-    use affine_cat::machines::Machine;
-    use affine_cat::scan::Running;
+    use machines::execution::*;
+    use machines::fold::{sum, Sum};
+    use machines::iter::{declare, Iterator};
+    use machines::machines::Machine;
+    use machines::scan::Running;
 
     // One reading per sensor, in no particular order: enough for a total.
     let readings = declare::<
-        affine_cat::execution::Provides<
+        machines::execution::Provides<
             RepeatsMatter,
             AnyOrder,
-            affine_cat::execution::AlwaysEnds,
-            affine_cat::execution::CanExitEarly,
+            machines::execution::AlwaysEnds,
+            machines::execution::CanExitEarly,
         >,
         _,
     >([3u32, 1, 4], "one reading per sensor");
@@ -223,14 +223,14 @@ fn readme_block_contracts() {
     // A running total would see the order, so `Running` refuses these readings at compile time.
 
     // Ticks in arrival order: a running total is fine.
-    let ticks = declare::<affine_cat::execution::Plain, _>([3u32, 1, 4], "in arrival order");
+    let ticks = declare::<machines::execution::Plain, _>([3u32, 1, 4], "in arrival order");
     let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
     assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
 }
 
 #[test]
 fn readme_block_one_pass_two_answers() {
-    use affine_cat::iter::{from_std, Iterator};
+    use machines::iter::{from_std, Iterator};
     use std::collections::BTreeSet;
 
     let text = b"mississippi";
@@ -242,20 +242,20 @@ fn readme_block_one_pass_two_answers() {
 
 #[test]
 fn readme_block_classify() {
-    use affine_cat::iter::{declare, Iterator};
-    use affine_cat::machines::{Compose, Map};
+    use machines::iter::{declare, Iterator};
+    use machines::machines::{Compose, Map};
 
     let classify = Map(|status: u16| status / 100).then(Map(|class: u16| matches!(class, 4 | 5)));
     assert_eq!(core::mem::size_of_val(&classify), 0); // fused away
-    let statuses = declare::<affine_cat::execution::Plain, _>([200u16, 404], "responses");
+    let statuses = declare::<machines::execution::Plain, _>([200u16, 404], "responses");
     let flags: Vec<bool> = statuses.through(classify).collect();
     assert_eq!(flags, [false, true]);
 }
 
 #[test]
 fn readme_block_cata() {
-    use affine_cat::cata::{pair, FoldAlg};
-    use affine_cat_derive::Recursive;
+    use machines::cata::{pair, FoldAlg};
+    use machines_derive::Recursive;
 
     #[derive(Recursive)]
     enum Expr {

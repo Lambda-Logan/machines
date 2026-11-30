@@ -1,7 +1,7 @@
 //! # `slots` — positions as names
 //!
 //! ```
-//! use affine_cat::{prelude::*, slots::Slots, vec};
+//! use machines::{prelude::*, slots::Slots, vec};
 //! let mut s: Slots<char> = vec!['a', 'b', 'c'].into_iter().collect(); // position i: the i-th item
 //! s[1] = 'B'; // a write by position
 //! assert_eq!(s[1], 'B');
@@ -64,47 +64,47 @@
 //! ## Refusals
 //! No position is renamed, and none is added by hand:
 //! ```compile_fail
-//! use affine_cat::slots::Slots;
+//! use machines::slots::Slots;
 //! let mut s = Slots::filled(0u8, 3);
 //! s.insert(0, 1);
 //! ```
 //! ```compile_fail
-//! use affine_cat::slots::Slots;
+//! use machines::slots::Slots;
 //! let mut s = Slots::filled(0u8, 3);
 //! s.push(1);
 //! ```
 //! ```compile_fail
-//! use affine_cat::slots::Slots;
+//! use machines::slots::Slots;
 //! let mut s = Slots::filled(0u8, 3);
 //! s.remove(0);
 //! ```
 //! A `Vec` that claims no order has no positions to name:
 //! ```compile_fail
-//! use affine_cat::{collections::Vec, execution::ByHand, slots::Slots};
+//! use machines::{collections::Vec, execution::ByHand, slots::Slots};
 //! let mut v: Vec<u8, ByHand> = Vec::new();
 //! v.push(1);
 //! let s = Slots::from(v);
 //! ```
 //! nor has a stream in no promised order:
 //! ```compile_fail
-//! use affine_cat::{iter::from_std, prelude::*, slots::Slots};
+//! use machines::{iter::from_std, prelude::*, slots::Slots};
 //! let s: Slots<u8> = from_std([1u8, 2]).collect();
 //! ```
 //! A std `Vec` comes in only with a claim:
 //! ```compile_fail
-//! use affine_cat::slots::Slots;
+//! use machines::slots::Slots;
 //! let s = Slots::from(std::vec![1u8, 2]);
 //! ```
 //! Transpositions in no promised order are refused:
 //! ```compile_fail
-//! use affine_cat::{execution::*, iter::{declare, Iterator}, slots::{Slots, Swap}};
+//! use machines::{execution::*, iter::{declare, Iterator}, slots::{Slots, Swap}};
 //! let mut s = Slots::tabulate(4, |i| i);
 //! let swaps = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([Swap(0, 1), Swap(1, 2)], "unordered");
 //! swaps.fold(s.slots_mut());
 //! ```
 //! and so are overwrites whose order at one position is not promised:
 //! ```compile_fail
-//! use affine_cat::{iter::{from_std, Iterator}, slots::Slots};
+//! use machines::{iter::{from_std, Iterator}, slots::Slots};
 //! let mut s = Slots::filled(0u8, 2);
 //! from_std([(0usize, 1u8), (0, 2)]).fold(s.overwrites());
 //! ```
@@ -307,7 +307,7 @@ impl<T> Slots<T> {
     /// These slots as a state that `(position, value)` pairs overwrite: std's `extend` of
     /// pairs is `pairs.fold(slots.overwrites())`.
     /// ```
-    /// use affine_cat::{prelude::*, slots::Slots, vec};
+    /// use machines::{prelude::*, slots::Slots, vec};
     /// let mut s = Slots::filled(0u8, 2);
     /// let _ = vec![(1usize, 7u8), (0, 1), (1, 9)].into_iter().fold(s.overwrites());
     /// assert_eq!((s[0], s[1]), (1, 9));

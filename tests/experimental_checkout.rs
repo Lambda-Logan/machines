@@ -4,7 +4,7 @@
 #![cfg(feature = "experimental")]
 #[path = "../examples/experimental_checkout.rs"]
 mod checkout;
-use affine_cat::nonblocking::experimental::{Rng, Seq, Sim, SinBin};
+use machines::nonblocking::experimental::{Rng, Seq, Sim, SinBin};
 use checkout::*;
 use std::collections::BTreeMap;
 
@@ -171,12 +171,12 @@ fn a_lost_answer_leaves_its_order_stuck_with_what_it_owes_and_no_other() {
     // The plan says what it owes by itself: the request it is still waiting on.
     let plan_shop = Mock::new(|_, _, _| Fault::Ok);
     let lose = Box::new(|r: &Req| matches!(r, Req::Charge(Charge(o)) if o.id == OrderId(3)));
-    let (plans, asks) = affine_cat::nonblocking::experimental::Plans::start(
+    let (plans, asks) = machines::nonblocking::experimental::Plans::start(
         orders.iter().map(|o| (o.id, checkout_plan::start(*o))),
     );
-    use affine_cat::push_based::{ended, Faucet};
+    use machines::push_based::{ended, Faucet};
     let footnote = ended::<_, (Seq, Got)>(
-        affine_cat::nonblocking::experimental::Effects::new(
+        machines::nonblocking::experimental::Effects::new(
             Loses(Sim::new(&plan_shop, 0, |r: &Req, _| latency(r)), lose),
             asks,
         )
@@ -292,7 +292,7 @@ fn a_checkout_stopped_at_any_step_resumes_from_its_saved_step() {
         .for_each(|n| {
             let o = order(1);
             let answer = |shop: &Mock, r: Req| -> Got {
-                affine_cat::nonblocking::experimental::Request::answered_by(r, &shop)
+                machines::nonblocking::experimental::Request::answered_by(r, &shop)
             };
             let full = {
                 let shop = world(n);
@@ -333,7 +333,7 @@ fn a_checkout_stopped_at_any_step_resumes_from_its_saved_step() {
 
 #[test]
 fn a_plan_copied_between_any_two_steps_resumes_from_the_copy() {
-    use affine_cat::nonblocking::experimental::{Cx, Request};
+    use machines::nonblocking::experimental::{Cx, Request};
     // Drive one plan by hand: run it, answer what it asked, repeat. Before each answer, copy
     // the plan and its requests, finish the original, then finish the copy against a fresh
     // shop that has seen the same requests: both end the same.
@@ -390,7 +390,7 @@ fn a_plan_copied_between_any_two_steps_resumes_from_the_copy() {
 fn the_checkout_plan_agrees_with_its_direct_form_under_every_fault_plan() {
     // The state machine `plan!` made, and the body as written run in direct style, on the
     // same world: same outcome, same requests in the same order, same books.
-    use affine_cat::nonblocking::experimental::{direct, traced};
+    use machines::nonblocking::experimental::{direct, traced};
     (0..6u32.pow(KINDS.len() as u32)).for_each(|n| {
         let (m, d) = (Mock::new(plan(n)), Mock::new(plan(n)));
         let (out_m, asked_m) = traced(

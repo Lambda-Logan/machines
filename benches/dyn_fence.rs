@@ -1,6 +1,6 @@
-use affine_cat::fold::{min, Min};
-use affine_cat::iter::from_std;
-use affine_cat::machines::Machine;
+use machines::fold::{min, Min};
+use machines::iter::from_std;
+use machines::machines::Machine;
 use std::hint::black_box;
 use std::time::Instant;
 

@@ -4,9 +4,9 @@
 // Written against std's iterators and collections, not the crate's: what these drive is the
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
-use affine_cat::execution::{CanExitEarly, ConsistentOrder, EndsOrStalls, Provides, RepeatsMatter};
-use affine_cat::iter::{declare, Iterator};
-use affine_cat::nonblocking::experimental::{map_async, Seq, Threads};
+use machines::execution::{CanExitEarly, ConsistentOrder, EndsOrStalls, Provides, RepeatsMatter};
+use machines::iter::{declare, Iterator};
+use machines::nonblocking::experimental::{map_async, Seq, Threads};
 use std::time::{Duration, SystemTime};
 
 /// The mock server: sleep a random time, answer `{"n":3,"square":9}`.

@@ -2,8 +2,8 @@
 //! forcing (a forced husk would panic on refold), so codata folds go through
 //! `into_fold` — where a second fold is E0382, and single-forcing is
 //! enforced by the checker. Two passes fuse via `PairOwned`.
-use affine_cat::cata::{pair_owned, FoldAlg, IntoFoldAlg, Thunk};
-use affine_cat_derive::Recursive;
+use machines::cata::{pair_owned, FoldAlg, IntoFoldAlg, Thunk};
+use machines_derive::Recursive;
 use counters::{Relaxed, FORCED, LIVE, PEAK, SEARCHED, TOTAL};
 
 /// What the example counts, from `Drop` and from inside thunks, where no machine's state

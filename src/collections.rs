@@ -23,7 +23,7 @@
 //! nothing to it. So a total of a set is sound even when the stream it was built from
 //! repeated items:
 //! ```
-//! use affine_cat::{collections::BTreeSet, fold::{sum, Sum}, iter::from_std, prelude::*};
+//! use machines::{collections::BTreeSet, fold::{sum, Sum}, iter::from_std, prelude::*};
 //! let seen: BTreeSet<u32> = from_std([3u32, 1, 3, 2]).collect();
 //! assert_eq!(sum().fold_wrapped(&seen), Some(Sum(6)));
 //! ```
@@ -134,7 +134,7 @@
 //! ## Examples
 //! Row sums, a fold per row ([`crate::machines::each`]):
 //! ```
-//! use affine_cat::{fold::{sum, Sum}, machines::each, prelude::*, vec};
+//! use machines::{fold::{sum, Sum}, machines::each, prelude::*, vec};
 //! let rows = vec![vec![1u32, 2], vec![3, 4]];
 //! let sums: Vec<Sum<u32>> = rows.into_iter().through(each(sum())).collect();
 //! assert_eq!(sums, vec![Sum(3), Sum(7)]);
@@ -143,7 +143,7 @@
 //! items to that key's container. A `Vec<T>` keeps each key's items in order, so it needs
 //! each key's values in order; a `Vec<T, ByHand>` claims nothing, and takes any pairs:
 //! ```
-//! use affine_cat::{collections::{BTreeMap, Vec}, execution::ByHand, fold::FoldFrom, prelude::*, vec};
+//! use machines::{collections::{BTreeMap, Vec}, execution::ByHand, fold::FoldFrom, prelude::*, vec};
 //! let food = || vec![("fruit", "fig"), ("veg", "kale"), ("fruit", "pear")];
 //! let by_kind = FoldFrom(BTreeMap::<&str, Vec<&str>>::new()).fold(food());
 //! assert_eq!(by_kind[&"fruit"], vec!["fig", "pear"]);
@@ -152,13 +152,13 @@
 //! ```
 //! `collect` builds a map as std's does: the last value for a key wins.
 //! ```
-//! use affine_cat::{collections::BTreeMap, prelude::*, vec};
+//! use machines::{collections::BTreeMap, prelude::*, vec};
 //! let latest: BTreeMap<&str, u32> = vec![("a", 1u32), ("a", 2)].into_iter().collect();
 //! assert_eq!(latest[&"a"], 2);
 //! ```
 //! Column sums, keyed by column:
 //! ```
-//! use affine_cat::{collections::BTreeMap, fold::{FoldFrom, Sum}, prelude::*, vec};
+//! use machines::{collections::BTreeMap, fold::{FoldFrom, Sum}, prelude::*, vec};
 //! let rows = vec![vec![1u32, 2], vec![3, 4]];
 //! let cells = rows.into_iter().flat_map(|row| row.into_iter().enumerate());
 //! let columns = FoldFrom(BTreeMap::<usize, Sum<u32>>::new()).fold(cells);
@@ -167,7 +167,7 @@
 //! ```
 //! Flatten:
 //! ```
-//! use affine_cat::{prelude::*, vec};
+//! use machines::{prelude::*, vec};
 //! let rows = vec![vec![1u32, 2], vec![3]];
 //! let flat: Vec<u32> = rows.into_iter().flat_map(|row| row).collect();
 //! assert_eq!(flat, vec![1, 2, 3]);
@@ -176,29 +176,29 @@
 //! ## Refusals
 //! A `Vec` whose items may repeat has no length:
 //! ```compile_fail
-//! use affine_cat::{collections::Vec, iter::from_std};
+//! use machines::{collections::Vec, iter::from_std};
 //! Vec::from_stream(from_std([3u32, 1, 4])).len();
 //! ```
 //! A `Vec` of a fold's yields is right only as a whole, so no part of it is read:
 //! ```compile_fail
-//! use affine_cat::{collections::Vec, fold::sum, prelude::*, vec};
+//! use machines::{collections::Vec, fold::sum, prelude::*, vec};
 //! let yields = Vec::from_stream(vec![3u32, 1, 4].into_iter().through(sum()));
 //! yields.first();
 //! ```
 //! A std `Vec` comes in claiming nothing, since its order may come from anywhere:
 //! ```compile_fail
-//! use affine_cat::collections::Vec;
+//! use machines::collections::Vec;
 //! let v: Vec<u32> = Vec::from(std::vec![3u32, 1, 4]);
 //! ```
 //! A container that claims an order is not written by hand:
 //! ```compile_fail
-//! use affine_cat::vec;
+//! use machines::vec;
 //! let mut v = vec![1u32];
 //! v.push(2);
 //! ```
 //! It eats at its end, as one stream after another; not a bare slice, which claims nothing:
 //! ```compile_fail
-//! use affine_cat::{machines::InfalliblyMutatedBy, vec};
+//! use machines::{machines::InfalliblyMutatedBy, vec};
 //! let mut v = vec![1u32];
 //! v.eat(2);
 //! v.eat(&[3u32][..]);
@@ -206,14 +206,14 @@
 //! A sorted map is built only from keys that order the same in every session
 //! ([`StableOrd`]), so its order is true of every run:
 //! ```compile_fail
-//! use affine_cat::collections::BTreeMap;
+//! use machines::collections::BTreeMap;
 //! #[derive(PartialEq, Eq, PartialOrd, Ord)]
 //! struct Address(usize);
 //! let m = BTreeMap::from([(Address(0), 'a')]);
 //! ```
 //! Copies for several readers must not share what they show:
 //! ```compile_fail
-//! use affine_cat::vec;
+//! use machines::vec;
 //! let cells = vec![core::cell::Cell::new(0u32); 2];
 //! ```
 
@@ -539,7 +539,7 @@ impl<U, K, V> RetriedRuns<U> for Per<K, V> {
 /// list-like, and list-like gives every contract, so any `Vec` eats one. A bare `&[T]` says
 /// nothing of what filled it, so only a `Vec` that claims nothing eats one.
 /// ```
-/// use affine_cat::{collections::{Seq, Vec}, execution::ByHand, prelude::*, vec};
+/// use machines::{collections::{Seq, Vec}, execution::ByHand, prelude::*, vec};
 /// let mut line: Vec<u8> = Vec::from(b"GET");
 /// line.eat(b' ');                 // an item
 /// line.eat(b"/a");                // a copied array
@@ -559,20 +559,20 @@ impl<U, K, V> RetriedRuns<U> for Per<K, V> {
 /// A run that claims less than the `Vec` is refused: a bag eaten by a list-contract `Vec`
 /// would give it an order it has not.
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::{HashSet, Vec}, prelude::*, vec};
+/// use machines::{collections::{HashSet, Vec}, prelude::*, vec};
 /// let mut ordered = vec![1u8];
 /// ordered.eat(Vec::from_stream(HashSet::from([2u8]))); // this stream has no order that is the same on every run, ...
 /// ```
 /// So is a bare slice, unless the `Vec` claims nothing:
 /// ```compile_fail,E0277
-/// use affine_cat::{prelude::*, vec};
+/// use machines::{prelude::*, vec};
 /// let mut ordered = vec![1u8];
 /// ordered.eat(&[2u8][..]); // this container claims an order or that repeats matter, ...
 /// ```
 /// A stored run has ended, whatever its source's ending, so only its other clauses are
 /// compared: a `Vec` read from a source that may stall is eaten by one with the list contract.
 /// ```
-/// use affine_cat::{collections::Vec, execution::*, iter::unfold, prelude::*, vec};
+/// use machines::{collections::Vec, execution::*, iter::unfold, prelude::*, vec};
 /// type Lines = Provides<RepeatsMatter, ConsistentOrder, EndsOrStalls, CanExitEarly>;
 /// let read: Vec<u8, Lines> = unfold(3u8, |n| (n > 0).then(|| (n, n - 1)), "a countdown").collect();
 /// let mut all: Vec<u8> = vec![9u8];
@@ -581,7 +581,7 @@ impl<U, K, V> RetriedRuns<U> for Per<K, V> {
 /// ```
 /// And a stream is folded into a `Vec` only if it gives what the `Vec` claims, as `collect`:
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::{HashSet, Vec}, prelude::*};
+/// use machines::{collections::{HashSet, Vec}, prelude::*};
 /// let ordered: Vec<u8> = HashSet::from([1u8, 2]).into_iter().fold(Vec::new()); // this stream has no order that is the same on every run, ...
 /// ```
 ///
@@ -849,7 +849,7 @@ impl<T> From<alloc::vec::Vec<T>> for Vec<T, ByHand> {
 }
 /// An array, moved in: the list contract. Its order is written in the source.
 /// ```
-/// use affine_cat::{collections::Vec, vec};
+/// use machines::{collections::Vec, vec};
 /// let v = Vec::from([3u8, 1, 4]);
 /// assert_eq!((v.first(), v.len()), (Some(&3), 3));
 /// assert_eq!(v, vec![3, 1, 4]);
@@ -862,7 +862,7 @@ impl<T, const N: usize> From<[T; N]> for Vec<T, Plain> {
 }
 /// An array, copied: the list contract. What std's `b"..".to_vec()` was.
 /// ```
-/// use affine_cat::{collections::Vec, vec};
+/// use machines::{collections::Vec, vec};
 /// let v = Vec::from(b"ab");
 /// assert_eq!(v, vec![b'a', b'b']);
 /// assert_eq!(v.last(), Some(&b'b'));
@@ -876,7 +876,7 @@ impl<T: Clone, const N: usize> From<&[T; N]> for Vec<T, Plain> {
 /// A text's bytes, in its order: [`Text`]. No copy: the bytes are the text. What std's
 /// `s.into_bytes()` was.
 /// ```
-/// use affine_cat::{collections::Vec, execution::Text};
+/// use machines::{collections::Vec, execution::Text};
 /// let bytes: Vec<u8, Text> = Vec::from(String::from("hé"));
 /// assert_eq!((bytes.len(), bytes.first()), (3, Some(&b'h')));
 /// assert_eq!(bytes, Vec::from(b"h\xc3\xa9"));
@@ -890,7 +890,7 @@ impl From<alloc::string::String> for Vec<u8, Text> {
 /// A bare slice, copied: it claims nothing, so it comes in as a `Vec` filled by hand. To
 /// keep a contract, copy a [`Seq`] (`seq.to_vec()`), or an array (`Vec::from(&a)`).
 /// ```
-/// use affine_cat::{collections::Vec, execution::ByHand};
+/// use machines::{collections::Vec, execution::ByHand};
 /// let bytes: &[u8] = b"ab";
 /// let v: Vec<u8, ByHand> = Vec::from(bytes);
 /// assert!(v.contains(&b'b'));
@@ -898,7 +898,7 @@ impl From<alloc::string::String> for Vec<u8, Text> {
 /// ```
 /// It does not come in as the list contract: a slice does not say what filled it.
 /// ```compile_fail,E0308
-/// use affine_cat::collections::Vec;
+/// use machines::collections::Vec;
 /// let bytes: &[u8] = b"ab";
 /// let v: Vec<u8> = Vec::from(bytes); // expected `Vec<u8>` (`Plain`), found a `Vec` by hand
 /// ```
@@ -934,7 +934,7 @@ where
 /// a function would take `&[T]`, so the caller's contract reaches you.
 ///
 /// ```
-/// use affine_cat::{collections::{Seq, Vec}, execution::Plain, fold::Last, iter::Iterator, vec};
+/// use machines::{collections::{Seq, Vec}, execution::Plain, fold::Last, iter::Iterator, vec};
 /// fn last_word<'a>(words: Seq<'_, &'a str>) -> Option<&'a str> {
 ///     words.iter().last().copied()
 /// }
@@ -985,13 +985,13 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
     }
     /// The number of items. A retry adds one, so it needs no retries, as `Vec::len`.
     /// ```
-    /// use affine_cat::{collections::{HashSet, Vec}, prelude::*, vec};
+    /// use machines::{collections::{HashSet, Vec}, prelude::*, vec};
     /// assert_eq!(vec![7u8, 7, 9].as_seq().len(), 3);
     /// assert_eq!(Vec::from_stream(HashSet::from([7u8, 9])).as_seq().len(), 2); // a bag counts
     /// ```
     /// Under `Idempotent`, `[7, 7, 9]` is `[7, 9]`: a length would be 3 or 2.
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::Vec, execution::*, iter::declare};
+    /// use machines::{collections::Vec, execution::*, iter::declare};
     /// let a = Vec::from_stream(declare::<Stutters, _>([7u8, 7, 9], "a retried step"));
     /// // error: items of this stream may arrive more than once, and this consumer sees each arrival
     /// let _ = a.as_seq().len();
@@ -1065,7 +1065,7 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
     /// can eat "everything up to the next delimiter, and the delimiter" in one step: the run is
     /// an item, and eating it equals eating its items in order (`agda/Action.agda`: `feed-++`).
     /// ```
-    /// use affine_cat::{collections::{Seq, Vec}, prelude::*, vec};
+    /// use machines::{collections::{Seq, Vec}, prelude::*, vec};
     /// let text = *b"ab,c,,d";
     /// let runs: Vec<Vec<u8>> = Seq::from(&text)
     ///     .split_inclusive(|b| *b == b',')
@@ -1144,7 +1144,7 @@ impl<T: Clone, G: Clauses, H: Clauses> Vec<Vec<T, H>, G> {
     /// outer order times the inner order: what [`Flattened`] gives, so pieces under the list
     /// contract, in a `Vec` under it, give the list contract; a bag of pieces gives no order.
     /// ```
-    /// use affine_cat::{collections::Vec, prelude::*, vec};
+    /// use machines::{collections::Vec, prelude::*, vec};
     /// let rows = vec![vec![1u8, 2], vec![], vec![3]];
     /// let flat: Vec<u8> = rows.concat();
     /// assert_eq!(flat, vec![1, 2, 3]);
@@ -1157,7 +1157,7 @@ impl<T: Clone, G: Clauses, H: Clauses> Vec<Vec<T, H>, G> {
     /// The contract flows through: pieces kept in a set have no first piece, so neither has
     /// their concat a first item.
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::{HashSet, Vec}, vec};
+    /// use machines::{collections::{HashSet, Vec}, vec};
     /// let pieces = Vec::from_stream(HashSet::from([vec![1u8], vec![2]]));
     /// let first = pieces.concat().first(); // this stream has no order that is the same on every run, ...
     /// ```
@@ -1171,7 +1171,7 @@ impl<T: Clone, G: Clauses, H: Clauses> Vec<Vec<T, H>, G> {
 impl<T: Clone, G: Clauses, H: Clauses> Vec<Seq<'_, T, H>, G> {
     /// The borrowed pieces copied end to end, as [`Vec::concat`] for a `Vec` of `Vec`s.
     /// ```
-    /// use affine_cat::{collections::{Seq, Vec}, vec};
+    /// use machines::{collections::{Seq, Vec}, vec};
     /// let (a, b) = ([1u8, 2], [3u8]);
     /// let flat: Vec<u8> = vec![Seq::from(&a), Seq::from(&b)].concat();
     /// assert_eq!(flat, vec![1, 2, 3]);
@@ -1186,7 +1186,7 @@ impl<T: Clone, G: Clauses, H: Clauses> Vec<Seq<'_, T, H>, G> {
 impl<T: Clone, G: Clauses, H: Clauses> Seq<'_, Vec<T, H>, G> {
     /// The pieces copied end to end, as [`Vec::concat`] for a `Vec` of `Vec`s.
     /// ```
-    /// use affine_cat::{collections::{Seq, Vec}, vec};
+    /// use machines::{collections::{Seq, Vec}, vec};
     /// let rows = [vec![1u8], vec![2, 3]];
     /// let flat: Vec<u8> = Seq::from(&rows).concat();
     /// assert_eq!(flat, vec![1, 2, 3]);
@@ -1201,7 +1201,7 @@ impl<T: Clone, G: Clauses, H: Clauses> Seq<'_, Vec<T, H>, G> {
 impl<T: Clone, G: Clauses, H: Clauses> Seq<'_, Seq<'_, T, H>, G> {
     /// The borrowed pieces copied end to end, as [`Vec::concat`] for a `Vec` of `Vec`s.
     /// ```
-    /// use affine_cat::{collections::{Seq, Vec}, vec};
+    /// use machines::{collections::{Seq, Vec}, vec};
     /// let (a, b) = (*b"ab", *b"c");
     /// let pieces = [Seq::from(&a), Seq::from(&b)];
     /// let flat: Vec<u8> = Seq::from(&pieces).concat();
@@ -1235,7 +1235,7 @@ impl<T, G: Clauses> Vec<T, G> {
     /// read as one. A container that claims nothing (repeats, any order) is cut by hand, as
     /// with `truncate`, and both parts claim nothing.
     /// ```
-    /// use affine_cat::{collections::Vec, execution::ByHand, vec};
+    /// use machines::{collections::Vec, execution::ByHand, vec};
     /// let mut a = vec![1u8, 2, 3];
     /// let b = a.split_off(1);
     /// assert_eq!((a.clone(), b.first()), (vec![1], Some(&2)));
@@ -1247,7 +1247,7 @@ impl<T, G: Clauses> Vec<T, G> {
     /// A list contract splits, from `vec!`, an array or a text, and so does generic code that
     /// pins the clauses a cut needs:
     /// ```
-    /// use affine_cat::{collections::Vec, execution::*, vec};
+    /// use machines::{collections::Vec, execution::*, vec};
     /// fn halves<G>(mut v: Vec<u8, G>) -> (Vec<u8, G>, Vec<u8, G>)
     /// where
     ///     G: Clauses<Idempotence = RepeatsMatter, Consistency = ConsistentOrder, ExitPolicy = CanExitEarly>,
@@ -1265,20 +1265,20 @@ impl<T, G: Clauses> Vec<T, G> {
     ///
     /// A bag has no positions: which items fall on each side would change from run to run.
     /// ```compile_fail,E0277
-    /// use affine_cat::collections::{HashSet, Vec};
+    /// use machines::collections::{HashSet, Vec};
     /// let mut bag = Vec::from_stream(HashSet::from([1u8, 2, 3]));
     /// let rest = bag.split_off(1); // this stream has no order that is the same on every run, ...
     /// ```
     /// Nor has a stream whose retries are noise (`Idempotent`, in order): a retry shifts the
     /// cut.
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::Vec, execution::*, iter::declare};
+    /// use machines::{collections::Vec, execution::*, iter::declare};
     /// let mut ids = Vec::from_stream(declare::<Stutters, _>([7u8, 7, 9], "a retried step"));
     /// let rest = ids.split_off(1); // items of this stream may arrive more than once, ...
     /// ```
     /// Nor a `Vec` of a fold's yields, which is right only as a whole:
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::Vec, fold::sum, prelude::*, vec};
+    /// use machines::{collections::Vec, fold::sum, prelude::*, vec};
     /// let mut yields = Vec::from_stream(vec![3u32, 1].into_iter().through(sum()));
     /// let rest = yields.split_off(1); // only the whole of this stream is an answer, ...
     /// ```
@@ -1406,26 +1406,26 @@ macro_rules! vec {
 /// `first` on a container, it needs `E` to say a part is one, and a count needs `U` to say no
 /// item is there twice.
 /// ```
-/// use affine_cat::{collections::{BTreeSet, BinaryHeap}, prelude::*, vec};
+/// use machines::{collections::{BTreeSet, BinaryHeap}, prelude::*, vec};
 /// let heap: BinaryHeap<u32> = BTreeSet::from([3u32, 9, 4]).into_iter().collect();
 /// assert_eq!(heap.peek(), Some(&9));
 /// assert_eq!(heap.into_sorted_vec(), vec![3, 4, 9]);
 /// ```
 /// A stream that may repeat would change its count:
 /// ```compile_fail
-/// use affine_cat::{collections::BinaryHeap, iter::from_std, prelude::*};
+/// use machines::{collections::BinaryHeap, iter::from_std, prelude::*};
 /// let heap: BinaryHeap<u32> = from_std([3u32, 9]).collect();
 /// ```
 /// a heap that claims each item once is not filled by hand:
 /// ```compile_fail
-/// use affine_cat::collections::BinaryHeap;
+/// use machines::collections::BinaryHeap;
 /// let mut heap: BinaryHeap<u32> = BinaryHeap::default();
 /// heap.push(3);
 /// ```
 /// and the largest of a heap built from provisional estimates, of which only the whole is an
 /// answer, is not one:
 /// ```compile_fail
-/// use affine_cat::{collections::BinaryHeap, execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
+/// use machines::{collections::BinaryHeap, execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
 /// struct Estimates(u32);
 /// faucet_by_pull! { [] Estimates => u32, Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, MustFinish>; }
 /// impl Iterator for Estimates {
@@ -1933,7 +1933,7 @@ macro_rules! overwriting {
             /// write pairs into a map you hold, `pairs.fold(map.overwrites())` (std's
             /// `extend`). It needs what `collect` needs: each key's values in order.
             /// ```
-            /// use affine_cat::{collections::BTreeMap, prelude::*, vec};
+            /// use machines::{collections::BTreeMap, prelude::*, vec};
             /// let mut map: BTreeMap<char, u32> = vec![('a', 1), ('b', 2)].into_iter().collect();
             /// let _ = vec![('a', 3)].into_iter().fold(map.overwrites());
             /// assert_eq!((map[&'a'], map[&'b']), (3, 2));
@@ -2031,28 +2031,28 @@ mod hashed {
     ///
     /// A `Vec` built from one keeps its contract, and offers what is true of it:
     /// ```
-    /// use affine_cat::{collections::{HashSet, Vec}, prelude::*};
+    /// use machines::{collections::{HashSet, Vec}, prelude::*};
     /// let seen = Vec::from_stream(HashSet::from([3u32, 1, 4]));
     /// assert_eq!((seen.len(), seen.contains(&4)), (3, true));
     /// ```
     /// It does not fold into a `Vec<T>`, which claims an order:
     /// ```compile_fail
-    /// use affine_cat::{collections::{HashSet, Vec}, prelude::*};
+    /// use machines::{collections::{HashSet, Vec}, prelude::*};
     /// let v: Vec<u32> = HashSet::from([3u32, 1, 4]).into_iter().collect();
     /// ```
     /// nor into a `Vec<(K, V)>` from a [`HashMap`]:
     /// ```compile_fail
-    /// use affine_cat::{collections::{HashMap, Vec}, prelude::*};
+    /// use machines::{collections::{HashMap, Vec}, prelude::*};
     /// let v: Vec<(char, u32)> = HashMap::from([('a', 1u32)]).into_iter().collect();
     /// ```
     /// and a `Vec` built from one has no first item:
     /// ```compile_fail
-    /// use affine_cat::{collections::{HashSet, Vec}, prelude::*};
+    /// use machines::{collections::{HashSet, Vec}, prelude::*};
     /// Vec::from_stream(HashSet::from([3u32, 1, 4])).first();
     /// ```
     /// A running total sees the order, so it does not read one:
     /// ```compile_fail
-    /// use affine_cat::{collections::HashSet, fold::sum, prelude::*, scan::Running};
+    /// use machines::{collections::HashSet, fold::sum, prelude::*, scan::Running};
     /// HashSet::from([1u32, 2]).into_iter().through(Running(sum()));
     /// ```
     #[derive(Clone, Debug, Default)]

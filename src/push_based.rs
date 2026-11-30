@@ -4,7 +4,7 @@
 //! The same machines and states as pulling; the source calls you.
 //!
 //! ```
-//! use affine_cat::{fold::Sum, prelude::*, push_based::Faucet, vec};
+//! use machines::{fold::Sum, prelude::*, push_based::Faucet, vec};
 //! let mut total = Sum(0u32);
 //! assert!(vec![1u32, 2, 3].into_iter().pump_into(&mut total).is_continue());
 //! assert!(vec![4u32].into_iter().pump_into(&mut total).is_continue());
@@ -54,21 +54,21 @@
 //! The contract is checked where the faucet meets the sink. Items in no promised order do
 //! not go into a sink that needs them in order:
 //! ```compile_fail
-//! use affine_cat::machines::{Machine, Mealy};
-//! use affine_cat::push_based::Faucet;
+//! use machines::machines::{Machine, Mealy};
+//! use machines::push_based::Faucet;
 //! let running = Mealy(0u32, |s: &mut u32, t: u32| { *s += t; *s });
-//! let _ = affine_cat::iter::from_std([2u32, 3]).pump_into(running.start_at(1));
+//! let _ = machines::iter::from_std([2u32, 3]).pump_into(running.start_at(1));
 //! ```
 //!
 //! A sink is not written by hand; a blackbox machine is:
 //! ```compile_fail
-//! use affine_cat::push_based::Sink;
+//! use machines::push_based::Sink;
 //! use core::ops::ControlFlow::{self, Continue};
 //! struct Rogue;
 //! impl Sink<u32> for Rogue {
 //!     type HeartBeat = ();
 //!     type Footnote = ();
-//!     type Contract = affine_cat::execution::Any;
+//!     type Contract = machines::execution::Any;
 //!     fn consume(self, _: u32) -> ControlFlow<(), ((), Self)> { Continue(((), self)) }
 //!     fn finish(self) {}
 //! }
@@ -76,8 +76,8 @@
 //!
 //! A faucet is given a sink, and a sink has no `step`:
 //! ```compile_fail
-//! use affine_cat::execution::{Clauses, Plain, Satisfies};
-//! use affine_cat::push_based::{Faucet, Sink, SinkEnds};
+//! use machines::execution::{Clauses, Plain, Satisfies};
+//! use machines::push_based::{Faucet, Sink, SinkEnds};
 //! use core::ops::ControlFlow::{self, Continue};
 //! struct Once(u32);
 //! impl Faucet for Once {
@@ -201,7 +201,7 @@ pub trait Faucet<HeartBeat = ()> {
     /// what its fold needs, so a server that stops on a shutdown item takes a stream that
     /// never ends:
     /// ```
-    /// use affine_cat::{execution::*, iter::forever, machines::{After, Folds, Machine, Stops}, push_based::Faucet};
+    /// use machines::{execution::*, iter::forever, machines::{After, Folds, Machine, Stops}, push_based::Faucet};
     /// use core::ops::ControlFlow::{self, Break, Continue};
     /// enum Request { Work(u32), Shutdown }
     /// struct Server;
@@ -229,7 +229,7 @@ pub trait Faucet<HeartBeat = ()> {
     /// ```
     /// A sink that sums never stops, so it needs its faucet to end:
     /// ```compile_fail,E0277
-    /// use affine_cat::{fold::Sum, iter::forever, push_based::Faucet};
+    /// use machines::{fold::Sum, iter::forever, push_based::Faucet};
     /// let mut total = Sum(0u32);
     /// // error: this stream may give items for ever, and this consumer reads to the end
     /// let _ = forever(1u32, |n| (n, n), "every step gives 1").pump_into(&mut total);
@@ -287,7 +287,7 @@ pub fn pull<I: Iterator, K: Sink<I::Item>>(
 /// (with no trailing comma), the type, its items and its contract, and its bounds after
 /// `where`:
 /// ```
-/// use affine_cat::{execution::*, faucet_by_pull, iter::Iterator, prelude::*, sealing::Sealed};
+/// use machines::{execution::*, faucet_by_pull, iter::Iterator, prelude::*, sealing::Sealed};
 /// struct Countdown(u32);
 /// faucet_by_pull! { [] Countdown => u32, Plain; }
 /// impl Iterator for Countdown {
@@ -296,8 +296,8 @@ pub fn pull<I: Iterator, K: Sink<I::Item>>(
 ///         Some(self.0)
 ///     }
 /// }
-/// let left: affine_cat::collections::Vec<u32> = Countdown(3).collect();
-/// assert_eq!(left, affine_cat::vec![2, 1, 0]);
+/// let left: machines::collections::Vec<u32> = Countdown(3).collect();
+/// assert_eq!(left, machines::vec![2, 1, 0]);
 /// ```
 #[macro_export]
 macro_rules! faucet_by_pull {

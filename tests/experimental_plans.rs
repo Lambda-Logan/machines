@@ -5,8 +5,8 @@
 #![cfg(feature = "experimental")]
 #[path = "../examples/experimental_plans.rs"]
 mod plans;
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use plans::{chained, price_order, Got, Mock, Req};
 
 /// A bin that answers the newest request first, and runs the effect only then: the worst
@@ -108,7 +108,7 @@ fn the_graph_is_known_before_the_plan_runs() {
 
 /// One world, a counter. `Next` changes it; `Peek` reads it.
 mod ordered {
-    use affine_cat::nonblocking::experimental::*;
+    use machines::nonblocking::experimental::*;
     #[derive(Clone, Debug, PartialEq)]
     pub struct Next(pub u32);
     #[derive(Clone, Debug, PartialEq)]
@@ -141,7 +141,7 @@ mod ordered {
 }
 /// The same world, with `Next` wrongly declared a query.
 mod mislabelled {
-    use affine_cat::nonblocking::experimental::*;
+    use machines::nonblocking::experimental::*;
     #[derive(Clone, Debug, PartialEq)]
     pub struct Next(pub u32);
     protocol! {
@@ -180,7 +180,7 @@ impl mislabelled::World for Counter {
         self.bump()
     }
 }
-fn run_one<P: Plan<Contract = affine_cat::execution::Any, Races = Blind>>(
+fn run_one<P: Plan<Contract = machines::execution::Any, Races = Blind>>(
     p: P,
     world: Counter,
 ) -> P::Out

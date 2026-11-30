@@ -1,7 +1,7 @@
 //! # `data` — map inside a container
 //!
 //! ```
-//! use affine_cat::data::{map_in_place, MapFn, MapOnce};
+//! use machines::data::{map_in_place, MapFn, MapOnce};
 //! assert_eq!(Some(2).fmap_once(|x| x + 1), Some(3)); // at most one call: FnOnce
 //! assert_eq!(vec![1, 2].fmap(|x| x * 10), vec![10, 20]); // many calls: Fn
 //! let mut xs = [1, 2, 3];

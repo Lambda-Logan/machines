@@ -8,10 +8,10 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![allow(dead_code)] // the test crate reads this file too
-use affine_cat::execution::{AnyEnding, AnyExit, Needs, Per, RepeatsMatter};
-use affine_cat::machines::BlackboxMachine;
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::execution::{AnyEnding, AnyExit, Needs, Per, RepeatsMatter};
+use machines::machines::BlackboxMachine;
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use core::future::Future;
 use core::ops::ControlFlow::{self, Continue};
 use std::cell::RefCell;
@@ -300,7 +300,7 @@ impl BlackboxMachine<(OrderId, Ev)> for Checkouts {
     type Footnote = BTreeMap<OrderId, Outcome>;
     type Contract = Needs<
         RepeatsMatter,
-        Per<affine_cat::execution::AnyOrder, affine_cat::execution::ConsistentOrder>,
+        Per<machines::execution::AnyOrder, machines::execution::ConsistentOrder>,
         AnyEnding,
         AnyExit,
     >;

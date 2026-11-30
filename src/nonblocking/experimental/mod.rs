@@ -1,6 +1,6 @@
 //! # Effects: concurrent in the world, ordered at the fold
 //!
-//! Experimental, behind the `experimental` feature (std, the `affine-cat-plan` proc macro,
+//! Experimental, behind the `experimental` feature (std, the `machines-plan` proc macro,
 //! Rust 1.88). Its design, with what each law's witness is, is `docs/DESIGN.md` in this
 //! module's directory; the Agda is `agda/` there (`agda/check.sh`); `docs/AGDA.md`,
 //! `docs/PRIOR-WORK.md` and `docs/MVC.md` are the proofs' report, the prior work, and what
@@ -44,9 +44,9 @@
 //!
 //! Logic that needs order is refused unless it is put in order:
 //! ```compile_fail,E0277
-//! use affine_cat::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+//! use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
 //! use core::ops::ControlFlow::{self, Continue};
-//! use affine_cat::nonblocking::experimental::*;
+//! use machines::nonblocking::experimental::*;
 //! struct Journal(Vec<u32>);
 //! impl BlackboxMachine<u32> for Journal {
 //!     type Yields = Option<u32>;
@@ -1021,9 +1021,9 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
 ///
 /// The app's need is at least each port's. With a sum for a port, `Counted` is accepted:
 /// ```
-/// use affine_cat::{execution::*, machines::BlackboxMachine};
+/// use machines::{execution::*, machines::BlackboxMachine};
 /// use core::ops::ControlFlow::{self, Continue};
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::nonblocking::experimental::*;
 /// struct Sum(u32);
 /// impl BlackboxMachine<u32> for Sum {
 ///     type Yields = Option<u32>;
@@ -1045,9 +1045,9 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
 /// ```
 /// and `Any` (which would admit repeats, and a sum counts them) is refused:
 /// ```compile_fail,E0271
-/// use affine_cat::{execution::*, machines::BlackboxMachine};
+/// use machines::{execution::*, machines::BlackboxMachine};
 /// use core::ops::ControlFlow::{self, Continue};
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::nonblocking::experimental::*;
 /// struct Sum(u32);
 /// impl BlackboxMachine<u32> for Sum {
 ///     type Yields = Option<u32>;
@@ -1243,7 +1243,7 @@ impl<W, Req: Request<W>> SinBin<(Seq, Req), (Seq, Req::Got)> for Sim<W, Req> {
 ///
 /// Logic that needs one order across keys is refused (it would need [`Ordered`]):
 /// ```compile_fail,E0277
-/// use affine_cat::{execution::*, machines::BlackboxMachine};
+/// use machines::{execution::*, machines::BlackboxMachine};
 /// use core::ops::ControlFlow::{self, Continue};
 /// struct Trail(Vec<u32>);
 /// impl BlackboxMachine<(u8, u32)> for Trail {
@@ -1254,7 +1254,7 @@ impl<W, Req: Request<W>> SinBin<(Seq, Req), (Seq, Req::Got)> for Sim<W, Req> {
 ///     fn end(self) -> Vec<u32> { self.0 }
 ///     fn end_boxed(self: Box<Self>) -> Vec<u32> { self.0 }
 /// }
-/// let _ = affine_cat::nonblocking::experimental::Keyed::start(Trail(vec![]), [(1u8, 1u32)]);
+/// let _ = machines::nonblocking::experimental::Keyed::start(Trail(vec![]), [(1u8, 1u32)]);
 /// ```
 pub struct Keyed<M, K, T, R> {
     logic: M,
@@ -1406,9 +1406,9 @@ where
 ///
 /// Recorded, it runs:
 /// ```
-/// use affine_cat::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+/// use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
 /// use core::ops::ControlFlow::{self, Break, Continue};
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct Ping(pub u32);
 /// protocol! {
 ///     #[derive(Clone, Debug, PartialEq)] pub enum Req;
@@ -1432,15 +1432,15 @@ where
 ///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)], vec![]);
 ///     let bin = inline(Echo, Pick::Lifo);
 ///     let mut log = Log::new();
-///     let first = affine_cat::push_based::ended::<_, (Seq, Got)>(Effects::recorded(bin, asks, &mut log, "the order is the log's").pump_into(logic));
+///     let first = machines::push_based::ended::<_, (Seq, Got)>(Effects::recorded(bin, asks, &mut log, "the order is the log's").pump_into(logic));
 ///     assert_eq!(first, Some(2));
 /// }
 /// ```
 /// Unrecorded, it is refused:
 /// ```compile_fail,E0277
-/// use affine_cat::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+/// use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
 /// use core::ops::ControlFlow::{self, Break, Continue};
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct Ping(pub u32);
 /// protocol! {
 ///     #[derive(Clone, Debug, PartialEq)] pub enum Req;
@@ -1541,7 +1541,7 @@ impl<G: Into<T>, T, M: BlackboxMachine<(Seq, T)>> BlackboxMachine<(Seq, G)> for 
 
 // ------------------------------------------------------------------ plans: what `plan!` targets
 
-pub use affine_cat_plan::plan;
+pub use machines_plan::plan;
 
 /// One request's place in a plan instance: where its answer will be filed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1877,7 +1877,7 @@ impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
 /// compiler's move check, on the plan as written against handles that cannot be copied:
 /// waiting on a consumed side is refused,
 /// ```compile_fail,E0382
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
 /// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
 /// protocol! {
@@ -1898,7 +1898,7 @@ impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
 /// ```
 /// and so is keeping a copy to wait on later:
 /// ```compile_fail,E0599
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
 /// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
 /// protocol! {
@@ -2488,8 +2488,8 @@ type Instance<P> = (P, Cx<<P as Plan>::Req, <P as Plan>::Got>);
 /// `first!` that took them by value ([`Racer`]). A plan that races (`first!`) needs the order
 /// the answers came in, which only a recorded run gives:
 /// ```compile_fail,E0277
-/// use affine_cat::push_based::Faucet;
-/// use affine_cat::nonblocking::experimental::*;
+/// use machines::push_based::Faucet;
+/// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
 /// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
 /// protocol! {

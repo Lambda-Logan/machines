@@ -1,5 +1,5 @@
 {-# OPTIONS --safe #-}
--- Witness corpus for the affine-cat `cata` design discussion.
+-- Witness corpus for the machines `cata` design discussion.
 -- Agda 2.6.3, agda-stdlib 1.7.3, --safe, no postulates.
 --
 -- The driver is the State monad written out: Ctx → (B × Ctx). Threading it

@@ -2,13 +2,13 @@
 //! no Comonoid, the tree survives, Pair works on NON-duplicable payloads,
 //! and custom pointer types are holes via a 15-line Holes impl.
 
-use affine_cat::cata::FoldAlg;
-use affine_cat::collections::Vec;
-use affine_cat::deref_holes;
-use affine_cat::fold::sum;
-use affine_cat::machines::Machine;
-use affine_cat::vec;
-use affine_cat_derive::Recursive;
+use machines::cata::FoldAlg;
+use machines::collections::Vec;
+use machines::deref_holes;
+use machines::fold::sum;
+use machines::machines::Machine;
+use machines::vec;
+use machines_derive::Recursive;
 
 // A user's own pointer type: implement Deref, invoke the macro, done —
 // the derive accepts it as a hole with no further ceremony.

@@ -7,10 +7,10 @@
 // experimental module, whose contracts are on the loop, not on the iterators.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![allow(dead_code)] // the test crate reads this file too, and not `main`
-use affine_cat::execution::{Counted, Strict};
-use affine_cat::machines::BlackboxMachine;
-use affine_cat::nonblocking::experimental::*;
-use affine_cat::push_based::{ended, Faucet};
+use machines::execution::{Counted, Strict};
+use machines::machines::BlackboxMachine;
+use machines::nonblocking::experimental::*;
+use machines::push_based::{ended, Faucet};
 use core::ops::ControlFlow::{self, Continue};
 
 // ── 1. the protocol: every effect of the app, one line each ──

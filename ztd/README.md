@@ -6,7 +6,7 @@ compiler checks one against the other.
 ## Start here
 
 ```text
-Cargo.toml   ztd = { path = ".../affine_cat/ztd" }
+Cargo.toml   ztd = { path = ".../machines/ztd" }
 every module #![no_implicit_prelude]
              use ::ztd::prelude::*;          // std's prelude, with ztd's Iterator and Vec
 imports      std::x  ->  ::ztd::x            // same paths
@@ -201,7 +201,7 @@ Run:
 
 ```text
 cargo clippy --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::disallowed_macros
-cargo run --manifest-path path/to/affine_cat/ztd-lint/Cargo.toml -- path/to/crate
+cargo run --manifest-path path/to/machines/ztd-lint/Cargo.toml -- path/to/crate
 ```
 
 **Check the setup once.** A silent run may mean clippy did not find the file. Add

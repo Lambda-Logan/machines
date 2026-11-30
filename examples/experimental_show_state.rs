@@ -4,7 +4,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #[path = "experimental_checkout.rs"]
 mod checkout;
-use affine_cat::nonblocking::experimental::{Cx, Request};
+use machines::nonblocking::experimental::{Cx, Request};
 use checkout::*;
 fn main() {
     let shop = Mock::new(|_, k, t| {

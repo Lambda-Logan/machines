@@ -1,7 +1,7 @@
 //! The four unfixable walls, each demonstrated firing, with the lawful
 //! alternative beside it. Compile-error walls are probed separately.
-use affine_cat::cata::{run, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
-use affine_cat_derive::Recursive;
+use machines::cata::{run, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
+use machines_derive::Recursive;
 use counters::{Relaxed, FORCED};
 use ring::{knot, Hops};
 
@@ -87,7 +87,7 @@ fn spine(k: i64, cap: i64) -> Expr {
 /// interior mutability in application code, and lift the refusal here to show it.
 #[allow(clippy::disallowed_types)]
 mod ring {
-    use affine_cat::cata::Recursor;
+    use machines::cata::Recursor;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -166,7 +166,7 @@ fn main() {
     let search_alone = FORCED.load(Relaxed);
     FORCED.store(0, Relaxed);
     let (_copy, found) =
-        spine(0, 2_000).into_fold(&(), &affine_cat::cata::pair_owned(Rebuild, Find(3)));
+        spine(0, 2_000).into_fold(&(), &machines::cata::pair_owned(Rebuild, Find(3)));
     assert_eq!(found, Some(3));
     let paired = FORCED.load(Relaxed);
     println!(

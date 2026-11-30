@@ -7,11 +7,11 @@
 //! `Layer<'a, T>` borrows payloads from the arena, `unzip` is
 //! shape-only, and [`Pair`] rides for free.
 
-use affine_cat::cata::{FoldAlg, Hole, HolesIn, Recursive, ScopeGuard};
-use affine_cat::collections::Vec;
-use affine_cat::execution::ByHand;
-use affine_cat::iter::Iterator;
-use affine_cat::vec;
+use machines::cata::{FoldAlg, Hole, HolesIn, Recursive, ScopeGuard};
+use machines::collections::Vec;
+use machines::execution::ByHand;
+use machines::iter::Iterator;
+use machines::vec;
 use core::ops::ControlFlow;
 
 /// the handle: a child is an index; the nodes live in the arena
@@ -190,7 +190,7 @@ where
             // record the grown stack, and the binding leaks (the balance
             // assert below catches it). `ScopedEnvWith::enter_with`
             // packages exactly this ordering atomically.
-            let saved = affine_cat::cata::ScopedEnv::enter(env);
+            let saved = machines::cata::ScopedEnv::enter(env);
             let depth = env.iter().copied().max().unwrap_or(0) + 1;
             env.push(depth); // the binding enters INSIDE the frame
             let mut g = ScopeGuard::from_frame(&mut *env, saved);

@@ -1,7 +1,7 @@
 //! # `fold` — summaries that give one answer at the end
 //!
 //! ```
-//! use affine_cat::{fold::{reduce, FoldFrom, Max, Sum}, machines::Machine, vec};
+//! use machines::{fold::{reduce, FoldFrom, Max, Sum}, machines::Machine, vec};
 //! assert_eq!(FoldFrom(Sum(0u32)).fold(vec![3u32, 4]), Sum(7));         // from a start
 //! assert_eq!(reduce::<Max<u32>>().fold_wrapped(vec![0u32; 0]), None); // from the first item: none here
 //! ```
@@ -54,7 +54,7 @@
 //! [`Times`] and tested (`products_ignore_order`).
 //!
 //! ```
-//! use affine_cat::{execution::*, fold::{sum, Sum}, iter::declare, machines::Machine};
+//! use machines::{execution::*, fold::{sum, Sum}, iter::declare, machines::Machine};
 //! // Distinct readings in no particular order: enough for a total.
 //! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading per sensor");
 //! assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
@@ -96,14 +96,14 @@ pub struct Last<T>(pub T);
 /// stopping there, use `xs.first()` (as a machine, [`TakeFirst`]); `First` eats no items, so
 /// `items.fold(First(x))` (which would be `x`, having read everything) does not compile.
 /// ```
-/// use affine_cat::{collections::BTreeMap, fold::{First, FoldFrom, Last}, prelude::*, vec};
+/// use machines::{collections::BTreeMap, fold::{First, FoldFrom, Last}, prelude::*, vec};
 /// let seen = || vec![('a', 1u32), ('b', 2), ('a', 3)].into_iter();
 /// let firsts = FoldFrom(BTreeMap::<char, First<u32>>::new()).fold(seen().map_values(First));
 /// let lasts = FoldFrom(BTreeMap::<char, Last<u32>>::new()).fold(seen().map_values(Last));
 /// assert_eq!((firsts[&'a'], lasts[&'a'], firsts[&'b']), (First(1), Last(3), First(2)));
 /// ```
 /// ```compile_fail
-/// use affine_cat::{fold::First, prelude::*, vec};
+/// use machines::{fold::First, prelude::*, vec};
 /// // error: `First<u32>` is not a state that eats `u32`. The first item is `xs.first()`.
 /// let _ = vec![3u32, 4].into_iter().fold(First(0));
 /// ```
@@ -305,7 +305,7 @@ impl<T, S: From<T> + InfalliblyMutatedBy<T>> Machine<T, S> for Reduce<S> {
 /// `Option` ignores `None`), where std's `collect` keeps the last value for a key and stops
 /// at the first `None`.
 /// ```
-/// use affine_cat::{collections::BTreeMap, fold::{FoldFrom, Last, Sum}, machines::Machine, vec};
+/// use machines::{collections::BTreeMap, fold::{FoldFrom, Last, Sum}, machines::Machine, vec};
 /// let sales = vec![("fig", 3u32), ("kale", 1), ("fig", 4)];
 /// let totals = FoldFrom(BTreeMap::<&str, Sum<u32>>::new()).fold(sales);
 /// assert_eq!(totals[&"fig"], Sum(7));
@@ -318,13 +318,13 @@ impl<S> FoldFrom<S> {
     /// The fold from the unit of `S`: a fresh unit for each run, so `S` need not be `Clone`
     /// or `Wysiwyg`. `FoldFrom::<S>::unit().fold(items)` is `items.fold(S::unit())`.
     /// ```
-    /// use affine_cat::{collections::BTreeMap, fold::{FoldFrom, Sum}, machines::Machine, vec};
+    /// use machines::{collections::BTreeMap, fold::{FoldFrom, Sum}, machines::Machine, vec};
     /// let totals = FoldFrom::<BTreeMap<&str, Sum<u32>>>::unit().fold(vec![("a", 1u32), ("a", 2)]);
     /// assert_eq!(totals[&"a"], Sum(3));
     /// ```
     /// A summary with no unit is refused here:
     /// ```compile_fail,E0277
-    /// use affine_cat::fold::{FoldFrom, Max};
+    /// use machines::fold::{FoldFrom, Max};
     /// // error: `Max<u32>` has no unit: no value of it stands for no items
     /// let _ = FoldFrom::<Max<u32>>::unit();
     /// ```
@@ -478,14 +478,14 @@ impl<T> Machine<T, usize> for Count {
 /// cannot change it (`first-prefix-exact`). A later repeat cannot matter, so it needs a
 /// consistent order only.
 /// ```
-/// use affine_cat::{fold::{last, take_first, Last}, machines::Machine, vec};
+/// use machines::{fold::{last, take_first, Last}, machines::Machine, vec};
 /// assert_eq!(take_first().fold_wrapped(vec![3u32, 4]), Some(3));
 /// assert_eq!(last().fold_wrapped(vec![3u32, 4]), Some(Last(4)));
 /// ```
 /// It stops as `take(1)` does, so through it a stream that never ends ends
 /// (`machines::Takes`), and `fold_wrapped` reads one:
 /// ```
-/// use affine_cat::{fold::take_first, iter::forever, machines::Machine};
+/// use machines::{fold::take_first, iter::forever, machines::Machine};
 /// assert_eq!(take_first().fold_wrapped(forever(7u32, |n| (n, n + 1), "from n alone")), Some(7));
 /// ```
 /// Its state is the summary [`First`], which a later item does

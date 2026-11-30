@@ -3,26 +3,26 @@
 version = 3
 
 [[package]]
-name = "affine-cat"
+name = "machines"
 version = "0.3.0"
 dependencies = [
- "affine-cat-derive",
- "affine-cat-plan",
+ "machines-derive",
+ "machines-plan",
  "tokio",
 ]
 
 [[package]]
-name = "affine-cat-derive"
+name = "machines-derive"
 version = "0.3.0"
 dependencies = [
- "affine-cat",
+ "machines",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]
 
 [[package]]
-name = "affine-cat-plan"
+name = "machines-plan"
 version = "0.3.0"
 dependencies = [
  "proc-macro2",
@@ -107,8 +107,8 @@ checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 name = "ztd"
 version = "0.3.0"
 dependencies = [
- "affine-cat",
- "affine-cat-derive",
+ "machines",
+ "machines-derive",
 ]
 
 [[package]]

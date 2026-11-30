@@ -4,8 +4,8 @@
 //! children gave. `fold` walks the tree.
 //!
 //! ```
-//! use affine_cat::cata::{pair, FoldAlg};
-//! use affine_cat_derive::Recursive;
+//! use machines::cata::{pair, FoldAlg};
+//! use machines_derive::Recursive;
 //!
 //! #[derive(Recursive)]
 //! enum Expr {
@@ -52,8 +52,8 @@
 //!   so the answers read in order (`sum().fold(xs)`, `xs.join(", ")`) with no claim.
 //!
 //! ```
-//! use affine_cat::{cata::FoldAlg, collections::Vec, fold::sum, machines::Machine, vec};
-//! use affine_cat_derive::Recursive;
+//! use machines::{cata::FoldAlg, collections::Vec, fold::sum, machines::Machine, vec};
+//! use machines_derive::Recursive;
 //!
 //! #[derive(Recursive)]
 //! enum Expr {
@@ -142,7 +142,7 @@
 //! skipped by every fold, so it is refused. A map's children come in no
 //! order, which a tree fold would need and does not check yet:
 //! ```compile_fail
-//! use affine_cat_derive::Recursive;
+//! use machines_derive::Recursive;
 //! #[derive(Recursive)]
 //! enum Dir {
 //!     File(u64),
@@ -486,7 +486,7 @@ pub trait Recursive {
 ///
 /// std's `Vec` is not a hole container; the crate's is:
 /// ```compile_fail,E0277
-/// use affine_cat_derive::Recursive;
+/// use machines_derive::Recursive;
 /// // error: `Vec<Expr>` does not hold recursive children of `Expr`: import the crate's `Vec`
 /// #[derive(Recursive)]
 /// enum Expr { Lit(i64), Sum(std::vec::Vec<Expr>) }
@@ -494,7 +494,7 @@ pub trait Recursive {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}`",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`affine_cat::collections::Vec`, `ztd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use affine_cat::collections::Vec;`, or `ztd::prelude`)",
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)",
     note = "a container of your own implements `cata::Hole` and `cata::Holes` (`deref_holes!` for a pointer)"
 )]
 pub trait Hole<T> {
@@ -516,7 +516,7 @@ pub trait Hole<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}`",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`affine_cat::collections::Vec`, `ztd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use affine_cat::collections::Vec;`, or `ztd::prelude`)",
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option`, `Rc`, `Arc` or `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)",
     note = "a container of your own implements `cata::Hole` and `cata::Holes` (`deref_holes!` for a pointer)"
 )]
 pub trait Holes<T>: Hole<T> {
@@ -705,7 +705,7 @@ deref_holes! { [T, F: FnOnce() -> T] std::sync::LazyLock<T, F> }
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}` that can be moved out (a consuming fold)",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`affine_cat::collections::Vec`, `ztd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use affine_cat::collections::Vec;`, or `ztd::prelude`)"
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)"
 )]
 pub trait HolesMove<T>: Hole<T> {
     /// Fold every child by value, consuming the container.
@@ -822,7 +822,7 @@ impl<T> HolesMove<T> for Thunk<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}` that can be built (`embed`, a rewrite)",
     label = "a field that holds children must be a hole container",
-    note = "children sit in a `Box`, the crate's `Vec` (`affine_cat::collections::Vec`, `ztd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use affine_cat::collections::Vec;`, or `ztd::prelude`)"
+    note = "children sit in a `Box`, the crate's `Vec` (`machines::collections::Vec`, `ztd::vec::Vec`), an `Option` or a `Thunk`; std's `Vec` is not one: import the crate's `Vec` where the tree is declared (`use machines::collections::Vec;`, or `ztd::prelude`)"
 )]
 pub trait HolesWrap<T>: Hole<T> {
     /// Wrap a finished child (or shaped collection of children).
@@ -1453,8 +1453,8 @@ pub trait ZygoAlg<R: Recursive + ?Sized, Env: ?Sized, A> {
 /// child's precedence, which is the result of another fold. (A regex compiler meets the
 /// same shape: at a repetition it asks whether the child can match the empty string.)
 /// ```
-/// use affine_cat::cata::{FoldAlg, Zygo, ZygoAlg};
-/// use affine_cat_derive::Recursive;
+/// use machines::cata::{FoldAlg, Zygo, ZygoAlg};
+/// use machines_derive::Recursive;
 ///
 /// #[derive(Recursive)]
 /// enum Expr {

@@ -17,8 +17,8 @@
 //! handle is dead (`first!(a, b)` consumes its sides; `first!(&mut a, b)` keeps `a`).
 //!
 //! And once more as `direct`: the body as written, each wait blocking while it pumps the
-//! world. It is the term the state machine must agree with; `affine_cat::nonblocking::experimental::direct` runs it,
-//! `affine_cat::nonblocking::experimental::traced` runs the machine, and a test compares them per plan.
+//! world. It is the term the state machine must agree with; `machines::nonblocking::experimental::direct` runs it,
+//! `machines::nonblocking::experimental::traced` runs the machine, and a test compares them per plan.
 //!
 //! A plan may take type parameters, with bounds (`fn tries<R: Retry>(r: R) -> .. in Req, Got`):
 //! its state is then `State<R>`, and a call names them, `call!(tries::<Hold>(..))`. Only
@@ -160,7 +160,7 @@ impl Callee {
     /// What `<m::State<..> as Plan>` says.
     fn says(&self, item: &str) -> TokenStream {
         let (s, i) = (self.state(), format_ident!("{}", item));
-        quote!(<#s as ::affine_cat::nonblocking::experimental::Plan>::#i)
+        quote!(<#s as ::machines::nonblocking::experimental::Plan>::#i)
     }
     /// `m::<A>`, as a person writes it.
     fn shown(&self) -> String {
@@ -485,12 +485,12 @@ impl<'a> Lw<'a> {
                 };
                 let arg = self.raw_expr(&arg, env);
                 label = format!("ask!({rty})");
-                let w = self.temp("__w", quote!(::affine_cat::nonblocking::experimental::Slot));
+                let w = self.temp("__w", quote!(::machines::nonblocking::experimental::Slot));
                 (
                     quote!(__st.#w = #some(__cx.spawn(#arg).slot());),
                     quote!(if !__cx.filed(__st.#w.unwrap()) { return #none; }),
                     quote!(__cx.take::<#rty>(__st.#w.take().unwrap())),
-                    quote!(<#rty as ::affine_cat::nonblocking::experimental::Asked<#got>>::Answer),
+                    quote!(<#rty as ::machines::nonblocking::experimental::Asked<#got>>::Answer),
                 )
             }
             "wait" => {
@@ -511,7 +511,7 @@ impl<'a> Lw<'a> {
                 let th = local.ty;
                 let f = format_ident!("{}", local.field);
                 let w =
-                    quote!(<#th as ::affine_cat::nonblocking::experimental::Waitable<#req, #got>>);
+                    quote!(<#th as ::machines::nonblocking::experimental::Waitable<#req, #got>>);
                 keep.push(local.field.clone());
                 label = self
                     .desc
@@ -572,9 +572,9 @@ impl<'a> Lw<'a> {
                     format_ident!("{}", locals[1].2.field),
                 );
                 let ra =
-                    quote!(<#ta as ::affine_cat::nonblocking::experimental::Racer<#req, #got>>);
+                    quote!(<#ta as ::machines::nonblocking::experimental::Racer<#req, #got>>);
                 let rb =
-                    quote!(<#tb as ::affine_cat::nonblocking::experimental::Racer<#req, #got>>);
+                    quote!(<#tb as ::machines::nonblocking::experimental::Racer<#req, #got>>);
                 let let_go_a = (!locals[0].3).then(|| quote!(#ra::forsake(#ea, __cx);));
                 let let_go_b = (!locals[1].3).then(|| quote!(#rb::forsake(#eb, __cx);));
                 keep.extend([locals[0].2.field.clone(), locals[1].2.field.clone()]);
@@ -588,7 +588,7 @@ impl<'a> Lw<'a> {
                 label = format!("first!({}, {})", shown(&locals[0]), shown(&locals[1]));
                 (
                     quote!(),
-                    quote!(let __won: ::affine_cat::nonblocking::experimental::Slot = {
+                    quote!(let __won: ::machines::nonblocking::experimental::Slot = {
                         let mut __s = ::std::vec::Vec::new();
                         #ra::slots(__st.#fa.as_ref().unwrap(), &mut __s);
                         #rb::slots(__st.#fb.as_ref().unwrap(), &mut __s);
@@ -601,15 +601,15 @@ impl<'a> Lw<'a> {
                         let mut __sa = ::std::vec::Vec::new();
                         #ra::slots(&#ea, &mut __sa);
                         let __w = if __sa.contains(&__won) {
-                            ::affine_cat::nonblocking::experimental::Either::Left(#ra::win(&mut #ea, __won, __cx))
+                            ::machines::nonblocking::experimental::Either::Left(#ra::win(&mut #ea, __won, __cx))
                         } else {
-                            ::affine_cat::nonblocking::experimental::Either::Right(#rb::win(&mut #eb, __won, __cx))
+                            ::machines::nonblocking::experimental::Either::Right(#rb::win(&mut #eb, __won, __cx))
                         };
                         #let_go_a
                         #let_go_b
                         __w
                     }),
-                    quote!(::affine_cat::nonblocking::experimental::Either<#ra::Won, #rb::Won>),
+                    quote!(::machines::nonblocking::experimental::Either<#ra::Won, #rb::Won>),
                 )
             }
             "call" => {
@@ -638,7 +638,7 @@ impl<'a> Lw<'a> {
                 (
                     quote!(__st.#c = #some(::std::boxed::Box::new(#start(#(#args),*)));),
                     quote!(
-                        let __done: #out = match ::affine_cat::nonblocking::experimental::Plan::run(&mut **__st.#c.as_mut().unwrap(), __cx) {
+                        let __done: #out = match ::machines::nonblocking::experimental::Plan::run(&mut **__st.#c.as_mut().unwrap(), __cx) {
                             #some(v) => v,
                             #none => return #none,
                         };
@@ -1088,7 +1088,7 @@ impl Grouper {
                 let rty = request_type(&arg)?;
                 (
                     quote!(spawn!(#arg)),
-                    quote!(::affine_cat::nonblocking::experimental::Handle<#rty>),
+                    quote!(::machines::nonblocking::experimental::Handle<#rty>),
                     format!("ask!({rty})"),
                     false,
                 )
@@ -1118,7 +1118,7 @@ impl Grouper {
                 match fold {
                     None => (
                         spawned,
-                        quote!(::std::vec::Vec<::affine_cat::nonblocking::experimental::Handle<#rty>>),
+                        quote!(::std::vec::Vec<::machines::nonblocking::experimental::Handle<#rty>>),
                         format!("each!({rty})"),
                         true,
                     ),
@@ -1132,8 +1132,8 @@ impl Grouper {
                         };
                         let (req, got, out) = (&self.req, &self.got, &pt.ty);
                         (
-                            quote!(::affine_cat::nonblocking::experimental::Folding::new(#spawned, #fold)),
-                            quote!(::affine_cat::nonblocking::experimental::Folding<#req, #got, #out>),
+                            quote!(::machines::nonblocking::experimental::Folding::new(#spawned, #fold)),
+                            quote!(::machines::nonblocking::experimental::Folding<#req, #got, #out>),
                             format!("each!({rty}) into a fold"),
                             true,
                         )
@@ -1411,7 +1411,7 @@ impl VisitMut for Shadow<'_> {
         syn::visit_mut::visit_stmt_mut(self, s);
     }
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
-    /// `affine_cat::nonblocking::experimental::Handle`, as the grouping writes it: the shadow's handle.
+    /// `machines::nonblocking::experimental::Handle`, as the grouping writes it: the shadow's handle.
     fn visit_path_mut(&mut self, p: &mut syn::Path) {
         let names: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
         let at = names
@@ -1438,11 +1438,11 @@ impl Shadow<'_> {
             "ask" => {
                 let mut a: Expr = m.parse_body().ok()?;
                 self.visit_expr_mut(&mut a);
-                quote!({ let __h = __cx.spawn(#a); ::affine_cat::nonblocking::experimental::__shadow::wait(__h, &*__cx) })
+                quote!({ let __h = __cx.spawn(#a); ::machines::nonblocking::experimental::__shadow::wait(__h, &*__cx) })
             }
             "wait" => {
                 let a: Expr = m.parse_body().ok()?;
-                quote!(::affine_cat::nonblocking::experimental::__shadow::wait(#a, &*__cx))
+                quote!(::machines::nonblocking::experimental::__shadow::wait(#a, &*__cx))
             }
             "first" => {
                 let args: Vec<Expr> = m
@@ -1451,7 +1451,7 @@ impl Shadow<'_> {
                     .into_iter()
                     .collect();
                 let [a, b] = args.as_slice() else { return None };
-                quote!(::affine_cat::nonblocking::experimental::__shadow::first(#a, #b, &*__cx))
+                quote!(::machines::nonblocking::experimental::__shadow::first(#a, #b, &*__cx))
             }
             "call" => {
                 let Expr::Call(c) = m.parse_body::<Expr>().ok()? else {
@@ -1464,7 +1464,7 @@ impl Shadow<'_> {
                     Some(a) => quote!(#m::__shadow::start::<#a>),
                     None => quote!(#m::__shadow::start),
                 };
-                quote!({ let _ = #start(#(#args),*); ::affine_cat::nonblocking::experimental::__never::<#out>() })
+                quote!({ let _ = #start(#(#args),*); ::machines::nonblocking::experimental::__never::<#out>() })
             }
             _ => return None,
         };
@@ -1510,11 +1510,11 @@ impl Direct {
             "ask" => {
                 let mut a: Expr = m.parse_body().ok()?;
                 self.visit_expr_mut(&mut a);
-                quote!({ let __h = __cx.spawn(#a); ::affine_cat::nonblocking::experimental::__direct::wait(__h, __cx, &mut *__pump) })
+                quote!({ let __h = __cx.spawn(#a); ::machines::nonblocking::experimental::__direct::wait(__h, __cx, &mut *__pump) })
             }
             "wait" => {
                 let a: Expr = m.parse_body().ok()?;
-                quote!(::affine_cat::nonblocking::experimental::__direct::wait(#a, __cx, &mut *__pump))
+                quote!(::machines::nonblocking::experimental::__direct::wait(#a, __cx, &mut *__pump))
             }
             "first" => {
                 let args: Vec<Expr> = m
@@ -1523,7 +1523,7 @@ impl Direct {
                     .into_iter()
                     .collect();
                 let [a, b] = args.as_slice() else { return None };
-                quote!(::affine_cat::nonblocking::experimental::__direct::first(#a, #b, __cx, &mut *__pump))
+                quote!(::machines::nonblocking::experimental::__direct::first(#a, #b, __cx, &mut *__pump))
             }
             "call" => {
                 let Expr::Call(c) = m.parse_body::<Expr>().ok()? else {
@@ -1601,7 +1601,7 @@ fn generate(pf: &PlanFn) -> TokenStream {
             pub mod __shadow {
                 #![allow(unused, unused_mut, unreachable_code, clippy::all)]
                 use super::*;
-                use ::affine_cat::nonblocking::experimental::__shadow::{Cx, Handle};
+                use ::machines::nonblocking::experimental::__shadow::{Cx, Handle};
                 pub fn start #impl_g (#(#params),*) #where_c {}
                 fn body #impl_g (__cx: &mut Cx<#req, #got>, #(#params),*) -> #out #where_c #body
             }
@@ -1614,11 +1614,11 @@ fn generate(pf: &PlanFn) -> TokenStream {
         let params = pf.params.iter().map(|(p, t)| quote!(mut #p: #t));
         quote!(
             /// The plan as written, run in direct style: every wait blocks and pumps the world
-            /// ([`affine_cat::nonblocking::experimental::direct`]). The term that `run` must agree with.
+            /// ([`machines::nonblocking::experimental::direct`]). The term that `run` must agree with.
             #[allow(unused, unused_mut, unreachable_code, clippy::all)]
             pub fn direct #impl_g (
-                __cx: &mut ::affine_cat::nonblocking::experimental::Cx<#req, #got>,
-                __pump: &mut dyn FnMut(&mut ::affine_cat::nonblocking::experimental::Cx<#req, #got>) -> bool,
+                __cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>,
+                __pump: &mut dyn FnMut(&mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> bool,
                 #(#params),*
             ) -> #out #where_c #body
         )
@@ -1725,7 +1725,7 @@ fn generate(pf: &PlanFn) -> TokenStream {
             let label = if s == 0 { "start".to_string() } else { lw.blocks[s].label.clone() };
             let id = Literal::u32_unsuffixed(s as u32);
             let next = next.iter().map(|n| n.parse::<TokenStream>().expect("a number"));
-            quote!(::affine_cat::nonblocking::experimental::StepInfo { id: #id, label: #label, next: &[#(#next),*], may_finish: #may_finish })
+            quote!(::machines::nonblocking::experimental::StepInfo { id: #id, label: #label, next: &[#(#next),*], may_finish: #may_finish })
         })
         .collect();
     let at_arms: Vec<TokenStream> = waits
@@ -1738,7 +1738,7 @@ fn generate(pf: &PlanFn) -> TokenStream {
                 Some(f) => {
                     let f = ident(f);
                     quote!(#id => match &__st.#f {
-                        ::core::option::Option::Some(c) => ::std::format!("{} > {}", #label, ::affine_cat::nonblocking::experimental::Plan::at(&**c)),
+                        ::core::option::Option::Some(c) => ::std::format!("{} > {}", #label, ::machines::nonblocking::experimental::Plan::at(&**c)),
                         ::core::option::Option::None => ::std::string::String::from(#label),
                     })
                 }
@@ -1763,19 +1763,19 @@ fn generate(pf: &PlanFn) -> TokenStream {
             quote!(#fi: ::core::option::Option::None)
         }
     });
-    let own = quote!(::affine_cat::nonblocking::experimental::__PlanContract);
+    let own = quote!(::machines::nonblocking::experimental::__PlanContract);
     let contract = lw.subs.iter().fold(own, |acc, p| {
         let c = p.says("Contract");
-        quote!(::affine_cat::nonblocking::experimental::__Meet<#acc, #c>)
+        quote!(::machines::nonblocking::experimental::__Meet<#acc, #c>)
     });
     let own_races = if lw.races {
-        quote!(::affine_cat::nonblocking::experimental::Races)
+        quote!(::machines::nonblocking::experimental::Races)
     } else {
-        quote!(::affine_cat::nonblocking::experimental::Blind)
+        quote!(::machines::nonblocking::experimental::Blind)
     };
     let races = lw.subs.iter().fold(own_races, |acc, p| {
         let r = p.says("Races");
-        quote!(::affine_cat::nonblocking::experimental::__Either<#acc, #r>)
+        quote!(::machines::nonblocking::experimental::__Either<#acc, #r>)
     });
     // A generic plan's types are read through `Plan`; a plain one also has them by name.
     let aliases = pf.generics.params.is_empty().then(|| {
@@ -1807,7 +1807,7 @@ fn generate(pf: &PlanFn) -> TokenStream {
                 State { __at: 0, #(#inits,)* #marker_init }
             }
             /// Run until the plan finishes (`Some`) or waits (`None`).
-            pub fn run #impl_g (__st: &mut State #ty_g, __cx: &mut ::affine_cat::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> #where_c {
+            pub fn run #impl_g (__st: &mut State #ty_g, __cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> #where_c {
                 // allow(loop): the generated `run`: dispatch on the current block until the plan waits or finishes.
                 '__run: loop {
                     match __st.__at {
@@ -1817,7 +1817,7 @@ fn generate(pf: &PlanFn) -> TokenStream {
                 }
             }
             /// Every place the plan can wait, and what can follow each.
-            pub const STEPS: &[::affine_cat::nonblocking::experimental::StepInfo] = &[#(#step_infos),*];
+            pub const STEPS: &[::machines::nonblocking::experimental::StepInfo] = &[#(#step_infos),*];
             /// Where the plan is, in the words of its source.
             pub fn at #impl_g (__st: &State #ty_g) -> ::std::string::String #where_c {
                 match __st.__at {
@@ -1827,19 +1827,19 @@ fn generate(pf: &PlanFn) -> TokenStream {
                     _ => ::std::string::String::from("running"),
                 }
             }
-            impl #impl_g ::affine_cat::nonblocking::experimental::Plan for State #ty_g #where_c {
+            impl #impl_g ::machines::nonblocking::experimental::Plan for State #ty_g #where_c {
                 type Req = #req;
                 type Got = #got;
                 type Out = #out;
                 type Contract = #contract;
                 type Races = #races;
-                fn run(&mut self, cx: &mut ::affine_cat::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> {
+                fn run(&mut self, cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> {
                     run(self, cx)
                 }
                 fn at(&self) -> ::std::string::String {
                     at(self)
                 }
-                fn steps() -> &'static [::affine_cat::nonblocking::experimental::StepInfo] {
+                fn steps() -> &'static [::machines::nonblocking::experimental::StepInfo] {
                     STEPS
                 }
             }

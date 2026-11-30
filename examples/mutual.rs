@@ -3,16 +3,16 @@
 //! from the sibling fold into the frame, algebras still read `&Env`,
 //! and nothing is laundered through interior mutability.
 
-use affine_cat::cata::{ScopedEnv, ScopedEnvWith};
-use affine_cat::collections::Vec;
-use affine_cat::execution::ByHand;
-use affine_cat::iter::{IntoIterator, Iterator};
-use affine_cat::vec;
-use affine_cat_derive::recursive_family;
+use machines::cata::{ScopedEnv, ScopedEnvWith};
+use machines::collections::Vec;
+use machines::execution::ByHand;
+use machines::iter::{IntoIterator, Iterator};
+use machines::vec;
+use machines_derive::recursive_family;
 
 #[recursive_family]
 mod ir {
-    use affine_cat::collections::Vec;
+    use machines::collections::Vec;
     pub enum Val {
         #[allow(dead_code)]
         Lit(i64),

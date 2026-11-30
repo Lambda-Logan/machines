@@ -17,7 +17,7 @@ What Gabriella Gonzalez's `mvc` (and `pipes`, `pipes-concurrency`, `managed`, `f
 3. **What mvc has that we lack is closure at the edges, plus a single runner.** Views, Controllers and `Managed` are Monoids, and `runMVC` is the only consumer (`MVC.hs:152-159, 348-363`). Our bins do not combine. Observers (the log) do not combine. And there are five or six loop bodies (`drive`, `replay`, `direct`'s pump, `map_async`, plus sin-bin's `drive`/`Replay`).
 4. **The mvc ideas that pay off cheaply.** (a) One loop with a tape parameter. I prototyped it: `Recorded` becomes `Effects<B, Req, Got, &mut Log>`, the refusal diagnostic is preserved, and the full suite passes. (b) A `Managed`-style scoped bin. Prototyped: it borrows its world, and no thread outlives the run. In the same test, `threads` returned with a cancelled query's thread still running. (c) `direct` reusing the loop's in-flight table instead of a hand-synced copy.
 5. **The mvc idea that pays off most is not a type but a fact.** mvc's `Controller` `<>` interleaves independent sources, and each source keeps its own order. In our lattice that is `Per<AnyOrder, ConsistentOrder>` (our `KeyOrder`). Our kinds have no place for "commutes with everything except itself". A probe shows the consequence: an outside source written as a protocol line must be a `command`, and while it is pending it holds back every other request of its plan, queries included (10 ms of pricing waited 1000 ms for the user to type). Proposal: per-resource barriers (`command(stdin)`, `command(db)`). This also makes products of sub-plans sound, which an `each!` over `call!`s needs.
-6. **Refuted:** pipes' `Proxy` as the runtime type of our loop (it has one request outstanding, in lockstep). `Model` as a Pipe in place of `BlackboxMachine` (`plan!` already plays that role). `Managed` as a general resource monad (Rust has RAII). A foldl Applicative over sub-plans (foldl's product is of consumers of one stream, which affine-cat already has as `Pair`; a product of sub-plans is a product of processes).
+6. **Refuted:** pipes' `Proxy` as the runtime type of our loop (it has one request outstanding, in lockstep). `Model` as a Pipe in place of `BlackboxMachine` (`plan!` already plays that role). `Managed` as a general resource monad (Rust has RAII). A foldl Applicative over sub-plans (foldl's product is of consumers of one stream, which machines already has as `Pair`; a product of sub-plans is a product of processes).
 7. **Side findings from the probes, not from mvc.** `Raced`/`Ordered` machines yield `Vec<(Seq, Req)>`, whose `Beat` marks every request a command (`src/lib.rs:269-274`). So the protocol's `query` is ignored for them: an unwanted query is drained, not cancelled (witnessed: 300 ms). Kind semantics live in four places (`Cx`, `Flights`, `Cached`, `Beat`). `Wiring` routes by answer variant, so two ports cannot share a request type.
 
 ---
@@ -125,10 +125,10 @@ Marks: **exact** = same structure; **analogy** = same role, different structure;
 | `Proxy`'s `Request a' (a -> ...)` | `ask!` / `spawn!`+`wait!` in a plan | exact for one ask at a time | `spawn!` puts many requests in flight; a Proxy cannot |
 | `handler >\\ client`, then `runEffect` | `direct` (each wait pumps the bin, `src/lib.rs:1673-1712`) with an `Inline` world | analogy | `direct` still numbers, cancels and drains |
 | request category `\>\` (handlers that themselves request) | none: a `World` method is an impure function, not a plan | none | see P7 |
-| push/pull categories | `Faucet`/`Sink` (push) in affine-cat; `map_async` (pull, `src/lib.rs:848-885`) | analogy | no feedback in pipes' push/pull composition |
+| push/pull categories | `Faucet`/`Sink` (push) in machines; `map_async` (pull, `src/lib.rs:848-885`) | analogy | no feedback in pipes' push/pull composition |
 | `reflect` | none | none | |
 | `Fold` / `FoldM` | `Machine` (`first_step/next_step/end`) and `BlackboxMachine` (`step/end`) | exact in shape | ours carries a contract; foldl's does not |
-| `Fold` Applicative / Functor | affine-cat `Pair` (`machines.rs:2297`), `map_footnote` (docs cite foldl, `machines.rs:1176-1188`) | exact | `Pair` also computes the contract meet |
+| `Fold` Applicative / Functor | machines `Pair` (`machines.rs:2297`), `map_footnote` (docs cite foldl, `machines.rs:1176-1188`) | exact | `Pair` also computes the contract meet |
 | replay = re-feed the input list | `Recorded` + `replay` (`src/lib.rs:1052-1119`) | analogy | ours must check the requests (`Asked` events) because inputs depend on outputs |
 | QuickCheck over inputs | seeded schedules: `Pick::Seeded`, `Sim` seeds (`tests/plans.rs:30-41`, `tests/effects.rs:146-154`) | analogy | we sweep the interleaving, which mvc does not own |
 | `generalizeMVC` (monad morphism) | none | none | |
@@ -282,7 +282,7 @@ pub enum Kind { Query(Res), Commute(Res), Command(Res) }
 
 ### P5. `each!` with an early-exit fold, admitted by its contract (argued)
 
-**Source.** foldl's `Fold` is the shape of our machines (`Foldl.hs:237-238`), and affine-cat already has its Applicative (`Pair`). What mvc/foldl lack, and we have, is a contract saying when a fold may read arrivals in arrival order. affine-cat states the law: a consumer that is commutative and safe to stop early answers rightly for any arrival order (`repo/src/src/machines.rs:1200-1203`).
+**Source.** foldl's `Fold` is the shape of our machines (`Foldl.hs:237-238`), and machines already has its Applicative (`Pair`). What mvc/foldl lack, and we have, is a contract saying when a fold may read arrivals in arrival order. machines states the law: a consumer that is commutative and safe to stop early answers rightly for any arrival order (`repo/src/src/machines.rs:1200-1203`).
 
 **Our gap.**
 - `each!` waits for all answers and gives them in asking order (`Waitable for Vec<Handle<R>>`, `src/lib.rs:1314-1322`).
@@ -304,7 +304,7 @@ let any_in = each!(skus, |s| Stock(s), any(|b: &bool| *b));   // third argument:
 
 **Cost.** Medium: the macro's `each!` arm (`plan-macro/src/lib.rs:926-947`), a shadow `Wait` impl, and a `Waitable`.
 
-**Risk.** The blindness claim rests on the fold's contract, which is affine-cat's checked lattice rather than a new claim.
+**Risk.** The blindness claim rests on the fold's contract, which is machines's checked lattice rather than a new claim.
 
 **Refuted variant.** "A foldl Applicative over sub-plans" (`each!` over `call!`s). foldl's `<*>` is a product of consumers of **one** stream (`Foldl.hs:275-284`). A product of sub-plans is a product of processes, each with its own requests. Run on one `Cx`, the order in which their commands reach the world depends on which answers arrive first: resumption order follows arrivals, and `release` starts commands in asking order. Such a product is therefore not `Blind` unless its commands are on disjoint resources (P4). Do P4 first. Then a `both!(call!(p), call!(q))` is sound under a type-level disjointness check, or a stated claim.
 

@@ -1,7 +1,7 @@
 //! # `iter` — iterators that say what they promise
 //!
 //! ```
-//! use affine_cat::{collections::Vec, fold::Sum, prelude::*, vec};
+//! use machines::{collections::Vec, fold::Sum, prelude::*, vec};
 //! let evens: Vec<u32> = vec![1u32, 2, 3, 4].into_iter().filter(|x| x % 2 == 0).collect();
 //! assert_eq!(evens, vec![2, 4]);
 //! assert_eq!(evens.into_iter().fold(Sum(0)), Sum(6));
@@ -73,20 +73,20 @@
 //! (`max_by_key`); ztd's clippy settings refuse std's forms. [`Iterator::next`] is sealed
 //! ([`crate::sealing`]): items are read by the methods, which say what they need.
 //! ```
-//! use affine_cat::{execution::*, iter::{declare, Iterator}};
+//! use machines::{execution::*, iter::{declare, Iterator}};
 //! let readings = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading each");
 //! assert_eq!(readings().count(), 3);
 //! assert_eq!(readings().sum::<u64>(), 8);
 //! assert_eq!(readings().max(), Some(4));
 //! ```
 //! ```compile_fail
-//! use affine_cat::{execution::*, iter::{declare, Iterator}};
+//! use machines::{execution::*, iter::{declare, Iterator}};
 //! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "one reading each");
 //! // error: this stream has no order that is the same on every run (the last of a bag)
 //! let n = readings.last();
 //! ```
 //! ```compile_fail
-//! use affine_cat::{execution::*, iter::{declare, Iterator}};
+//! use machines::{execution::*, iter::{declare, Iterator}};
 //! let ids = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([7u32, 7, 9], "DB rows");
 //! // error: items of this stream may arrive more than once (a count of a set's rows)
 //! let n = ids.count();
@@ -133,7 +133,7 @@ use core::ops::ControlFlow::{self, Break, Continue};
 /// [`crate::faucet_by_pull`] and this one. `next` is sealed: an impl is given a [`Sealed`],
 /// and an adapter passes its own on to the stream it reads.
 /// ```
-/// use affine_cat::{execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
+/// use machines::{execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
 /// struct Countdown(u32);
 /// faucet_by_pull! { [] Countdown => u32, Plain; }
 /// impl Iterator for Countdown {
@@ -155,7 +155,7 @@ use core::ops::ControlFlow::{self, Break, Continue};
 /// the arrival order, which the contract does not state. Read with the methods, which say
 /// what they need (`first`, `peekable`, a fold).
 /// ```compile_fail
-/// use affine_cat::{execution::*, iter::{declare, Iterator}};
+/// use machines::{execution::*, iter::{declare, Iterator}};
 /// let mut bag = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "a bag");
 /// let x = bag.next(); // error[E0061]: `next` takes a `Sealed`, which only the crate makes
 /// ```
@@ -270,12 +270,12 @@ pub trait Iterator: Faucet {
     /// an arrival chose ([`SoFar`]): a reader that may stop early reads it, one that needs the
     /// whole refuses it.
     /// ```
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let ids = HashSet::from([3u32, 8, 12]);
     /// assert!(ids.into_iter().take(2).all(|n| n > 2));
     /// ```
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let ids = HashSet::from([3u32, 8, 12]);
     /// // error: this stream is a part of a stream with no order (`SoFar`), and this consumer needs the whole
     /// let _ = ids.into_iter().take(2).sum::<u32>();
@@ -301,7 +301,7 @@ pub trait Iterator: Faucet {
     /// pair, so both sides must have no retries and a consistent order; the longer side is
     /// not read to its end, so both must allow stopping early:
     /// ```compile_fail
-    /// use affine_cat::iter::{from_std, Iterator};
+    /// use machines::iter::{from_std, Iterator};
     /// from_std([1, 2]).zip(from_std(['a', 'b']));
     /// ```
     fn zip<B: IntoIterator>(self, b: B) -> Zip<Self, B::IntoIter>
@@ -328,7 +328,7 @@ pub trait Iterator: Faucet {
     /// It needs nothing of order or retries: a retried row only repeats its pairs, so the
     /// pairs may repeat when either side may ([`Joined`]). The join of two sets is a set:
     /// ```
-    /// use affine_cat::{execution::*, iter::declare, prelude::*};
+    /// use machines::{execution::*, iter::declare, prelude::*};
     /// type Set = Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>;
     /// let a = declare::<Set, _>([(1u8, 'a'), (1, 'a')], "rows, at least once");
     /// let b = declare::<Set, _>([(1u8, 'x')], "rows, at least once");
@@ -336,7 +336,7 @@ pub trait Iterator: Faucet {
     /// ```
     /// So a count of the pairs of a set is refused:
     /// ```compile_fail,E0277
-    /// use affine_cat::{execution::*, iter::declare, prelude::*};
+    /// use machines::{execution::*, iter::declare, prelude::*};
     /// type Set = Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>;
     /// let a = declare::<Set, _>([(1u8, 'a'), (1, 'a')], "rows, at least once");
     /// let b = declare::<Set, _>([(1u8, 'x')], "rows, at least once");
@@ -450,12 +450,12 @@ pub trait Iterator: Faucet {
     /// What is left is a part of the stream, so a part must be an answer (`CanExitEarly`), as
     /// for `take`: a part read from the back is as much an answer as one read from the front.
     /// ```
-    /// use affine_cat::{prelude::*, vec};
+    /// use machines::{prelude::*, vec};
     /// assert_eq!(vec![5u32, 9, 1].into_iter().skip(1).max(), Some(9));
     /// ```
     /// A fold's provisional answers are an answer only whole (`MustFinish`):
     /// ```compile_fail,E0277
-    /// use affine_cat::{execution::*, iter::declare, prelude::*};
+    /// use machines::{execution::*, iter::declare, prelude::*};
     /// type Estimates = Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, MustFinish>;
     /// // error: only the whole of this stream is an answer, and this consumer reads part of it
     /// let _ = declare::<Estimates, _>([5u32, 9, 1], "provisional estimates").skip(1).max();
@@ -470,7 +470,7 @@ pub trait Iterator: Faucet {
     /// Every `step`th item, from the first, as std's `step_by`. It panics if `step` is 0, as
     /// std's does.
     /// ```
-    /// use affine_cat::{collections::Vec, prelude::*, vec};
+    /// use machines::{collections::Vec, prelude::*, vec};
     /// let tens: Vec<u32> = vec![1u32, 2, 3, 4, 5].into_iter().map(|x| x * 10).step_by(2).collect();
     /// assert_eq!(tens, vec![10, 30, 50]);
     /// ```
@@ -478,13 +478,13 @@ pub trait Iterator: Faucet {
     /// it needs each item once, in order, and that a part is an answer, as `skip` does. The
     /// output keeps the input's contract. A set's members have no positions:
     /// ```compile_fail
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let ids = HashSet::from([1u32, 2, 3, 4]);
     /// // error: this stream has no order that is the same on every run
     /// let _ = ids.into_iter().step_by(2);
     /// ```
     /// ```compile_fail,E0277
-    /// use affine_cat::{execution::*, iter::declare, prelude::*};
+    /// use machines::{execution::*, iter::declare, prelude::*};
     /// type Estimates = Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, MustFinish>;
     /// // error: only the whole of this stream is an answer, and this consumer reads part of it
     /// let _ = declare::<Estimates, _>([5u32, 9, 1], "provisional estimates").step_by(2).max();
@@ -504,7 +504,7 @@ pub trait Iterator: Faucet {
     /// A double-ended std source, read from its far end: std's `Rev` (see
     /// [`crate::std_iters`]). A stored stream has its own `rev` ([`Iter::rev`]).
     /// ```
-    /// use affine_cat::{collections::Vec, prelude::*, vec};
+    /// use machines::{collections::Vec, prelude::*, vec};
     /// assert_eq!(Iterator::rev("abc".chars()).first(), Some('c'));
     /// // An adapter's output, stored first, then read from its far end:
     /// let tens: Vec<u32> = vec![1u32, 2, 3].into_iter().map(|x| x * 10).collect();
@@ -516,7 +516,7 @@ pub trait Iterator: Faucet {
     /// `Mealy` step), so their output has no far end until it is stored whole. Collect it
     /// into a `Vec` with the list contract, and read that in reverse ([`Reversible`]):
     /// ```compile_fail
-    /// use affine_cat::{prelude::*, vec};
+    /// use machines::{prelude::*, vec};
     /// // error: `Through<..>` cannot be read from its far end
     /// let _ = vec![1u32, 2, 3].into_iter().map(|x| x * 10).rev();
     /// ```
@@ -529,7 +529,7 @@ pub trait Iterator: Faucet {
     /// The stream again and again, as std's `cycle`. Each pass reads a clone of the stream
     /// as it was when `cycle` was called.
     /// ```
-    /// use affine_cat::{collections::Vec, prelude::*, vec};
+    /// use machines::{collections::Vec, prelude::*, vec};
     /// let ab: Vec<char> = vec!['a', 'b'].into_iter().filter(|c| *c != 'x').cycle().take(5).collect();
     /// assert_eq!(ab, vec!['a', 'b', 'a', 'b', 'a']);
     /// ```
@@ -542,7 +542,7 @@ pub trait Iterator: Faucet {
     /// another pass, so the items must be [`Wysiwyg`], as for `vec![x; n]`. A stream that
     /// cannot be read again is refused; store it first:
     /// ```compile_fail
-    /// use affine_cat::{iter::unfold, prelude::*};
+    /// use machines::{iter::unfold, prelude::*};
     /// let halvings = unfold(8u32, |n| (n > 0).then(|| (n, n / 2)), "the step reads only its seed");
     /// // error: the trait bound `impl Iterator<..>: Clone` is not satisfied
     /// let _ = halvings.cycle();
@@ -723,7 +723,7 @@ pub trait Iterator: Faucet {
     /// state given back. A state says how it eats an item and what that needs of the stream
     /// ([`MutatedBy`]); the stream must provide it, and must end.
     /// ```
-    /// use affine_cat::{fold::{Max, Sum}, prelude::*, vec};
+    /// use machines::{fold::{Max, Sum}, prelude::*, vec};
     /// assert_eq!(vec![3u32, 1, 4].into_iter().fold(Sum(0)), Sum(8));
     /// // Any starting value: a semigroup's start takes part in the answer.
     /// assert_eq!(vec![3u32, 1].into_iter().fold(Max(10)), Max(10));
@@ -758,7 +758,7 @@ pub trait Iterator: Faucet {
     /// fold that stops is a machine: `machines::Machine::fold_wrapped`), and a state that
     /// needs an order is not fed what arrived in none:
     /// ```compile_fail
-    /// use affine_cat::{fold::Last, iter::from_std, prelude::*};
+    /// use machines::{fold::Last, iter::from_std, prelude::*};
     /// let _ = from_std([1u32, 2]).fold(Last(0));
     /// ```
     ///
@@ -783,7 +783,7 @@ pub trait Iterator: Faucet {
     /// caller keeps); a machine with an answer for no items gives its footnote (`count()`,
     /// `Pair(count(), sum())`). Haskell: `foldl'` from the seed; for a machine, `L.fold`.
     /// ```
-    /// use affine_cat::{fold::{count, Max, Sum}, prelude::*, vec};
+    /// use machines::{fold::{count, Max, Sum}, prelude::*, vec};
     /// assert_eq!(vec![3u32, 1, 4].into_iter().fold_from(Sum(0)), Sum(8));
     /// // Any seed: a semigroup's seed takes part in the answer.
     /// assert_eq!(vec![3u32, 1].into_iter().fold_from(Max(10)), Max(10));
@@ -819,7 +819,7 @@ pub trait Iterator: Faucet {
     /// not folded into one, but a machine that stops reads it (`take_first().or_none()`, a
     /// server). A state that needs an order is not fed what arrived in none:
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::HashSet, fold::Last, prelude::*};
+    /// use machines::{collections::HashSet, fold::Last, prelude::*};
     /// // error: this stream has no order that is the same on every run, and this consumer needs one
     /// let _ = HashSet::from([1u32, 2]).into_iter().fold_from(Last(0));
     /// ```
@@ -838,7 +838,7 @@ pub trait Iterator: Faucet {
     }
     /// The fold from the type's unit, read after every item: `scan_from(unit)`.
     /// ```
-    /// use affine_cat::{collections::Vec, fold::Sum, prelude::*, vec};
+    /// use machines::{collections::Vec, fold::Sum, prelude::*, vec};
     /// let running: Vec<Sum<u32>> = vec![3u32, 1, 4].into_iter().scan::<Sum<u32>>().collect();
     /// assert_eq!(running, vec![Sum(3), Sum(4), Sum(8)]);
     /// ```
@@ -861,13 +861,13 @@ pub trait Iterator: Faucet {
     /// nothing about ending: its yields are a stream, and whoever reads them says what it
     /// needs. Every prefix of them is an answer, so they may be cut short.
     /// ```
-    /// use affine_cat::{collections::Vec, fold::Max, iter::from_std, prelude::*, vec};
+    /// use machines::{collections::Vec, fold::Max, iter::from_std, prelude::*, vec};
     /// let highs: Vec<Max<i32>> = from_std(0..).scan_from(Max(1)).take(3).collect();
     /// assert_eq!(highs, vec![Max(1), Max(1), Max(2)]);
     /// ```
     /// A running answer sees the order, so a stream with none is refused:
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::HashSet, fold::Max, prelude::*};
+    /// use machines::{collections::HashSet, fold::Max, prelude::*};
     /// // error: this stream has no order that is the same on every run, and this consumer needs one
     /// let _ = HashSet::from([1u32, 2]).into_iter().scan_from(Max(0));
     /// ```
@@ -894,7 +894,7 @@ pub trait Iterator: Faucet {
     /// `fold_wrapped` pulls it back: whether a refusal comes is the state's, so a stream that
     /// never ends is read until it does, as `Find` reads one.
     /// ```
-    /// use affine_cat::{execution::*, iter::forever, machines::MutatedBy, prelude::*};
+    /// use machines::{execution::*, iter::forever, machines::MutatedBy, prelude::*};
     /// struct Budget(u32);
     /// impl MutatedBy<u32> for Budget {
     ///     type Contract = Needs<RepeatsMatter, AnyOrder, AnyEnding, AnyExit>;
@@ -909,7 +909,7 @@ pub trait Iterator: Faucet {
     /// ```
     /// A fold that cannot refuse never stops, and is refused such a stream (`Iterator::fold`).
     /// ```
-    /// use affine_cat::prelude::*;
+    /// use machines::prelude::*;
     /// use core::fmt;
     /// struct Path(Vec<&'static str>);
     /// impl fmt::Display for Path {
@@ -918,7 +918,7 @@ pub trait Iterator: Faucet {
     ///         self.0.iter().copied().try_fold(f).map(drop)
     ///     }
     /// }
-    /// assert_eq!(format!("<{}>", Path(affine_cat::vec!["usr", "/", "lib"])), "<usr/lib>");
+    /// assert_eq!(format!("<{}>", Path(machines::vec!["usr", "/", "lib"])), "<usr/lib>");
     /// ```
     ///
     /// [^p1]: Proved in `agda/`: `TryFeed.stops-at-a-prefix`.
@@ -948,7 +948,7 @@ pub trait Iterator: Faucet {
     /// A default takes no part in the answer, where a starting value of [`Iterator::fold`]
     /// does: the largest of -3 and -1, defaulting to 0, is -1, and starting from 0 it is 0.
     /// ```
-    /// use affine_cat::{execution::*, fold::Max, iter::declare, prelude::*};
+    /// use machines::{execution::*, fold::Max, iter::declare, prelude::*};
     /// let readings = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([-3i32, -1], "readings");
     /// assert_eq!(readings().fold_with_default(Max(0)), Max(-1));
     /// assert_eq!(readings().fold(Max(0)), Max(0));
@@ -986,12 +986,12 @@ pub trait Iterator: Faucet {
     /// arrival chose ([`SoFar`]), as for `until_err`: a reader that may stop early reads it,
     /// one that needs the whole refuses it.
     /// ```
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let readings = HashSet::from([3u32, 8, 12]);
     /// assert!(readings.into_iter().take_while(|n| *n < 10).all(|n| n < 10));
     /// ```
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let readings = HashSet::from([3u32, 8, 12]);
     /// // error: this stream is a part of a stream with no order (`SoFar`), and this consumer needs the whole
     /// let _ = readings.into_iter().take_while(|n| *n < 10).count();
@@ -1013,14 +1013,14 @@ pub trait Iterator: Faucet {
     /// it may stall, as `filter` may: the result is only known to maybe end ([`Filters`],
     /// as for std's `SkipWhile`).
     /// ```
-    /// use affine_cat::{collections::Vec, prelude::*, vec};
+    /// use machines::{collections::Vec, prelude::*, vec};
     /// let rest: Vec<u32> = vec![1u32, 2, 5, 1].into_iter().skip_while(|n| *n < 3).collect();
     /// assert_eq!(rest, vec![5, 1]);
     /// ```
     /// Zipped with a stream that ends, it is not "known to end", so a fold that needs that is
     /// refused:
     /// ```compile_fail,E0277
-    /// use affine_cat::{execution::*, iter::{forever, Iterator}, vec};
+    /// use machines::{execution::*, iter::{forever, Iterator}, vec};
     /// fn needs_an_end<I: Iterator>(_: I) where I::Contract: Satisfies<Needs<Idempotent, AnyOrder, AlwaysEnds, AnyExit>> {}
     /// let zeros = forever(0u32, |n| (n, n), "always 0").skip_while(|_| true); // never returns
     /// // error: this stream may stall (a call that never returns), and this consumer needs every call to return
@@ -1040,7 +1040,7 @@ pub trait Iterator: Faucet {
     /// `f`'s values while it gives `Some`: `map`, then [`Iterator::take_while`]. In no order it
     /// is a part, as for `take_while`:
     /// ```
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let words = HashSet::from(["4", "15"]);
     /// assert!(words.into_iter().map_while(|w| w.parse::<u32>().ok()).any(|n| n > 3));
     /// ```
@@ -1197,7 +1197,7 @@ pub trait Iterator: Faucet {
     /// itself, so it changes nothing. It stops at the first item out of order: a search, as
     /// `any` is, so over a stream that never ends and never descends it does not return.
     /// ```
-    /// use affine_cat::{iter::forever, prelude::*};
+    /// use machines::{iter::forever, prelude::*};
     /// assert!(!forever(9u32, |n| (n, n.saturating_sub(1)), "counts down").is_sorted());
     /// ```
     #[allow(clippy::wrong_self_convention)]
@@ -1349,7 +1349,7 @@ pub type Sorted<T, U, E> =
     message = "`{Self}` has no contract",
     label = "this is read where a contract is needed",
     note = "a std container holds whatever order it was given, so it has none: use the \
-            container of the same name from `ztd::collections` (or `affine_cat::collections`)",
+            container of the same name from `ztd::collections` (or `machines::collections`)",
     note = "to state what a std iterator does promise, see `iter::declare`; to promise \
             nothing, `iter::from_unseen`; a std iterator, `iter::from_std`"
 )]
@@ -1376,7 +1376,7 @@ impl<I: Iterator> IntoIterator for I {
 /// its content, each item once, and it ends.
 ///
 /// ```
-/// use affine_cat::{fold::Last, iter::{IntoIterator, Iterator}};
+/// use machines::{fold::Last, iter::{IntoIterator, Iterator}};
 /// assert_eq!(IntoIterator::into_iter([2u32, 2, 87]).fold(Last(0)), Last(87));
 /// ```
 impl<T, const N: usize> IntoIterator for [T; N] {
@@ -1403,12 +1403,12 @@ impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
 /// with [`declare`].
 ///
 /// ```
-/// use affine_cat::iter::{IntoIterator, Iterator};
+/// use machines::iter::{IntoIterator, Iterator};
 /// let from_somewhere: &[u32] = &[3, 1, 2];
 /// assert_eq!(IntoIterator::into_iter(from_somewhere).max(), Some(&3));
 /// ```
 /// ```compile_fail
-/// use affine_cat::iter::{IntoIterator, Iterator};
+/// use machines::iter::{IntoIterator, Iterator};
 /// let from_somewhere: &[u32] = &[3, 1, 2];
 /// let _ = IntoIterator::into_iter(from_somewhere).last(); // no order
 /// ```
@@ -1426,14 +1426,14 @@ crate::faucet_by_pull! { [I: Iterator + ?Sized] &mut I => I::Item, I::Contract, 
 /// and the rest is read later. So it asks what [`Iterator::nth`] asks, the list contract and
 /// that a reader may stop: only then is the rest after a stop the same on every run.
 /// ```
-/// use affine_cat::{prelude::*, vec};
+/// use machines::{prelude::*, vec};
 /// let mut it = vec![1u32, 2, 3, 4].into_iter();
 /// assert!((&mut it).any(|x| x == 2));
 /// assert_eq!(it.sum::<u32>(), 7); // the items after the first 2: [3, 4]
 /// ```
 /// In no order, what is left after a stop depends on the arrival:
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::HashSet, prelude::*};
+/// use machines::{collections::HashSet, prelude::*};
 /// let mut it = HashSet::from([1u32, 2, 3, 4, 5, 6, 7, 8]).into_iter();
 /// // error: this stream has no order that is the same on every run, and this consumer needs one
 /// let _ = it.by_ref().any(|x| x == 4);
@@ -1443,14 +1443,14 @@ crate::faucet_by_pull! { [I: Iterator + ?Sized] &mut I => I::Item, I::Contract, 
 /// falls through to `it.any(..)`, which would move `it`.)
 /// Under `Idempotent`, `[2, 2, 87]` is `[2, 87]`, yet two reads give `(2, 2)` and `(2, 87)`:
 /// ```compile_fail,E0277
-/// use affine_cat::{execution::*, iter::declare, prelude::*};
+/// use machines::{execution::*, iter::declare, prelude::*};
 /// let mut it = declare::<Stutters, _>([2u32, 2, 87], "a retried step");
 /// // error: items of this stream may arrive more than once, and this consumer sees each arrival
 /// let _ = (it.by_ref().first(), it.by_ref().first());
 /// ```
 /// A fold's yields may not be split this way either: only the whole is an answer.
 /// ```compile_fail,E0277
-/// use affine_cat::{fold::sum, prelude::*, vec};
+/// use machines::{fold::sum, prelude::*, vec};
 /// let mut totals = vec![3u32, 1].into_iter().through(sum());
 /// // error: only the whole of this stream is an answer, and this consumer reads part of it
 /// let _ = totals.by_ref().any(|t| t > 3);
@@ -1510,7 +1510,7 @@ impl<I: Iterator + ?Sized> Iterator for alloc::boxed::Box<I> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not built from a stream of `{T}` here",
     label = "`collect` builds a `FromIterator` of the crate's",
-    note = "a std container has no contract: collect the one of the same name from `ztd::collections` (`affine_cat::collections`), and leave with `into_std()` at an API boundary",
+    note = "a std container has no contract: collect the one of the same name from `ztd::collections` (`machines::collections`), and leave with `into_std()` at an API boundary",
     note = "a boxed or shared slice (`Box<[T]>`, `Rc<[T]>`): collect a `collections::Vec`, then `into_std()` and convert; merging into a state (a total, a map of totals) is a fold: `items.fold(state)`"
 )]
 pub trait FromIterator<T>: Sized {
@@ -1888,13 +1888,13 @@ impl<I: Iterator + Clone> Iterator for Cycle<I> {
 /// only in order ([`StopsAtErr`], as the machine form asks): in no order, which `Err` ends the
 /// stream depends on the arrival, as `find(Result::is_err)` would.
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::HashSet, prelude::*};
+/// use machines::{collections::HashSet, prelude::*};
 /// let oks = HashSet::from([Err('a'), Err('b'), Err('c'), Ok(1u32)]).into_iter().until_err();
 /// // error: this stream has no order that is the same on every run, and this consumer needs one
 /// let _ = oks.end(); // `Err('a')`, `Err('b')` or `Err('c')`, by the arrival
 /// ```
 /// ```compile_fail,E0277
-/// use affine_cat::{collections::HashSet, prelude::*};
+/// use machines::{collections::HashSet, prelude::*};
 /// let oks = HashSet::from([Err('a'), Err('b'), Ok(1u32)]).into_iter().until_err();
 /// // error: this stream has no order that is the same on every run, and this consumer needs one
 /// let _ = oks.all_then_end(|_| true);
@@ -1904,7 +1904,7 @@ impl<T, E, I: Iterator<Item = Result<T, E>>> crate::machines::UntilErr<I, E> {
     /// A reader that stopped early read only part of the stream: `Ok(())` says no error was
     /// read, not that none is left.
     /// ```
-    /// use affine_cat::{fold::Sum, prelude::*, vec};
+    /// use machines::{fold::Sum, prelude::*, vec};
     /// let mut oks = vec!["1", "2", "x", "4"].into_iter().map(|s| s.parse::<u32>()).until_err();
     /// assert_eq!((&mut oks).fold(Sum(0)), Sum(3));
     /// assert!(oks.end().is_err());
@@ -1920,7 +1920,7 @@ impl<T, E, I: Iterator<Item = Result<T, E>>> crate::machines::UntilErr<I, E> {
     /// A borrow (`(&mut oks).all(f)`) asks the list contract of what is left; this asks only
     /// what `end` asks, so it also reads a feed that may repeat (`Idempotent`).
     /// ```
-    /// use affine_cat::{execution::*, iter::declare, prelude::*};
+    /// use machines::{execution::*, iter::declare, prelude::*};
     /// let parsed = declare::<Stutters, _>([Ok(4u32), Ok(4), Ok(5), Err('x'), Ok(1)], "a retried step");
     /// assert_eq!(parsed.until_err().all_then_end(|n| n > 3), (true, Err('x')));
     /// ```
@@ -2032,13 +2032,13 @@ impl<I: Iterator> Peekable<I> {
     /// `first` needs: an order, and that a part is an answer. A later read is through a borrow
     /// (`&mut I`), which asks the list contract, so a repeat cannot make two peeks differ.
     /// ```
-    /// use affine_cat::{execution::*, iter::declare, prelude::*};
+    /// use machines::{execution::*, iter::declare, prelude::*};
     /// let mut p = declare::<Stutters, _>([2u32, 2, 87], "a retried step").peekable();
     /// assert_eq!(p.peek(), Some(&2));
     /// ```
     /// A fold's provisional answers are an answer only whole:
     /// ```compile_fail,E0277
-    /// use affine_cat::{fold::sum, prelude::*, vec};
+    /// use machines::{fold::sum, prelude::*, vec};
     /// let mut totals = vec![3u32, 1].into_iter().through(sum::<u32>()).peekable();
     /// // error: only the whole of this stream is an answer, and this consumer reads part of it
     /// let _ = totals.peek();
@@ -2311,12 +2311,12 @@ impl<I: core::iter::Iterator, G: Clauses> Iterator for Iter<I, G> {
 /// (`iter::from_fn`, `successors`), what a source the crate cannot see gives
 /// ([`crate::std_iters::Unseen`]). Every one may be dropped before its end.
 /// ```
-/// use affine_cat::{fold::Max, iter::{from_std, Iterator}};
+/// use machines::{fold::Max, iter::{from_std, Iterator}};
 /// assert_eq!(Iterator::fold(from_std([3u32, 9, 4]), Max(0)), Max(9)); // a container: it ends
 /// ```
 /// So what is known to go on for ever is not read to the end:
 /// ```compile_fail,E0277
-/// use affine_cat::iter::{from_std, Iterator};
+/// use machines::iter::{from_std, Iterator};
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = Iterator::max(from_std(0u32..));
 /// ```
@@ -2334,7 +2334,7 @@ where
 /// repeat, in any order, it ends or stalls, and it may be dropped before its end. For an
 /// iterator of another crate; std's are read with [`from_std`], which knows more.
 /// ```
-/// use affine_cat::{fold::Max, iter::{from_unseen, Iterator}};
+/// use machines::{fold::Max, iter::{from_unseen, Iterator}};
 /// struct Countdown(u32);
 /// impl core::iter::Iterator for Countdown {
 ///     type Item = u32;
@@ -2354,7 +2354,7 @@ pub fn from_unseen<I: core::iter::IntoIterator>(
 /// A std iterator, with a contract the type system cannot see: a claim.
 ///
 /// ```
-/// use affine_cat::{execution::Plain, fold::Last, iter::{declare, Iterator}};
+/// use machines::{execution::Plain, fold::Last, iter::{declare, Iterator}};
 /// let msg = [7u8, 3, 9];
 /// let bytes = declare::<Plain, _>(msg, "a message: its order is its content");
 /// assert_eq!(bytes.fold(Last(0)), Last(9));
@@ -2390,7 +2390,7 @@ pub(crate) fn claimed(lawful_reasoning: &'static str) {
 /// A stream from a seed and a step; it may end. `unfoldr` in Haskell.
 ///
 /// ```
-/// use affine_cat::{fold::Sum, iter::{unfold, Iterator}};
+/// use machines::{fold::Sum, iter::{unfold, Iterator}};
 /// let halvings = unfold(100u32, |n| (n > 0).then(|| (n, n / 2)), "the step reads only its seed");
 /// assert_eq!(halvings.fold(Sum(0)), Sum(100 + 50 + 25 + 12 + 6 + 3 + 1));
 /// ```

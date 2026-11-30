@@ -3,14 +3,14 @@
 version = 4
 
 [[package]]
-name = "affine-cat"
+name = "machines"
 version = "0.3.0"
 
 [[package]]
-name = "affine-cat-derive"
+name = "machines-derive"
 version = "0.3.0"
 dependencies = [
- "affine-cat",
+ "machines",
  "proc-macro2",
  "quote",
  "syn",
@@ -55,8 +55,8 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "ztd"
 version = "0.3.0"
 dependencies = [
- "affine-cat",
- "affine-cat-derive",
+ "machines",
+ "machines-derive",
 ]
 
 [[package]]

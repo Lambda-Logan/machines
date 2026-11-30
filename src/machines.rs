@@ -1,7 +1,7 @@
 //! # `machines` — states, and machines that step them
 //!
 //! ```
-//! use affine_cat::{fold::{count, max, Max}, machines::{Machine, Pair}, vec};
+//! use machines::{fold::{count, max, Max}, machines::{Machine, Pair}, vec};
 //! // A machine is behaviour; `fold_wrapped` reads a stream through it. `Pair` runs two in one pass.
 //! assert_eq!(Pair(count(), max()).fold_wrapped(vec![3u32, 9, 4]), Some((3, Max(9))));
 //! ```
@@ -50,17 +50,17 @@
 //! Each is shown on a shape the ports met. A running count of the digits in a text, as
 //! `semver` and `humantime` tokenize: a closure classifies, then a machine counts.
 //! ```
-//! use affine_cat::{execution::*, iter::declare, machines::{Map, Mealy}, prelude::*};
+//! use machines::{execution::*, iter::declare, machines::{Map, Mealy}, prelude::*};
 //! let text = || declare::<Plain, _>(*b"v1.20", "a text");
 //! let digits = Map(|b: u8| u32::from(b.is_ascii_digit()))
 //!     .then(Mealy(0u32, |n: &mut u32, d: u32| { *n += d; *n }));
-//! let seen: affine_cat::collections::Vec<u32> = text().through(digits).collect();
-//! assert_eq!(seen, affine_cat::vec![0, 1, 1, 2, 3]);
+//! let seen: machines::collections::Vec<u32> = text().through(digits).collect();
+//! assert_eq!(seen, machines::vec![0, 1, 1, 2, 3]);
 //! ```
 //! The mean, in one pass, as `average`'s estimators combine: two folds side by side, and
 //! one division at the end.
 //! ```
-//! use affine_cat::{execution::*, fold::{count, sum, Sum}, iter::declare, machines::Pair, prelude::*};
+//! use machines::{execution::*, fold::{count, sum, Sum}, iter::declare, machines::Pair, prelude::*};
 //! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 5], "one reading each");
 //! let mean = Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
 //! assert_eq!(mean.fold_wrapped(readings), Some(3));
@@ -68,7 +68,7 @@
 //! The lines a diff deletes and inserts, counted apart, as `similar` reports them: each
 //! side to its own machine, after the two are merged.
 //! ```
-//! use affine_cat::{execution::*, fold::count, iter::declare, machines::EachSide, prelude::*};
+//! use machines::{execution::*, fold::count, iter::declare, machines::EachSide, prelude::*};
 //! let deleted = declare::<Plain, _>(["a", "b"], "old lines");
 //! let inserted = declare::<Plain, _>(["c"], "new lines");
 //! let counts = EachSide(count(), count()).fold_wrapped(deleted.merge(inserted));
@@ -353,7 +353,7 @@ pub type Filters = EndsBy<lattice::Filtering>;
 pub type Stops = EndsBy<lattice::Stopping>;
 /// Forgets the order across items. What follows it may not need an order:
 /// ```compile_fail
-/// use affine_cat::{execution::*, fold::last, iter::declare, machines::*};
+/// use machines::{execution::*, fold::last, iter::declare, machines::*};
 /// let src = declare::<Plain, _>([(Side::Left, 1u8)], "a literal");
 /// // The two sides' yields come in no promised order, so the last one is not an answer.
 /// Then(EachSide(Echo, Echo), last::<Option<(Side, u8)>>()).fold_wrapped(src);
@@ -371,13 +371,13 @@ impl ContractMorphism for Unordered {
 /// A machine whose answer is its footnote: its yields must be read to the end, so what
 /// follows it may not stop early (`execution::Exits`). Cutting a fold short is refused:
 /// ```compile_fail
-/// use affine_cat::{execution::*, fold::{count, sum}, iter::{declare, Iterator}, machines::Machine};
+/// use machines::{execution::*, fold::{count, sum}, iter::{declare, Iterator}, machines::Machine};
 /// let src = declare::<Plain, _>([3u32, 1, 4], "a literal array");
 /// count().fold_wrapped(src.through(sum()).take(1));
 /// ```
 /// A scan may be cut short, since every prefix is an answer ([`crate::scan::Prefixes`]):
 /// ```
-/// use affine_cat::{execution::*, fold::{count, sum}, iter::{declare, Iterator}, machines::Machine, scan::Running};
+/// use machines::{execution::*, fold::{count, sum}, iter::{declare, Iterator}, machines::Machine, scan::Running};
 /// let src = declare::<Plain, _>([3u32, 1, 4], "a literal array");
 /// assert_eq!(count().fold_wrapped(src.through(Running(sum())).take(1)), Some(1));
 /// ```
@@ -467,19 +467,19 @@ impl<A: ContractMorphism, B: ContractMorphism> ContractMorphism for After<A, B> 
 /// Within a key: what the morphism provides, its exit policy too, so the yields of a fold per
 /// key are read whole. Across keys: nothing, so what follows may not need an order:
 /// ```compile_fail,E0277
-/// use affine_cat::{fold::sum, machines::each_key, prelude::*, vec};
+/// use machines::{fold::sum, machines::each_key, prelude::*, vec};
 /// let pairs = vec![('a', 1u32), ('a', 2), ('b', 3)];
 /// // error: only the whole of this stream is an answer, and this consumer reads part of it
 /// let _ = pairs.into_iter().through(each_key::<char, _>(sum::<u32>())).any(|y| y.is_some());
 /// ```
 /// ```
-/// use affine_cat::{fold::{sum, Sum}, machines::{each_key, Machine}, vec};
+/// use machines::{fold::{sum, Sum}, machines::{each_key, Machine}, vec};
 /// let pairs = vec![('a', 1u32), ('a', 2), ('b', 3)];
 /// let totals = each_key::<char, _>(sum::<u32>()).fold_wrapped(pairs).unwrap();
 /// assert_eq!((totals[&'a'], totals[&'b']), (Sum(3), Sum(3)));
 /// ```
 /// ```compile_fail
-/// use affine_cat::{execution::*, fold::last, iter::declare, machines::*};
+/// use machines::{execution::*, fold::last, iter::declare, machines::*};
 /// let src = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>(vec![('a', 1u32), ('b', 2)], "a map");
 /// Then(each_key::<char, _>(Echo), last::<Option<(char, u32)>>()).fold_wrapped(src);
 /// ```
@@ -509,7 +509,7 @@ impl<S: ContractMorphism, C: Clauses> ContractMorphism for InKey<S, C> {
 /// an answer, not a state, so a machine whose state only an item can make (`Reduce` of
 /// `Max`, `TakeFirst`) has none, and `fold` is not offered for it:
 /// ```compile_fail
-/// use affine_cat::{fold::max, prelude::*, vec};
+/// use machines::{fold::max, prelude::*, vec};
 /// // The largest of no items is not an item.
 /// let _ = max::<u32>().fold(vec![3u32, 1]);
 /// ```
@@ -567,14 +567,14 @@ pub trait Machine<Input, Footnote = ()> {
     /// of what follows. A machine that stops says so in its yields ([`Takes`], [`Filters`]),
     /// and then a stream that never ends may be its input:
     /// ```
-    /// use affine_cat::{fold::take_first, iter::forever, machines::Machine};
+    /// use machines::{fold::take_first, iter::forever, machines::Machine};
     /// let naturals = forever(0u32, |n| (n, n + 1), "the n-th item, from n alone");
     /// assert_eq!(take_first().fold_wrapped(naturals), Some(0));
     /// ```
     /// A server needs a stream that never ends (`NeverEnds`), and stops (`Break`) on a
     /// shutdown item: its yields may end ([`Filters`]).
     /// ```
-    /// use affine_cat::{execution::*, iter::forever, machines::{After, Folds, Machine, Stops}};
+    /// use machines::{execution::*, iter::forever, machines::{After, Folds, Machine, Stops}};
     /// use core::ops::ControlFlow::{self, Break, Continue};
     /// enum Request { Work(u32), Shutdown }
     /// struct Server;
@@ -602,7 +602,7 @@ pub trait Machine<Input, Footnote = ()> {
     /// ```
     /// A server fed a stream that ends is refused by its own need:
     /// ```compile_fail,E0277
-    /// # use affine_cat::{execution::*, machines::{After, Folds, Machine, Stops}, vec};
+    /// # use machines::{execution::*, machines::{After, Folds, Machine, Stops}, vec};
     /// # use core::ops::ControlFlow::{self, Continue};
     /// # struct Server;
     /// # impl Machine<u32, u32> for Server {
@@ -619,7 +619,7 @@ pub trait Machine<Input, Footnote = ()> {
     /// ```
     /// A machine that never stops, over a stream that never ends, is refused by the reader:
     /// ```compile_fail,E0277
-    /// use affine_cat::{fold::sum, iter::forever, machines::Machine};
+    /// use machines::{fold::sum, iter::forever, machines::Machine};
     /// // error: this stream may give items for ever, and this consumer reads to the end
     /// let _ = sum::<u32>().fold(forever(1u32, |n| (n, n), "every step gives 1"));
     /// ```
@@ -966,9 +966,9 @@ where
 /// (`items.through(m.start_at(s))`). Its yields are `M`'s, with `M`'s own `YieldContract`:
 /// exact, where any other blackbox machine's view says only [`Stops`] ([`Pulled`]).
 /// ```
-/// use affine_cat::{machines::{Machine, Mealy}, prelude::*, vec};
+/// use machines::{machines::{Machine, Mealy}, prelude::*, vec};
 /// let running = Mealy(0u32, |s: &mut u32, t: u32| { *s += t; *s });
-/// let seen: affine_cat::collections::Vec<u32> = vec![1u32, 2].into_iter().through(running.start_at(10)).collect();
+/// let seen: machines::collections::Vec<u32> = vec![1u32, 2].into_iter().through(running.start_at(10)).collect();
 /// assert_eq!(seen, vec![11, 13]);
 /// ```
 impl<M: Machine<T, F>, T, F> Machine<T, F> for StartAt<M, T, F>
@@ -1002,7 +1002,7 @@ where
 /// machine of the crate (`Then<A, B>`, `StartAt`) may be a blackbox machine too, downstream or
 /// here, and stable Rust has no specialization to prefer the exact contract over `Stops`.
 /// ```
-/// use affine_cat::{base::Wysiwyg, execution::Strict, machines::{BlackboxMachine, Pulled}, prelude::*, vec};
+/// use machines::{base::Wysiwyg, execution::Strict, machines::{BlackboxMachine, Pulled}, prelude::*, vec};
 /// use core::ops::ControlFlow::{self, Break, Continue};
 /// /// A running total that stops once it passes a limit.
 /// #[derive(Clone)]
@@ -1019,7 +1019,7 @@ where
 ///     fn end(self) -> u32 { self.total }
 ///     fn end_boxed(self: Box<Self>) -> u32 { (*self).end() }
 /// }
-/// let seen: affine_cat::collections::Vec<u32> =
+/// let seen: machines::collections::Vec<u32> =
 ///     vec![1u32, 2, 3, 4].into_iter().through(Pulled(UpTo { total: 0, limit: 5 })).collect();
 /// assert_eq!(seen, vec![1, 3]);
 /// ```
@@ -1178,7 +1178,7 @@ pub trait Compose: Sized {
     /// fold's result maps (`foldl`'s `Fold` is a functor). It changes nothing else, so the
     /// contracts are this machine's.
     /// ```
-    /// use affine_cat::{execution::*, fold::{count, sum, Sum}, iter::declare, machines::Pair, prelude::*};
+    /// use machines::{execution::*, fold::{count, sum, Sum}, iter::declare, machines::Pair, prelude::*};
     /// let src = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 5], "one reading each");
     /// // The mean, in one pass: a count and a total, then one division.
     /// let mean = Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
@@ -1203,7 +1203,7 @@ pub trait Compose: Sized {
     /// consumer would answer for a part chosen by the arrival. A machine stops at the first
     /// `Err` it is given, so its form needs an order ([`StopsAtErr`]).
     /// ```
-    /// use affine_cat::{fold::{sum, Sum}, prelude::*, vec};
+    /// use machines::{fold::{sum, Sum}, prelude::*, vec};
     /// let parsed = || vec!["1", "2", "x", "4"].into_iter().map(|s| s.parse::<u32>());
     /// // A machine: the total of the `Ok`s, or the first `Err`.
     /// assert!(sum::<u32>().until_err().fold(parsed()).is_err());
@@ -1216,12 +1216,12 @@ pub trait Compose: Sized {
     /// the `Ok`s before the first `Err`; one that reads to the end, or needs an order, is
     /// refused at the consumer:
     /// ```
-    /// use affine_cat::{collections::HashSet, prelude::*};
+    /// use machines::{collections::HashSet, prelude::*};
     /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
     /// assert!(parsed.into_iter().until_err().all(|n| n > 3));
     /// ```
     /// ```compile_fail,E0277
-    /// use affine_cat::{collections::HashSet, fold::Sum, prelude::*};
+    /// use machines::{collections::HashSet, fold::Sum, prelude::*};
     /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
     /// // error: this stream is a part of a stream with no order (`SoFar`), and this consumer
     /// // needs the whole. A total of some part is not the total.
@@ -1240,12 +1240,12 @@ pub trait Compose: Sized {
     /// are dropped, and the errors go on), so its yields end as its input does
     /// ([`KeepsEnding`]):
     /// ```
-    /// use affine_cat::{fold::{count, take_first}, machines::{Compose, Machine}, prelude::*, vec};
+    /// use machines::{fold::{count, take_first}, machines::{Compose, Machine}, prelude::*, vec};
     /// let parsed = vec![Ok(1u32), Err('x'), Ok(2), Err('y')];
     /// assert_eq!(take_first().errors_into(count()).fold_wrapped(parsed), Some(Err(2)));
     /// ```
     /// ```compile_fail,E0277
-    /// use affine_cat::{fold::{count, take_first}, iter::forever, machines::{Compose, Machine}};
+    /// use machines::{fold::{count, take_first}, iter::forever, machines::{Compose, Machine}};
     /// let oks = forever(0u32, |n| (Ok::<u32, char>(n), n + 1), "the n-th item, from n alone");
     /// // error: this stream may give items for ever, and this consumer reads to the end
     /// let _ = take_first().errors_into(count()).fold_wrapped(oks);
@@ -1259,7 +1259,7 @@ pub trait Compose: Sized {
     /// semigroup), so a machine with no answer of its own for nothing is folded
     /// ([`Algebra`]). It changes nothing else.
     /// ```
-    /// use affine_cat::{fold::{take_first, Max}, iter::forever, machines::Compose, prelude::*, vec};
+    /// use machines::{fold::{take_first, Max}, iter::forever, machines::Compose, prelude::*, vec};
     /// assert_eq!(forever(7u32, |n| (n, n + 1), "from n alone").fold_from(take_first().or_none()), Some(7));
     /// assert_eq!(vec![0u32; 0].into_iter().fold_from(take_first().or_none()), None);
     /// ```
@@ -1738,10 +1738,10 @@ impl<T, F: Fn(&T) -> bool> Machine<T> for Filter<F> {
 /// A Moore machine (an output `ρ` per state) embeds as `λ = ρ ∘ δ`:
 /// `|s, i| { let t = δ(s, i); (t, Continue(ρ(t))) }`.
 /// ```
-/// use affine_cat::{collections::Seq, machines::{DfaMachine, Machine, MutatedBy, Stopped}};
+/// use machines::{collections::Seq, machines::{DfaMachine, Machine, MutatedBy, Stopped}};
 /// use core::ops::ControlFlow::{Break, Continue};
 /// // /ab*c/: a byte with no move goes to `Dead` and stops the run.
-/// #[derive(Clone, Copy, PartialEq, Eq, Debug, affine_cat_derive::Finite)]
+/// #[derive(Clone, Copy, PartialEq, Eq, Debug, machines_derive::Finite)]
 /// enum Q { Start, A, Accept, Dead }
 /// let dfa = DfaMachine::tabulate(
 ///     Q::Start,
@@ -1777,7 +1777,7 @@ impl<T, F: Fn(&T) -> bool> Machine<T> for Filter<F> {
 ///   up to a power of two. A table past `2^24` cells, or an `I` past `2^16` values, is a
 ///   build error:
 /// ```compile_fail,E0080
-/// use affine_cat::machines::DfaMachine;
+/// use machines::machines::DfaMachine;
 /// use core::ops::ControlFlow::Continue;
 /// // error: a DfaMachine's input has at most 2^16 values, and its table at most 2^24 cells
 /// let _ = DfaMachine::tabulate((0u8, false), |s, _: (u8, u8)| (s, Continue(())), |_| ());
@@ -1919,7 +1919,7 @@ impl<I: Finite, S: Finite, Y: Clone + PartialEq, F> DfaMachine<I, S, Y, F> {
     /// DFAs is one table: a [`Then`] from `(a.start(), None)`, a [`Pair`] from
     /// `(Stoppable::new(a.start()), Stoppable::new(b.start()))`.
     /// ```
-    /// use affine_cat::{machines::{DfaMachine, Machine, Then}, vec};
+    /// use machines::{machines::{DfaMachine, Machine, Then}, vec};
     /// use core::ops::ControlFlow::Continue;
     /// // Parity of the bytes, then parity of the odd prefixes seen.
     /// let parity = DfaMachine::tabulate(false, |p, b: u8| { let q = p ^ (b & 1 == 1); (q, Continue(q)) }, |p| p);
@@ -2029,11 +2029,11 @@ dfa_eats_runs! {
 /// function steps it. Any step is allowed, so it needs the strongest contract, and an
 /// iterator that promises nothing is refused:
 /// ```compile_fail
-/// use affine_cat::{iter::from_std, machines::{Machine, Mealy}};
+/// use machines::{iter::from_std, machines::{Machine, Mealy}};
 /// Mealy(0, |s: &mut u32, x: u32| { *s += x; *s }).fold_wrapped(from_std([1, 2, 3]));
 /// ```
 /// ```
-/// use affine_cat::{execution::*, iter::declare, machines::{Machine, Mealy}};
+/// use machines::{execution::*, iter::declare, machines::{Machine, Mealy}};
 /// let ordered = declare::<Plain, _>([1, 2, 3], "a literal array");
 /// assert_eq!(Mealy(0, |s: &mut u32, x: u32| { *s += x; *s }).fold_wrapped(ordered), Some(()));
 /// ```
@@ -2209,7 +2209,7 @@ impl<A, B> These<A, B> {
 /// It stops when both parts have, so a server after it is refused: the server would read
 /// what ended when the pair stopped.
 /// ```compile_fail,E0277
-/// # use affine_cat::{execution::*, fold::take_first, iter::forever, machines::{After, Compose, Folds, Machine, Pair, Stops, Take}};
+/// # use machines::{execution::*, fold::take_first, iter::forever, machines::{After, Compose, Folds, Machine, Pair, Stops, Take}};
 /// # use core::ops::ControlFlow::{self, Continue};
 /// # struct Server;
 /// # impl<Y> Machine<Y, u32> for Server {
@@ -2229,7 +2229,7 @@ impl<A, B> These<A, B> {
 /// ends never stops yielding unless the server does, and the summary's yields never end:
 /// reading the pair to the end is refused, as the summary alone is.
 /// ```compile_fail,E0277
-/// # use affine_cat::{execution::*, fold::count, iter::forever, machines::{After, Folds, Machine, Pair, Stops}};
+/// # use machines::{execution::*, fold::count, iter::forever, machines::{After, Folds, Machine, Pair, Stops}};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
 /// # struct Server;
 /// # impl Machine<u32, u32> for Server {
@@ -2247,7 +2247,7 @@ impl<A, B> These<A, B> {
 /// ```
 /// Beside a part that stops, it is read ([`Longer`]):
 /// ```
-/// # use affine_cat::{execution::*, fold::take_first, iter::forever, machines::{After, Folds, Machine, Pair, Stops}};
+/// # use machines::{execution::*, fold::take_first, iter::forever, machines::{After, Folds, Machine, Pair, Stops}};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
 /// # struct Server;
 /// # impl Machine<u32, u32> for Server {
@@ -2264,7 +2264,7 @@ impl<A, B> These<A, B> {
 /// ```
 /// Over a stream that ends, the server's own need refuses it:
 /// ```compile_fail,E0277
-/// # use affine_cat::{execution::*, fold::count, machines::{After, Folds, Machine, Pair, Stops}, vec};
+/// # use machines::{execution::*, fold::count, machines::{After, Folds, Machine, Pair, Stops}, vec};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
 /// # struct Server;
 /// # impl Machine<u32, u32> for Server {
@@ -2282,13 +2282,13 @@ impl<A, B> These<A, B> {
 /// Its yields give what both parts' give together ([`Both`]): where both may be cut short, so
 /// may the pair,
 /// ```
-/// use affine_cat::{machines::{Echo, Pair}, prelude::*, vec};
+/// use machines::{machines::{Echo, Pair}, prelude::*, vec};
 /// let pairs = vec![3u32, 1, 4].into_iter().through(Pair(Echo, Echo));
 /// assert_eq!(pairs.take(2).count(), 2);
 /// ```
 /// and where a part is a fold, the pair's yields are read whole:
 /// ```compile_fail,E0277
-/// use affine_cat::{fold::sum, machines::{Echo, Pair}, prelude::*, vec};
+/// use machines::{fold::sum, machines::{Echo, Pair}, prelude::*, vec};
 /// let mut t = vec![3u32, 1, 4].into_iter().through(Pair(sum::<u32>(), Echo));
 /// // error: only the whole of this stream is an answer, and this consumer reads part of it
 /// let _ = t.by_ref().take(1).count();
@@ -2444,14 +2444,14 @@ impl<K: StableEq + Hash + Clone, V, F, M: Machine<V, F>>
 /// stopped is skipped. It needs, within each side, what both machines need; it provides
 /// only idempotence and ending. A side that saw no item has no footnote.
 /// ```compile_fail,E0277
-/// use affine_cat::{fold::sum, machines::EachSide, prelude::*, vec};
+/// use machines::{fold::sum, machines::EachSide, prelude::*, vec};
 /// let sides = vec![1u32, 2, 3].into_iter().merge(vec![10u32, 20]);
 /// // error: only the whole of this stream is an answer, and this consumer reads part of it
 /// let _ = sides.through(EachSide(sum::<u32>(), sum::<u32>())).any(|y| y.is_some());
 /// ```
 /// Where both sides may be cut short, so may what they yield together ([`Both`]):
 /// ```
-/// use affine_cat::{machines::{EachSide, Echo}, prelude::*, vec};
+/// use machines::{machines::{EachSide, Echo}, prelude::*, vec};
 /// let sides = vec![1u32, 2, 3].into_iter().merge(vec![10u32, 20]);
 /// assert!(sides.through(EachSide(Echo, Echo)).any(|y| y.is_some()));
 /// ```
@@ -2499,7 +2499,7 @@ where
 /// for each item, so it is a [`Map`] whose function is that fold, and needs and provides
 /// what `Map` does. Each item must give what the machine needs, and must end:
 /// ```compile_fail
-/// use affine_cat::{collections::Vec, execution::*, fold::FoldFrom, iter::declare, machines::each, prelude::*, vec};
+/// use machines::{collections::Vec, execution::*, fold::FoldFrom, iter::declare, machines::each, prelude::*, vec};
 /// // A `Vec` with the list contract records the order, and these rows come in none.
 /// let row = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u32, 2], "readings in no order");
 /// vec![row].into_iter().through(each(FoldFrom(Vec::<u32>::new())));
@@ -2540,7 +2540,7 @@ where
 /// view of a fold, and segments given as items of a stream become ordinary items whose
 /// order and retries the contract checks. Its answer for no updates is the seed:
 /// ```
-/// use affine_cat::{execution::*, iter::declare, machines::{Endo, Machine}};
+/// use machines::{execution::*, iter::declare, machines::{Endo, Machine}};
 /// let none = declare::<Plain, _>(Vec::<fn(&mut u32)>::new(), "nothing");
 /// assert_eq!(Endo(5u32).fold(none), 5);
 /// ```
@@ -2579,13 +2579,13 @@ impl<S: Wysiwyg + Clone> OfNothing<S> for Endo<S> {
 /// stops when it finds, so its yields may end where its input never does: it searches a
 /// stream that never ends, as `filter` then `first` does, and never returns if nothing passes.
 /// ```
-/// use affine_cat::{iter::forever, machines::{Find, Machine}};
+/// use machines::{iter::forever, machines::{Find, Machine}};
 /// let naturals = forever(0u32, |n| (n, n + 1), "the n-th item, from n alone");
 /// assert_eq!(Find(|n: &u32| *n == 3).fold_wrapped(naturals), Some(Some(3)));
 /// ```
 /// A server after it would read what ended when `Find` stopped:
 /// ```compile_fail,E0277
-/// # use affine_cat::{execution::*, iter::forever, machines::{After, Compose, Find, Folds, Machine, Stops}};
+/// # use machines::{execution::*, iter::forever, machines::{After, Compose, Find, Folds, Machine, Stops}};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
 /// # struct Server;
 /// # impl Machine<(), u32> for Server {
