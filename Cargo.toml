@@ -9,6 +9,18 @@ rust-version = "1.80"
 description = "Category theory for Rust's affine reality: lawful duplication, streams and machines with checked contracts, graded functors, mutation-as-lens, and law-first recursion schemes."
 keywords = ["category-theory", "recursion-schemes", "affine", "state-machine", "zero-cost"]
 categories = ["data-structures", "rust-patterns", "no-std"]
+# The published package carries the code, the two documents that `include_str!` names
+# (README.md and HAZARDS.md) and the licence. It does not carry the proof corpus or the
+# design and research notes: they are large, no `include_str!` names them, and they are in
+# the repository that `repository` points to.
+exclude = [
+    "src/nonblocking/experimental/docs/",
+    "src/nonblocking/experimental/agda/",
+    "agda/",
+    "ports/",
+    "reports/",
+    "*.log",
+]
 
 [features]
 default = ["std"]
