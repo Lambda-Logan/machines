@@ -11,13 +11,14 @@
 //! ## `#[derive(Recursive)]`, borrowed edition
 //!
 //! The generated `fold` takes `&self`, so the tree survives the fold. Payloads reach the
-//! algebra as `&'a P`. The derive adds no `Clone` bound, no `Comonoid` bound and no bound
-//! at all. Plainly, the fold copies no payload on the reader's behalf. Algebraically, Rust
-//! is affine: a value may be dropped, and it may not be copied for free. So duplication is
-//! the algebra's decision at the leaf, and it costs only when the algebra keeps a payload.
+//! algebra as `&'a P`. The derive adds no bound at all: no `Clone` bound, and no `Comonoid`
+//! bound. A `Comonoid` type can copy a value on purpose. Plainly, the fold copies no payload
+//! on the reader's behalf. Algebraically, Rust is affine: a value may be dropped, and it may
+//! not be copied for free. So duplication is the algebra's decision at the leaf, and it
+//! costs only when the algebra keeps a payload.
 //!
 //! A hole is any single-argument wrapper chain that ends in `Self`.
-//! [`machines::cata::Holes`] resolves the chain. A custom owning pointer with a `Holes` impl
+//! `machines::cata::Holes` resolves the chain. A custom owning pointer with a `Holes` impl
 //! works as a plain field, and it needs no attribute. If a wrapper lacks an impl the
 //! generated code needs, the compiler names the missing trait.
 //!
@@ -33,20 +34,21 @@
 //! A shared-arena handle does not fit `Holes` at all. Read the owning-against-denoting note
 //! on that trait, and write `Recursive` by hand. `examples/arena.rs` is the worked witness.
 //!
-//! The wrapper-chain classifier is itself a fold over `syn::Type`. Plainly, this crate folds
-//! the trees it teaches a reader to fold. Algebraically, the classifier is a catamorphism
-//! over `syn::Type` through the Mendler face, [`machines::cata::Recursor`]. A catamorphism
-//! is one fold over a whole tree: each node's value comes from its children's values. The
-//! `machines` crate is a real dependency of this proc-macro, so the link resolves.
+//! The wrapper-chain classifier walks `syn::Type` by plain recursion. It walked it with the
+//! library's own `cata::Recursor`, which was a catamorphism over `syn::Type`: one fold over
+//! a whole tree, where each node's value comes from its children's values. That made this
+//! proc-macro depend on the library, and a proc-macro the library depends on cannot depend
+//! on the library in turn. The library re-exports these macros behind its `derive` feature
+//! instead, so a reader names one crate.
 //!
 //! ## Limits
 //!
 //! The consuming face needs every hole container to be a `Box`, a `Vec`, an `Option` or a
 //! `Thunk`. A tree held through any other wrapper (`Rc`, `Arc`, a pointer of the reader's
-//! own) folds on the borrowed face alone. No `#[recursive(movable)]` escape hatch exists
-//! yet, so the derive emits no consuming machinery for such a wrapper. The symptom of the
-//! gate is `E0599`: the compiler reports that the type has no method named `into_fold`. The
-//! derive left the consuming driver out. The gate works, and this is not a defect.
+//! own) folds on the borrowed face alone. No `#[recursive(movable)]` attribute exists yet,
+//! so the derive emits no consuming machinery for such a wrapper. The sign of this limit is
+//! `E0599`: the compiler reports that the type has no method named `into_fold`. The derive
+//! left the consuming driver out. The gate works as designed, and this is not a defect.
 //!
 //! The consuming face also needs a tree type that does not implement `Drop`. The limits of
 //! `#[recursive_family]` are on that macro's own page.
@@ -59,7 +61,6 @@ use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, parse_quote, Data, DeriveInput, Fields, Type};
 
-use machines::cata::{run, Recursor};
 
 /// The path every expansion names the library by.
 ///
@@ -83,46 +84,48 @@ enum Shape {
     Payload,
 }
 
-struct Classify<'a> {
-    me: &'a syn::Ident,
-}
-impl Recursor<Type, ()> for Classify<'_> {
-    type Out = Shape;
-    fn step(&self, env: &mut (), node: &Type, rec: &dyn Fn(&mut (), &Type) -> Shape) -> Shape {
-        match node {
-            Type::Path(tp) => {
-                if tp.qself.is_none()
-                    && tp.path.segments.len() == 1
-                    && tp.path.segments[0].ident == *self.me
-                {
-                    return Shape::Bare;
-                }
-                let Some(seg) = tp.path.segments.last() else {
-                    return Shape::Payload;
-                };
-                let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
-                    return Shape::Payload;
-                };
-                let mut inner_tys = args.args.iter().filter_map(|a| match a {
-                    syn::GenericArgument::Type(t) => Some(t),
-                    _ => None,
-                });
-                let (Some(inner), None) = (inner_tys.next(), inner_tys.next()) else {
-                    return Shape::Payload;
-                };
-                match rec(env, inner) {
-                    Shape::Bare => Shape::Chain(vec![(node.clone(), inner.clone())]),
-                    Shape::Chain(mut c) => {
-                        c.insert(0, (node.clone(), inner.clone()));
-                        Shape::Chain(c)
-                    }
-                    Shape::Payload => Shape::Payload,
-                }
+/// Reads one field's type as a wrapper chain that ends in `Self`, as a bare `Self`, or as
+/// a payload.
+///
+/// The walk is three cases deep and it recurses directly. It used the library's own
+/// `machines::cata::Recursor`, which made this proc-macro depend on the
+/// library. The library can then not depend on this crate, so it could not re-export these
+/// macros behind a feature. A plain function costs the demonstration and buys the
+/// re-export.
+fn classify(me: &syn::Ident, node: &Type) -> Shape {
+    match node {
+        Type::Path(tp) => {
+            if tp.qself.is_none()
+                && tp.path.segments.len() == 1
+                && tp.path.segments[0].ident == *me
+            {
+                return Shape::Bare;
             }
-            Type::Paren(p) => rec(env, &p.elem),
-            Type::Group(g) => rec(env, &g.elem),
-            _ => Shape::Payload,
+            let Some(seg) = tp.path.segments.last() else {
+                return Shape::Payload;
+            };
+            let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+                return Shape::Payload;
+            };
+            let mut inner_tys = args.args.iter().filter_map(|a| match a {
+                syn::GenericArgument::Type(t) => Some(t),
+                _ => None,
+            });
+            let (Some(inner), None) = (inner_tys.next(), inner_tys.next()) else {
+                return Shape::Payload;
+            };
+            match classify(me, inner) {
+                Shape::Bare => Shape::Chain(vec![(node.clone(), inner.clone())]),
+                Shape::Chain(mut c) => {
+                    c.insert(0, (node.clone(), inner.clone()));
+                    Shape::Chain(c)
+                }
+                Shape::Payload => Shape::Payload,
+            }
         }
+        Type::Paren(p) => classify(me, &p.elem),
+        Type::Group(g) => classify(me, &g.elem),
+        _ => Shape::Payload,
     }
 }
 
@@ -365,7 +368,6 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
             .to_compile_error()
             .into();
     };
-    let classify = Classify { me: name };
 
     let mut layer_variants = Vec::new();
     let mut owned_variants = Vec::new();
@@ -480,7 +482,7 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
                 let classified_by_default = forced.is_none() && via.is_none();
                 let ty_of_field = &f.ty;
                 let shape = if let Some(claimed) = via {
-                    match run(&classify, &mut (), &claimed) {
+                    match classify(name, &claimed) {
                         Shape::Chain(c) => Shape::Chain(c),
                         _ => {
                             forced_err = Some(syn::Error::new_spanned(
@@ -497,7 +499,7 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
                             Shape::Chain(vec![(f.ty.clone(), me)])
                         }
                         Some("payload") => Shape::Payload,
-                        _ => run(&classify, &mut (), &f.ty),
+                        _ => classify(name, &f.ty),
                     }
                 };
                 // A field that holds the type itself where no hole is seen would be skipped by
@@ -1207,11 +1209,20 @@ fn family_is_scoped(enums: &[&mut syn::ItemEnum]) -> bool {
 ///
 /// The drivers come in two shapes. Say that some field carries `#[recursive(scope)]` or
 /// `#[recursive(scope_prev)]`. The drivers are then `fold_in2` and `try_fold_in2` over a
-/// [`machines::cata::ScopedEnv`], and the macro brackets each marked hole with a `Drop`
+/// `machines::cata::ScopedEnv`, and the macro brackets each marked hole with a `Drop`
 /// guard. Plainly, the guard restores the environment on a normal exit, on a bubble and on
 /// a panic alike. Algebraically, that is the `AbsorbEnv.agda` discipline, under the names
 /// `naive-leaks`, `balG` and `agree`. Otherwise the drivers are `fold2` and `try_fold2`
 /// over `&Env`.
+///
+/// Four attributes mark a field of a family:
+///
+/// * `#[recursive(hole)]` marks an opaque field type as a hole of its own sort.
+/// * `#[recursive(payload)]` marks a field as a payload.
+/// * `#[recursive(scope)]` marks a hole that the driver brackets with a scope guard.
+/// * `#[recursive(scope_prev)]` does the same, and it feeds the frame the folded value of
+///   the preceding field, through `machines::cata::ScopedEnvWith`. The preceding field
+///   must be a hole.
 ///
 /// # Limits
 /// A family holds exactly two sorts. The macro rejects a module with any other number of
@@ -1631,9 +1642,9 @@ pub fn recursive_family(
         format_ident!("try_fold2")
     };
     let driver_doc = if any_scoped {
-        "Mutual scoped fold (generated): `#[recursive(scope)]` holes are Drop-guard bracketed; balanced on every exit."
+        "The mutual scoped fold (generated). The driver brackets each `#[recursive(scope)]` hole with a `Drop` guard, and the environment stays balanced on every exit."
     } else {
-        "Mutual fold (generated): both sorts, one environment, borrowed layers."
+        "The mutual fold (generated): both sorts, one environment, and borrowed layers."
     };
 
     let glue = quote! {
@@ -1700,8 +1711,8 @@ pub fn recursive_family(
         }
 
         /// Absorption for this family, opted into (generated). Each predicate defaults to
-        /// `false`. Each promote is required, so the macro leaves no defaulted panic
-        /// trap.
+        /// `false`. Each promote is required, so the macro defaults no promote to a
+        /// panic.
         ///
         /// # Laws
         /// The law is bubble-form annihilation (`TwoAbsorb.agda`, T-X). At every hole, the
@@ -1800,12 +1811,12 @@ pub fn recursive_family(
 /// The check is not a `where` clause on the impl, and that is deliberate. A bound such as
 /// `where Cell<u8>: Wysiwyg` is an assumption, so an impl that such a bound guards applies
 /// to nothing, in silence. The derive asserts each field type against `Wysiwyg` in a hidden
-/// const block instead. A disqualifying field, such as `Rc<RefCell<u8>>`, is then a loud
+/// const block instead. A disqualifying field, such as `Rc<RefCell<u8>>`, is then an
 /// `E0277` at the derive site. The error names the field type and the missing marker.
 ///
 /// Each generic parameter receives a `Wysiwyg` bound. This is the heuristic of
 /// `derive(Clone)`, and it over-constrains a parameter used in a `PhantomData` alone, as
-/// `derive(Clone)` does. Write the impl by hand where that over-constraint hurts.
+/// `derive(Clone)` does. Write the impl by hand where that over-constraint is wrong.
 ///
 /// # Limits
 /// The derive rejects a union. Which field a union holds is not visible to its type, so the

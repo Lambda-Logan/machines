@@ -15,11 +15,13 @@ Version 0.4.0. Pre-release: expect breaking changes in every minor release.
 
 ```toml
 [dependencies]
-machines = "0.4"
-
-# Only for `#[derive(Recursive)]` and `#[derive(Wysiwyg)]`:
-machines-derive = "0.4"
+machines = { version = "0.4", features = ["derive"] }
 ```
+
+The `derive` feature adds `#[derive(Recursive)]`, `#[recursive_family]`,
+`#[derive(Wysiwyg)]` and `#[derive(Finite)]`. Leave it out if you do not fold
+your own tree types. The macros also live in the `machines-derive` crate, which
+you can name directly; Rust requires a procedural macro to be its own crate.
 
 This crate starts at 0.4.0, and it has no 0.1, 0.2 or 0.3. Those versions were
 published under the crate's earlier name, `affine-cat`. The numbering continues

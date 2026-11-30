@@ -16,9 +16,9 @@
 //!
 //! `docs/DESIGN.md` in this module's directory holds the design, and names the witness of
 //! each law. The Agda is `agda/` there, and `agda/check.sh` checks it. Three more documents
-//! sit beside the design: `docs/AGDA.md` reports on the proofs, `docs/PRIOR-WORK.md` covers
-//! the prior work, and `docs/MVC.md` records what Gabriella Gonzalez's `mvc` library taught
-//! this module. The tests are `tests/experimental_*.rs`, and the examples are
+//! sit beside the design. `docs/AGDA.md` reports on the proofs. `docs/PRIOR-WORK.md` covers
+//! the prior work. `docs/MVC.md` records what Gabriella Gonzalez's `mvc` library taught this
+//! module. The tests are `tests/experimental_*.rs`, and the examples are
 //! `examples/experimental_*.rs`.
 //!
 //! Five small pieces. Each is one idea.
@@ -29,8 +29,8 @@
 //!    the protocol, and it cannot answer with the wrong variant. A mock world is one more
 //!    `impl World`.
 //! 2. **A runner** ([`SinBin`]`<(Seq, Req), (Seq, Got)>`, in [`sin_bin`]): where a world
-//!    runs. [`inline`] runs it on this thread, in an arrival order a seed chooses, which
-//!    suits a test. [`threads`] runs it on real threads. A runner gives each answer back
+//!    runs. [`inline`] runs it on this thread, in an arrival order a seed chooses ([`Pick`]),
+//!    which suits a test. [`threads`] runs it on real threads. A runner gives each answer back
 //!    with the number its request came with, and reads nothing into that number. The number
 //!    is the asking machine's own, and two machines may use the same one.
 //! 3. **[`Ordered`]** (the in-order adapter), at the machine: the logic's requests carry the
@@ -53,9 +53,13 @@
 //!
 //! Each protocol line has a [`Kind`]. A `query` reads the world. A `commute` changes the
 //! world in any order. A `command` changes it in order, as a barrier. The kind decides three
-//! things: what runs side by side (everything but a command); what may be cached (a query,
-//! between commands); and what may be cancelled (a query whose answer no one can take). The
-//! kinds are claims the compiler does not check. Test a protocol under a runner that
+//! things:
+//!
+//! * What runs side by side: everything but a command.
+//! * What may be cached: a query, between two commands.
+//! * What may be cancelled: a query whose answer no one can take.
+//!
+//! The kinds are claims the compiler does not check. Test a protocol under a runner that
 //! reverses the arrival order.
 //!
 //! Which answer came first is not something the crate's contracts can say. A contract speaks
@@ -65,7 +69,8 @@
 //! runs only under [`Recorded`], which keeps a [`Log`] that [`replay`] checks request by
 //! request.
 //!
-//! Logic that needs order is refused unless it is put in order:
+//! The compiler rejects logic that needs order, unless an adapter puts its answers in order:
+//!
 //! ```compile_fail,E0277
 //! use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
 //! use core::ops::ControlFlow::{self, Continue};
@@ -301,30 +306,34 @@ where
 
 // ------------------------------------------------------------------ what a protocol line claims
 
-/// What a protocol line claims about its operation. Three properties, which are independent
-/// (Kammar and Plotkin, POPL 2012, Fig. 7): it commutes, it may be dropped, asking it twice
-/// gives one answer. Each kind claims a set of them.
+/// What a protocol line claims about its operation. There are three properties, and they
+/// are independent of each other (Kammar and Plotkin, POPL 2012, Fig. 7). The operation
+/// commutes. It may be dropped. Two asks of it give one answer. Each kind claims a set of
+/// the three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// Reads the world and changes nothing. Claims all three: it commutes with every `query`
-    /// and `commute` line, so it runs side by side with them; an orphan may be cancelled; and
-    /// between two commands a repeat may be answered from a cache.
+    /// Reads the world and changes nothing. A query claims all three properties. It
+    /// commutes with every `query` and `commute` line, so it runs side by side with them.
+    /// An orphaned query may be cancelled. A repeat between two commands may be answered
+    /// from a cache.
     Query,
-    /// Changes the world in a way that commutes with every `query` and `commute` line (a
-    /// counter, an insert into a set). Runs side by side with them. Never cancelled and never
-    /// cached: dropping or merging one changes the world.
+    /// Changes the world in a way that commutes with every `query` and `commute` line. A
+    /// counter is one, and an insert into a set is one. A `commute` line runs side by side
+    /// with those lines. The loop never cancels one and never caches one, because dropping
+    /// or merging one changes the world.
     Commute,
-    /// Changes the world in order. A barrier on its resource ([`Res`]): it starts once
-    /// everything asked before it on that resource is answered, and nothing asked after it on
-    /// that resource starts before it is answered. Lines on other resources go on. Never
-    /// cancelled, never cached. A request with no protocol line is taken to be one.
+    /// Changes the world in order. A command is a barrier on its resource ([`Res`]). It
+    /// starts once everything asked before it on that resource is answered. Nothing asked
+    /// after it on that resource starts before it is answered. Lines on other resources go
+    /// on. The loop never cancels a command and never caches one. A request with no
+    /// protocol line counts as a command.
     Command,
 }
 /// The part of the world a protocol line touches: `command(stdin) NextLine(..)`. Lines on
-/// different resources commute, whatever their kinds; the kinds order lines only within one
-/// resource. A line with none named is on [`Res::WORLD`], so lines with no resource are
-/// ordered among themselves as their kinds say. Naming a resource is a claim, like a kind:
-/// that the line touches nothing another resource's lines do.
+/// different resources commute, whatever their kinds. A kind orders lines within one
+/// resource alone. A line that names no resource is on [`Res::WORLD`], so the lines with no
+/// resource are ordered among themselves as their kinds say. A named resource is a claim,
+/// as a kind is: the line touches nothing that another resource's lines touch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Res(pub &'static str);
 impl Res {
@@ -341,8 +350,8 @@ pub trait Kinded {
         Res::WORLD
     }
 }
-/// Plain values used as requests with no protocol (tests, pipelines): taken to be commands,
-/// the kind that claims nothing.
+/// A plain value used as a request with no protocol, in a test or a pipeline. It counts as
+/// a command, the kind that claims nothing.
 macro_rules! no_protocol {
     ($($t:ty),*) => {$(impl Kinded for $t { fn kind(&self) -> Kind { Kind::Command } })*};
 }
@@ -363,17 +372,20 @@ no_protocol!(
 
 // ------------------------------------------------------------------ the loop
 
-/// What a world gives back: every answer once (the loop gives each request's answer at most
-/// once, whatever the bin does), in the order the race gave; it ends when nothing is
-/// outstanding, which logic that keeps asking never reaches, and an answer that never comes
-/// stalls it. Recorded or not, the order is not the same on every run: a recorded run adds a
-/// log, of which its result is a function ([`replay`]), not an order.
+/// What a world gives back. Every answer comes once: the loop gives each request's answer
+/// at most once, whatever the runner does. They come in the order the race gave. The stream
+/// ends when nothing is outstanding, which logic that keeps asking never reaches, and an
+/// answer that never comes stalls it. The order is not the same on every run, recorded or
+/// not. A recorded run adds a log, and its result is a function of that log ([`replay`]),
+/// not of an order.
 pub type Arrivals = Provides<RepeatsMatter, AnyOrder, AnyEnding, CanExitEarly>;
 
-/// What logic asks after a step, as the loop reads it: requests to start, each with its
-/// kind; and orphans, requests whose answers no one can take any more.
+/// What logic asks after a step, as the loop reads it. It asks for requests to start, each
+/// with its kind. It also names its orphans: the requests whose answers no one can take any
+/// more.
 pub trait Beat<Req> {
-    /// The requests to start, with their kinds; and the numbers of requests no one can take the answer of.
+    /// The requests to start, with their kinds. Also the numbers of the requests no one can
+    /// take the answer of.
     fn split(self) -> (Vec<(Seq, Req, Kind)>, Vec<Seq>);
 }
 /// A machine's requests ([`Ordered`], [`Raced`], a wiring): each has the kind its protocol
@@ -421,9 +433,10 @@ impl<Req, R> Beat<Req> for Asks<Req, R> {
     }
 }
 /// What the unrecorded loop accepts: the asks of logic that cannot see which answer came
-/// first. The need of race logic, "the order things happened", is not an order in the
-/// contract lattice (that lattice speaks of sameness across runs; `agda-effects`,
-/// `Race.Example.recorded-not-consistent`), so it is said here, on the loop.
+/// first. Plainly, race logic needs to know the order things happened in, and this trait
+/// says that need on the loop instead of in a contract. Algebraically, that need is not an
+/// order in the contract lattice, because the lattice speaks of sameness across runs
+/// (`agda-effects`, `Race.Example.recorded-not-consistent`).
 #[diagnostic::on_unimplemented(
     message = "this logic depends on which answer came first, and this loop does not record arrivals",
     label = "it races (`first!`, or `Racing`)",
@@ -462,10 +475,10 @@ impl<Req: Clone, Got: Clone> Tape<Req, Got> for &mut Log<Req, Got> {
     }
 }
 
-/// What the world has in hand: the edge's table, not app state (a plan's own record of what
-/// it awaits is its [`Cx`]). The loop gives each request its own number at the bin, so the
-/// logic's numbers may repeat (two ports of a wiring number from 0) and a second answer is
-/// not given.
+/// The requests the world is running. This table belongs to the loop, and not to the app. A
+/// plan keeps its own record of what it awaits, in its [`Cx`]. The loop gives each request its
+/// own number at the runner, because the logic's numbers may repeat. Two ports of a wiring
+/// each number from 0. So the loop does not give a second answer for one request.
 struct Flights<Req> {
     next: Seq,
     by_id: BTreeMap<Seq, Flight<Req>>,
@@ -504,9 +517,9 @@ impl<Req: Clone> Flights<Req> {
     fn land(&mut self, id: Seq) -> Option<Seq> {
         self.by_id.remove(&id).filter(|f| f.wanted).map(|f| f.seq)
     }
-    /// No one can take these answers. A query is cancelled: dropping it changes nothing. A
-    /// `commute` or command still runs, so that the world is what the logic asked for; its
-    /// answer is not given.
+    /// No one can take these answers. The loop cancels a query, because dropping a query
+    /// changes nothing. A `commute` line and a command still run, so that the world is what
+    /// the logic asked for. The loop gives neither answer to anyone.
     fn orphan<Got, B: SinBin<(Seq, Req), (Seq, Got)>>(&mut self, bin: &mut B, seqs: &[Seq]) {
         let ids: Vec<Seq> = self
             .by_id
@@ -580,11 +593,15 @@ where
 }
 
 /// The loop: start what was asked, give back what arrived, until nothing is outstanding.
-/// Orphaned queries are cancelled; when the logic stops, what changes the world is waited for.
-/// `T` is its tape: `()` (nothing kept; only logic blind to arrival order is admitted) or a
-/// [`Log`] (every request and arrival kept; any logic is admitted, and [`replay`] gives the
-/// run again). One loop; what it keeps is the edge's business, as mvc keeps recording out of
-/// the model.
+/// The loop cancels an orphaned query. When the logic stops, the loop waits for what
+/// changes the world.
+///
+/// `T` is what the loop records. With `T = ()` the loop records nothing, and it admits only
+/// logic blind to arrival order. With `T` a [`Log`] the loop records every request and every
+/// arrival, it admits any logic, and [`replay`] gives the run again.
+///
+/// There is one loop. What it records is the loop's business, and not the logic's, as
+/// Gabriella Gonzalez's `mvc` library keeps recording out of the model.
 pub struct Effects<B, Req, Got, T = ()>(
     B,
     Vec<(Seq, Req, Kind)>,
@@ -600,10 +617,12 @@ impl<B: SinBin<(Seq, Req), (Seq, Got)>, Req, Got> Effects<B, Req, Got> {
         let (start, orphans) = asks.split();
         Effects(bin, start, orphans, (), PhantomData)
     }
-    /// The same loop, writing every request and arrival to `log`, in the logic's numbers: the
-    /// loop for logic that depends on which answer came first. What it gives is no more ordered
-    /// than what `new` gives ([`Arrivals`]); what it adds is the log, of which the result is a
-    /// function (`agda-effects`, `Race.live-is-replay`). [`replay`] runs the same logic from it.
+    /// The same loop, writing every request and every arrival to `log`, in the logic's
+    /// numbers. This is the loop for logic whose answer depends on which answer came first.
+    /// What it gives is no more ordered than what `new` gives ([`Arrivals`]). What it adds
+    /// is the log. Plainly, the log is enough to run the logic again. Algebraically, the
+    /// result is a function of the log (`agda-effects`, `Race.live-is-replay`). [`replay`]
+    /// runs the same logic from it.
     pub fn recorded<'l>(
         bin: B,
         asks: impl Beat<Req>,
@@ -615,8 +634,9 @@ impl<B: SinBin<(Seq, Req), (Seq, Got)>, Req, Got> Effects<B, Req, Got> {
         Effects(bin, start, orphans, log, PhantomData)
     }
 }
-/// Which logic a tape admits: with no tape, only logic blind to which answer came first; with
-/// a log, any, since its answer is then a function of the log.
+/// Which logic a record admits. A loop that records nothing admits only logic blind to
+/// which answer came first. A loop that keeps a log admits any logic, because the logic's
+/// answer is then a function of the log.
 #[diagnostic::on_unimplemented(
     message = "this logic depends on which answer came first, and this loop does not record arrivals",
     label = "it races (`first!`, or `Racing`)",
@@ -653,8 +673,8 @@ pub trait Request<W>: Sized {
     /// Run the request against the world: the one total match, written by [`protocol!`].
     fn answered_by(self, world: &W) -> Self::Got;
 }
-/// A world run on this thread; answers arrive in the order `pick` says. For tests: a seed is
-/// a schedule.
+/// A world run on this thread. Answers arrive in the order `pick` says. This suits a test,
+/// where one seed is one schedule.
 pub fn inline<W, Req: Request<W>>(
     world: W,
     pick: Pick,
@@ -674,17 +694,24 @@ where
     Threads::new(move |(seq, req): (Seq, Req)| (seq, req.answered_by(&world)))
 }
 
-/// An app's effects, one line each: `kind Variant(Request) -> Answer = method;`, where the
-/// kind is `query`, `commute` or `command` ([`Kind`]). Gives the request enum, the answer
-/// enum (same variants), `From<Request>` for the request enum, the kind of each request, and
-/// a trait with one typed method per effect; whatever implements the trait answers the enum
-/// ([`Request`]), by a total match no one writes by hand.
+/// An app's effects, one line each: `kind Variant(Request) -> Answer = method;`. The kind is
+/// `query`, `commute` or `command` ([`Kind`]). The macro gives five things:
 ///
-/// A kind may name the resource the line touches, `command(stdin) NextLine(NextLine) -> String
-/// = next_line;` ([`Res`]): then it is ordered only against lines on the same resource.
+/// * The request enum.
+/// * The answer enum, with the same variants.
+/// * `From<Request>` for the request enum.
+/// * The kind of each request.
+/// * A trait with one typed method per effect.
 ///
-/// The kinds and resources are claims about the world, not checked: test them by running a
-/// plan under a bin that answers in reverse, and compare.
+/// Whatever implements that trait answers the request enum ([`Request`]), through a total
+/// match that no one writes by hand.
+///
+/// A kind may name the resource the line touches: `command(stdin) NextLine(NextLine) ->
+/// String = next_line;` ([`Res`]). The line is then ordered against lines on the same
+/// resource alone.
+///
+/// The kinds and the resources are claims about the world, and the compiler checks neither.
+/// Test them: run a plan under a runner that answers in reverse, and compare the two runs.
 #[macro_export]
 macro_rules! protocol {
     (
@@ -759,7 +786,7 @@ macro_rules! __res {
     };
 }
 
-// ------------------------------------------------------------------ tuners, at the bin
+// ------------------------------------------------------------------ tuners, at the runner
 
 /// At most `cap` requests running; the rest queue. The logic cannot tell.
 pub struct Capped<B, T> {
@@ -826,20 +853,23 @@ impl<B, T: PartialEq> Capped<B, T> {
     }
 }
 
-/// One I/O per distinct query between commands on its resource ([`Res`]): a repeat is
-/// answered from the cache, or joins the one running. Only a `query` is shared, and only while
-/// no command runs on its resource: a resource's entries are dropped when a command on it
-/// starts and when it ends, and an answer is kept only if no command on its resource started
-/// or ended while it was running. `commute` lines and commands always reach the world.
+/// One input or output per distinct query, between the commands on its resource ([`Res`]).
+/// A repeat is answered from the cache, or it joins the one already running.
 ///
-/// Why this rule and not a tag of its own: "asking it twice gives one answer" cannot be
-/// checked one operation at a time (Kammar and Plotkin, POPL 2012, Thm 13: on one cell,
-/// `lookup` and `update` are each idempotent, and `lookup` then `update` is not). It holds
-/// for queries that are idempotent and commute with everything between the two asks, which
-/// is what a `query` claims and what the emptying at commands ensures.
+/// The cache shares a `query` alone, and only while no command runs on its resource. It
+/// drops a resource's entries when a command on that resource starts, and again when that
+/// command ends. It keeps an answer only when no command on its resource started or ended
+/// while the query ran. A `commute` line and a command always reach the world.
 ///
-/// The claim (`lawful_reasoning`): the world answers a query the same way each time until a
-/// command on its resource runs.
+/// Why this rule, and not a tag of its own? The property "asking it twice gives one answer"
+/// cannot be checked one operation at a time. Kammar and Plotkin give the counterexample
+/// (POPL 2012, Thm 13): on one cell, `lookup` and `update` are each idempotent, and
+/// `lookup` then `update` is not. The property holds for a query that is idempotent and
+/// commutes with everything between the two asks. That is what a `query` claims, and the
+/// emptying at a command is what makes it so.
+///
+/// The claim that `lawful_reasoning` records: the world answers a query the same way each
+/// time, until a command on its resource runs.
 pub struct Cached<B, Req, Got> {
     bin: B,
     cache: BTreeMap<Req, Got>,
@@ -863,7 +893,8 @@ struct Running<Req> {
     askers: Vec<Seq>,
 }
 impl<B, Req: Ord, Got> Cached<B, Req, Got> {
-    /// A cache in front of `bin`. `lawful_reasoning` says why the world's queries may be shared (see above).
+    /// A cache in front of `bin`. `lawful_reasoning` says why the world's queries may be
+    /// shared, as [`Cached`] sets out.
     pub fn new(bin: B, lawful_reasoning: &'static str) -> Self {
         debug_assert!(!lawful_reasoning.is_empty(), "a claim states its reasoning");
         Cached {
@@ -1043,6 +1074,7 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
 /// An app: its ports, and one total `match` from each answer to the ports it is for.
 ///
 /// The app's need is at least each port's. With a sum for a port, `Counted` is accepted:
+///
 /// ```
 /// use machines::{execution::*, machines::BlackboxMachine};
 /// use core::ops::ControlFlow::{self, Continue};
@@ -1066,7 +1098,9 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
 ///     fn finish(self) -> u32 { self.0.finish() }
 /// }
 /// ```
-/// and `Any` (which would admit repeats, and a sum counts them) is refused:
+///
+/// `Any` admits repeats, and a sum counts them, so the compiler rejects `Any`:
+///
 /// ```compile_fail,E0271
 /// use machines::{execution::*, machines::BlackboxMachine};
 /// use core::ops::ControlFlow::{self, Continue};
@@ -1107,7 +1141,8 @@ pub trait Wiring: Sized {
 }
 /// A wiring as one machine, and what its ports asked first.
 pub struct Wired<W>(W);
-/// Build an app: `build` puts each started machine in its port, and the outbox collects what they ask first.
+/// Build an app. `build` puts each started machine in its port, and the outbox collects
+/// what the machines ask first.
 pub fn wire<W: Wiring>(
     build: impl FnOnce(&mut Outbox<W::Req, W::Contract>) -> W,
 ) -> (Wired<W>, Vec<(Seq, W::Req)>) {
@@ -1183,10 +1218,11 @@ impl<I: core::iter::Iterator, B: SinBin<(Seq, I::Item), (Seq, Got)>, Got> core::
 
 // ------------------------------------------------------------------ simulated time
 
-/// A world run on a virtual clock: each request takes the time `latency` says, and answers
-/// arrive in order of finishing (ties by asking order). One seed is one schedule, latencies
-/// included, so a deadline means something in a test. The world answers a request when it
-/// finishes, so one cancelled before then never reaches the world: a cancel here is atomic.
+/// A world run on a virtual clock. Each request takes the time `latency` says, and answers
+/// arrive in order of finishing, with ties broken by asking order. One seed is one
+/// schedule, latencies included, so a deadline means something in a test. The world answers
+/// a request when that request finishes. So a request cancelled before then never reaches
+/// the world, and a cancel here is atomic.
 pub struct Sim<W, Req: Request<W>> {
     world: W,
     latency: Latency<Req>,
@@ -1197,7 +1233,7 @@ pub struct Sim<W, Req: Request<W>> {
     waiting: BTreeMap<u64, (Seq, Req)>,
 }
 type Latency<Req> = Box<dyn FnMut(&Req, &mut Rng) -> u64>;
-/// xorshift64*: the impure side may be as random as it likes, from a seed.
+/// A generator (xorshift64*): the impure side may be as random as it likes, from a seed.
 pub struct Rng(u64);
 impl Rng {
     /// A generator seeded with `seed`.
@@ -1213,7 +1249,8 @@ impl Rng {
     }
 }
 impl<W, Req: Request<W>> Sim<W, Req> {
-    /// A simulated world: each request takes `latency(req, rng)` units of virtual time, and runs when it completes.
+    /// A simulated world. Each request takes `latency(req, rng)` units of virtual time, and
+    /// it runs when it completes.
     pub fn new(world: W, seed: u64, latency: impl FnMut(&Req, &mut Rng) -> u64 + 'static) -> Self {
         Sim {
             world,
@@ -1260,11 +1297,13 @@ impl<W, Req: Request<W>> SinBin<(Seq, Req), (Seq, Req::Got)> for Sim<W, Req> {
 
 // ------------------------------------------------------------------ order within a key
 
-/// Logic that needs order within a key and none across keys
-/// (`Per<AnyOrder, ConsistentOrder>`): each key's answers are given in the order that key
-/// asked, while keys run side by side. A slow answer holds back only its own key.
+/// Logic that needs order within a key, and none across keys
+/// (`Per<AnyOrder, ConsistentOrder>`). Each key's answers reach the logic in the order that
+/// key asked, while the keys run side by side. A slow answer holds back its own key alone.
 ///
-/// Logic that needs one order across keys is refused (it would need [`Ordered`]):
+/// The compiler rejects logic that needs one order across keys. Such logic needs
+/// [`Ordered`]:
+///
 /// ```compile_fail,E0277
 /// use machines::{execution::*, machines::BlackboxMachine};
 /// use core::ops::ControlFlow::{self, Continue};
@@ -1379,9 +1418,11 @@ where
 
 // ------------------------------------------------------------------ logic about the race
 
-/// The recorded run again, from its log: no world, no clock. `Err(i)`: event `i` is not what
-/// this run did there. The logic asked for another request (or another number), asked for
-/// less, or asked for more: it changed since the recording.
+/// The recorded run again, from its log, with no world and no clock.
+///
+/// # Errors
+/// `Err(i)` says that event `i` is not what this run did there. The logic asked for another
+/// request, or for another number, or for less, or for more. It changed since the recording.
 pub fn replay<M, Req, Got, A, H>(
     log: &[Event<Req, Got>],
     (logic, asks): (M, A),
@@ -1422,12 +1463,14 @@ where
     }
 }
 
-/// A machine whose answer depends on which answer came first, said so: answers as they
-/// arrive, as [`Raced`] gives them, but its asks are marked [`Races`], so only [`Recorded`]
-/// runs it. Its need of order is dropped to `AnyOrder`: it accepts every order, and its
-/// answer is a function of the one it got.
+/// A machine whose answer depends on which answer came first, and which declares that.
+/// Answers reach it as they arrive, as [`Raced`] gives them. Its asks carry the mark
+/// [`Races`], so only [`Recorded`] runs it. Its need of order drops to `AnyOrder`: it
+/// accepts every order, and its answer is a function of the order it got.
 ///
+/// # Examples
 /// Recorded, it runs:
+///
 /// ```
 /// use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
 /// use core::ops::ControlFlow::{self, Break, Continue};
@@ -1459,7 +1502,9 @@ where
 ///     assert_eq!(first, Some(2));
 /// }
 /// ```
-/// Unrecorded, it is refused:
+///
+/// Unrecorded, the compiler rejects it:
+///
 /// ```compile_fail,E0277
 /// use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
 /// use core::ops::ControlFlow::{self, Break, Continue};
@@ -1500,8 +1545,8 @@ fn kinded<R: Kinded>(asks: Vec<(Seq, R)>) -> Asks<R, Races> {
     )
 }
 impl<M> Racing<M> {
-    /// Its requests are a protocol's: when it stops, what is still in flight is cancelled if
-    /// it is a query, and waited for if it changes the world.
+    /// Its requests are a protocol's. When it stops, the loop cancels each query still in
+    /// flight. The loop waits for each request in flight that changes the world.
     pub fn start<T, R: Kinded>(
         logic: M,
         first: impl core::iter::IntoIterator<Item = T>,
@@ -1566,16 +1611,17 @@ impl<G: Into<T>, T, M: BlackboxMachine<(Seq, T)>> BlackboxMachine<(Seq, G)> for 
 
 pub use machines_plan::plan;
 
-/// One request's place in a plan instance: where its answer will be filed.
+/// One request's place in a plan instance: where the loop files its answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slot(pub u32);
 
 /// A request started with `spawn!`, whose answer is waited on later with `wait!`. Typed by
 /// the request, so its answer's type is known: `<R as Asked<Got>>::Answer`.
 ///
-/// Not `Copy`: a handle is the one claim on its answer, so the compiler's move check (on
-/// the plan's shadow) knows when no one can wait for it any more. `first!` uses that: a side
-/// given by value is consumed, and its losers are let go.
+/// A handle is not `Copy`. It is the one claim on its answer, so the compiler's move check
+/// knows when no one can wait for it any more. That check runs on the copy of the plan that
+/// the compiler checks and nothing runs. `first!` uses the check: it consumes a side given
+/// by value, and it releases that side's losers.
 pub struct Handle<R>(Slot, PhantomData<fn() -> R>);
 impl<R> Handle<R> {
     /// Where its answer is filed.
@@ -1583,9 +1629,9 @@ impl<R> Handle<R> {
         self.0
     }
 }
-/// The plan's state is data: a copy of it, with a copy of its `Cx`, resumes the same. Only
-/// that copy may clone a handle; plan code cannot (`Handle` is not `Clone` to it: the shadow
-/// moves it).
+/// The plan's state is data. A copy of it, with a copy of its `Cx`, resumes the same way.
+/// Only that copy may clone a handle. Plan code cannot: `Handle` is not `Clone` to plan
+/// code, because the checked copy of the plan moves it.
 impl<R> Clone for Handle<R> {
     fn clone(&self) -> Self {
         Handle(self.0, PhantomData)
@@ -1647,18 +1693,21 @@ impl<R: Asked<Got>, Req: Clone, Got> Waitable<Req, Got> for Vec<Handle<R>> {
 
 // ------------------------------------------------------------------ a fold over many answers
 
-/// `each!(xs, |x| Request(..), fold)`: every request started together, and their answers
-/// given to `fold`, a machine over answers, which may stop early. When it stops, what it has
-/// not read is let go ([`Cx::forsake`]: a query is cancelled).
+/// `each!(xs, |x| Request(..), fold)` starts every request together, and gives their
+/// answers to `fold`. The `fold` is a machine over answers, and it may stop early. When it
+/// stops, the plan releases what the fold has not read ([`Cx::forsake`]), and the loop
+/// cancels each query among those.
 ///
-/// In what order the fold reads is its contract's to say, so the plan stays blind to arrival
-/// order either way. A fold that needs no order (`AnyOrder`) and not the whole of its input
-/// (it accepts a part an arrival chose: `CanExitEarly`, `AnyExit`) reads answers as they
-/// arrive: `any`, `all`, a sum. This is the crate's law for `until_err`: such a consumer
-/// answers rightly for whatever part arrived. Any other fold reads them in the order asked,
-/// and stops after a prefix: `find` gives the first match in asking order.
+/// The fold's own contract says in what order the fold reads, so the plan stays blind to
+/// arrival order either way. Take a fold that needs no order (`AnyOrder`) and does not need
+/// the whole of its input. Such a fold accepts a part that an arrival chose: `CanExitEarly`
+/// or `AnyExit`. It reads answers as they arrive. `any`, `all` and a sum are the examples.
+/// Plainly, the part that arrived is enough for it. Algebraically, this is the crate's law
+/// for `until_err`: such a consumer answers rightly for whatever part arrived. Any other
+/// fold reads the answers in the order asked, and stops after a prefix. `find` is one: it
+/// gives the first match in asking order.
 ///
-/// The fold's state is kept in the plan's state, erased: the `let` names what it answers,
+/// The plan's state keeps the fold's state, erased. The `let` names what the fold answers:
 /// `let found: bool = each!(..)`.
 pub struct Folding<Req, Got, O>(Box<dyn Feed<Req, Got, O>>);
 impl<Req, Got, O> Clone for Folding<Req, Got, O> {
@@ -1739,7 +1788,8 @@ where
     }
 }
 impl<Req: Clone + 'static, Got: 'static, O> Folding<Req, Got, O> {
-    /// A fold over the answers of `open`, in the order its contract says (see above).
+    /// A fold over the answers of `open`, in the order its contract says. [`Folding`] sets
+    /// out which order that is.
     pub fn new<R, M>(open: Vec<Handle<R>>, fold: M) -> Self
     where
         R: Asked<Got> + 'static,
@@ -1894,11 +1944,15 @@ impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
 /// One side of `first!`: a handle, or several. The side that wins gives its answer; a
 /// collection drops the winner, so what is left can race again.
 ///
-/// A side given by value is consumed, as `select!` drops a future given by value: what is
-/// left of it is let go ([`Cx::forsake`]), so a losing query is cancelled and stops holding
-/// back the next command. A side given as `&mut side` is kept. Which handles are dead is the
-/// compiler's move check, on the plan as written against handles that cannot be copied:
-/// waiting on a consumed side is refused,
+/// `first!` consumes a side given by value, as `select!` drops a future given by value. The
+/// plan releases what is left of that side ([`Cx::forsake`]). So the loop cancels a losing
+/// query, and that query stops holding back the next command. `first!` keeps a side given as
+/// `&mut side`.
+///
+/// The compiler's move check says which handles are dead. It runs on the plan as written,
+/// against handles that cannot be copied. So the compiler rejects a wait on a consumed
+/// side:
+///
 /// ```compile_fail,E0382
 /// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
@@ -1919,7 +1973,9 @@ impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
 /// }
 /// fn main() {}
 /// ```
-/// and so is keeping a copy to wait on later:
+///
+/// The compiler also rejects a copy kept to wait on later:
+///
 /// ```compile_fail,E0599
 /// use machines::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
@@ -2037,16 +2093,17 @@ pub fn dot(name: &str, steps: &[StepInfo]) -> String {
     s
 }
 
-/// A plan instance's ledger: what it asked, what it awaits, what was filed for it, what it let
-/// go. App state, not the world's: plain data, copied and resumed with the plan's own state.
-/// What the world has in hand is the loop's and the bin's, and a plan never reads it.
+/// A plan instance's ledger: what it asked, what it awaits, what the loop filed for it, and
+/// what it released. This is app state, and not the world's. It is plain data, and a copy of
+/// it resumes with a copy of the plan's own state. The table of requests the world is
+/// running belongs to the loop and the runner, and a plan never reads it.
 #[derive(Clone, Debug)]
 pub struct Cx<Req, Got> {
     next: u32,
     out: Vec<(Slot, Req, Kind)>,
     held: VecDeque<(Slot, Req, Kind)>, // asked, not yet started: behind a command, or a command
-    /// Started and not answered: what the plan awaits (the world's own table of what it has
-    /// in hand is the loop's, `Flights`).
+    /// Started and not answered: what the plan awaits. The loop keeps its own table of the
+    /// requests the world is running, in `Flights`.
     awaiting: BTreeMap<Slot, Kind>,
     /// The resource each request touches.
     res: BTreeMap<Slot, Res>,
@@ -2055,9 +2112,9 @@ pub struct Cx<Req, Got> {
     pending: BTreeMap<Slot, Req>,
     filed: BTreeMap<Slot, (u64, Got)>,
     spent: std::collections::BTreeSet<Slot>,
-    /// Let go, and still running: its answer is not kept.
+    /// Released, and still running: the ledger keeps no answer for it.
     unwanted: std::collections::BTreeSet<Slot>,
-    /// Let go while in flight, and a query: for the loop to cancel.
+    /// Released while in flight, and a query: for the loop to cancel.
     cancel: Vec<Slot>,
     arrivals: u64,
 }
@@ -2080,7 +2137,7 @@ impl<Req, Got> Default for Cx<Req, Got> {
     }
 }
 impl<Req: Clone, Got> Cx<Req, Got> {
-    /// Start a request; its answer is filed under the handle's slot.
+    /// Start a request. The loop files its answer under the handle's slot.
     pub fn spawn<R: Into<Req> + Asked<Got>>(&mut self, r: R) -> Handle<R> {
         let slot = Slot(self.next);
         self.next += 1;
@@ -2091,10 +2148,11 @@ impl<Req: Clone, Got> Cx<Req, Got> {
         self.release();
         Handle(slot, PhantomData)
     }
-    /// Start what may start, resource by resource, in program order within each: `query` and
-    /// `commute` requests, up to the resource's next command; a command, once nothing asked
-    /// before it on its resource is still running or waiting; nothing on a resource while a
-    /// command runs on it. Other resources go on.
+    /// Start what may start, resource by resource, in program order within each resource.
+    /// A `query` or a `commute` request starts up to the resource's next command. A command
+    /// starts once nothing asked before it on its resource is still running or waiting.
+    /// Nothing on a resource starts while a command runs on that resource. Other resources
+    /// go on.
     fn release(&mut self) {
         let res_of = |s: &Slot, m: &BTreeMap<Slot, Res>| m.get(s).copied().unwrap_or(Res::WORLD);
         // Resources with something earlier still held; with a command earlier still held or
@@ -2161,10 +2219,10 @@ impl<Req: Clone, Got> Cx<Req, Got> {
             self.release();
         }
     }
-    /// Let a request go: no one will take its answer. A query is dropped (never sent, or
-    /// cancelled), so it no longer holds back a command. What changes the world still runs,
-    /// and still holds back the next command: program order is about the world, not about
-    /// who reads the answer.
+    /// Release a request: no one takes its answer any more. The loop drops a query, either
+    /// by never sending it or by cancelling it, so that query no longer holds back a
+    /// command. A request that changes the world still runs, and it still holds back the
+    /// next command. Program order is about the world, and not about who reads the answer.
     pub fn forsake(&mut self, slot: Slot) {
         if !self.spent.insert(slot) {
             return;
@@ -2227,8 +2285,8 @@ impl<Req: Clone, Got> Cx<Req, Got> {
     pub fn requests(&mut self) -> Vec<(Slot, Req, Kind)> {
         core::mem::take(&mut self.out)
     }
-    /// The instance has finished, and no one can take its answers: every open request is let
-    /// go ([`Cx::forsake`]).
+    /// The instance has finished, and no one can take its answers. The ledger releases every
+    /// open request ([`Cx::forsake`]).
     pub fn abandon(&mut self) {
         let open: Vec<Slot> = (0..self.next)
             .map(Slot)
@@ -2338,11 +2396,16 @@ pub mod __direct {
     }
 }
 
-/// Run a plan in direct style (its generated `direct`), against a bin: each wait pumps the
-/// bin until its answer is filed. Returns the answer and every request, in the order started.
-/// It numbers, starts, cancels and drains as [`Effects`] over [`Plans`] does, so on the same
-/// deterministic bin a plan's state machine and its direct form must agree: on the answer,
-/// and on every request the world sees. That is the macro's correctness, checked per plan.
+/// Run a plan in direct style, through its generated `direct`, against a runner. Each wait
+/// drives the runner until its answer is filed. Returns the answer, and every request in the
+/// order started.
+///
+/// This function numbers, starts, cancels and drains as [`Effects`] over [`Plans`] does. So
+/// on one deterministic runner a plan's state machine and its direct form must agree. They
+/// must agree on the answer, and on every request the world sees. Plainly, that agreement is
+/// what makes the macro correct, and a test checks it for each plan. Algebraically, `direct`
+/// is the term and the state machine is its compilation, which the Agda proves sound
+/// (`agda/Defun.agda`, `code-simulates`, `code-runs`).
 pub fn direct<B, Req: Clone, Got, Out>(
     mut bin: B,
     body: impl FnOnce(&mut Cx<Req, Got>, __direct::Pump<'_, Req, Got>) -> Out,
@@ -2416,10 +2479,10 @@ where
     (ended.into_values().next().and_then(Result::ok), asked)
 }
 
-/// The world a plan's shadow is type-checked in: the same names, and a [`Handle`] that is
-/// neither `Copy` nor `Clone`. So the compiler's move check on the plan as written is the
-/// analysis that says when a handle is dead: after `first!` takes it by value, no code can
-/// wait for it.
+/// The world the compiler checks a plan's second copy in. It holds the same names, and a
+/// [`Handle`] that is neither `Copy` nor `Clone`. So the compiler's move check on the plan
+/// as written is the analysis that says when a handle is dead. After `first!` takes a handle
+/// by value, no code can wait for it.
 #[doc(hidden)]
 pub mod __shadow {
     use super::{Asked, Either};
@@ -2504,12 +2567,17 @@ pub struct Stalled<P, Req> {
 
 type Instance<P> = (P, Cx<<P as Plan>::Req, <P as Plan>::Got>);
 /// Many instances of a plan, keyed, as one machine for the loop. When an instance finishes,
-/// what it asked and no one can take is orphaned. Its queries are dropped: never sent if not
-/// yet sent, cancelled at the bin if in flight. Its `commute` and command requests still run,
-/// in program order, even those still held behind a command; their answers are not given.
-/// A plan that has not finished lets go of what it can no longer wait for: the losers of a
-/// `first!` that took them by value ([`Racer`]). A plan that races (`first!`) needs the order
-/// the answers came in, which only a recorded run gives:
+/// the loop orphans what it asked and no one can take. The loop drops its queries: it never
+/// sends one it has not sent, and it cancels one in flight at the runner. Its `commute` and
+/// command requests still run, in program order, and so do those still held behind a
+/// command. The loop gives no one their answers.
+///
+/// A plan that has not finished releases what it can no longer wait for. The losers of a
+/// `first!` that took them by value are such requests ([`Racer`]).
+///
+/// A plan that races with `first!` needs the order the answers came in, and only a recorded
+/// run gives that order:
+///
 /// ```compile_fail,E0277
 /// use machines::push_based::Faucet;
 /// use machines::nonblocking::experimental::*;
@@ -2535,8 +2603,8 @@ type Instance<P> = (P, Cx<<P as Plan>::Req, <P as Plan>::Got>);
 /// }
 /// ```
 ///
-/// (A plan's module reads the items around it with `use super::*`, so `plan!` goes at module
-/// level, not inside a function.)
+/// A plan's module reads the items around it with `use super::*`. So `plan!` goes at module
+/// level, and not inside a function.
 pub struct Plans<K, P: Plan> {
     live: BTreeMap<K, Instance<P>>,
     /// Finished instances with requests still held behind a command.

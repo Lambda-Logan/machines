@@ -22,9 +22,14 @@ restarting it. A reader comparing the two crates can then see which came first.
 - The traits of the `machines` module are re-exported at the crate root, so
   application code writes `machines::Machine` rather than
   `machines::machines::Machine`. The structs stay in the module.
-- `mtd` does not re-export the derive macros. `machines-derive` depends on this
-  crate for `cata::{run, Recursor}`, so this crate cannot depend on it in turn.
-  Add `machines-derive` to your own manifest.
+- The derive macros are re-exported behind a new `derive` feature, so a reader
+  names one crate: `machines = { version = "0.4", features = ["derive"] }`.
+  Naming `machines-derive` directly still works.
+- `machines-derive` no longer depends on this crate. It classified a field's
+  type with `cata::Recursor`, which made the dependency run both ways and so
+  made the re-export above impossible; it now walks `syn::Type` by plain
+  recursion. The crate loses a demonstration that its own abstraction carries
+  real work, and a reader gains one dependency line.
 - `clippy.toml` moved from `ztd/clippy.toml` to the repository root, so
   `CLIPPY_CONF_DIR` is now `.`.
 - The published package no longer carries the proof corpus or the design and

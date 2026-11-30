@@ -197,6 +197,17 @@ pub mod sealing;
 pub mod slots;
 pub mod std_iters;
 
+/// The derive macros, behind the `derive` feature.
+///
+/// `#[derive(Recursive)]` and `#[recursive_family]` generate a tree's pattern functor and
+/// its fold driver, for [`cata`]. `#[derive(Wysiwyg)]` and `#[derive(Finite)]` generate the
+/// [`base::Wysiwyg`] and [`base::Finite`] impls, each checking every field.
+///
+/// The macros live in the `machines-derive` crate, because Rust requires a procedural macro
+/// to be its own crate. Naming that crate directly also works, and needs no feature.
+#[cfg(feature = "derive")]
+pub use machines_derive::{recursive_family, Finite, Recursive, Wysiwyg};
+
 /// The traits of [`machines`], at the crate root.
 ///
 /// A state and a machine are the two things application code writes, so their traits are

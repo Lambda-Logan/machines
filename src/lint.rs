@@ -10,12 +10,16 @@
 //! invocations, `macro_rules!` bodies, and the Rust examples of doc comments and Markdown
 //! files.
 //!
-//! The `machines-lint` binary runs this module. One path per crate goes on the command
-//! line:
+//! The `machines-lint` binary runs this module. Run it from the repository root, with one
+//! path or more on the command line:
 //!
 //! ```text
 //! cargo run --features lint --bin machines-lint -- <path>
 //! ```
+//!
+//! The binary reads the Rust and Markdown files under each path, and it defaults to the
+//! current directory. It fails on a loop that no marker allows. Its `--allowed` flag lists
+//! the loops that a marker does allow, with their reasons.
 //!
 //! ## What counts as a Rust example
 //!
@@ -40,7 +44,7 @@
 //!
 //! ## Limits
 //!
-//! Three kinds of loop stay hidden from the module. The first is a loop that a macro builds
+//! The module cannot see three kinds of loop. The first is a loop that a macro builds
 //! from pieces. The module reads a `macro_rules!` body as tokens, so it misses a `for`
 //! whose `in` arrives as an argument. The second is a loop in a proc-macro's output. The
 //! module reads the source and not the expansion. The third is a loop in a dependency.

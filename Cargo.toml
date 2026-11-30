@@ -29,9 +29,12 @@ std = []
 experimental = ["std", "dep:machines-plan"]
 # The loop finder, as the `machines-lint` binary.
 lint = ["std", "dep:syn", "dep:proc-macro2"]
+# Re-export the derive macros, so a reader names one crate.
+derive = ["dep:machines-derive"]
 
 [dependencies]
 machines-plan = { path = "plan", version = "0.4.0", optional = true }
+machines-derive = { path = "derive", version = "0.4.0", optional = true }
 # For the `machines-lint` binary only (feature `lint`).
 syn = { version = "2", default-features = false, features = ["full", "parsing", "visit", "printing"], optional = true }
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"], optional = true }
