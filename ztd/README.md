@@ -161,7 +161,7 @@ stopped vectorization in one port: 1.3x to 1.7x).
 | `ztd::sync::mpsc` | channels whose receiver is a stream |
 | `ztd::array::from_fn` | std's, taking `Fn` |
 | `ztd::iter` | the crate's iterator traits and combinators, with std's sources and adapter types |
-| `ztd::{execution, fold, machines, scan, slots, sealing, base, std_iters}` | contracts, folds, machines, positions |
+| `ztd::{base, cata, data, execution, fold, machines, push_based, scan, sealing, slots, std_iters}` | every module of the `machines` crate, at the same path |
 | `ztd::rewriting` | the rewriting playbook |
 | `ztd::prelude` | std's prelude (`Option`, `Some`, `Ok`, `String`, `Box`, ...) with the crate's `Iterator`, `IntoIterator`, `FromIterator`, `Vec`, `vec!`, `Sealed`; std's `Extend` refused |
 | everything else | std's, at the same path |

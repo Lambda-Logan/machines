@@ -17,7 +17,6 @@ exclude = [
     "src/nonblocking/experimental/docs/",
     "src/nonblocking/experimental/agda/",
     "agda/",
-    "ports/",
     "reports/",
     "*.log",
 ]

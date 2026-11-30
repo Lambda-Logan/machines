@@ -1,6 +1,7 @@
 //! The plan interface's own laws: independence, commands in order, the product of `each!`.
-// Written against std's iterators and collections, not the crate's: what these drive is the
-// experimental module, whose contracts are on the loop, not on the iterators.
+// This file uses std's iterators and collections, not the crate's.
+// The experimental module puts its contracts on the loop that runs the
+// requests, not on the iterators that feed it, so the iterators need none.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
 #[path = "../examples/experimental_plans.rs"]

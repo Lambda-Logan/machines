@@ -1,6 +1,7 @@
 //! Plans: straight-line code with waits, compiled to a state machine whose state is data.
-// Written against std's iterators and collections, not the crate's: what these drive is the
-// experimental module, whose contracts are on the loop, not on the iterators.
+// This file uses std's iterators and collections, not the crate's.
+// The experimental module puts its contracts on the loop that runs the
+// requests, not on the iterators that feed it, so the iterators need none.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![allow(dead_code)]
 use machines::nonblocking::experimental::*;

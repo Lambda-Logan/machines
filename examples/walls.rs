@@ -1,5 +1,20 @@
-//! The four unfixable walls, each demonstrated firing, with the lawful
-//! alternative beside it. Compile-error walls are probed separately.
+//! What `cata` cannot do, with the working alternative beside each case.
+//!
+//! This file runs four limits. Three of them no change to the crate can
+//! remove: the husk (limit 1), cycles and positivity (limit 3), and
+//! `Rebuild` over codata (limit 4). The fourth is a limit of the derive
+//! macro, and two attributes work around it.
+//!
+//! The numbering follows the limits as the reports name them, so limit 2
+//! is absent here. Limit 2 is a limit of the contract types, not of
+//! `cata`: a contract can state that an order is the same on every run,
+//! and it cannot state the order in which answers arrived. The racing
+//! tests under `--features experimental` cover that case.
+//!
+//! Limits that show up as compile errors are in the `compile_fail` blocks
+//! of the module documentation.
+//!
+//! Prerequisites: `calc2.rs`, and the `cata` module documentation.
 use machines::cata::{run, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
 use machines_derive::Recursive;
 use counters::{Relaxed, FORCED};

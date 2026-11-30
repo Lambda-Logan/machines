@@ -99,9 +99,9 @@ disallowed-methods = [
   { path = "core::iter::Sum::sum", reason = "the crate's `sum()`, or the machine `fold::sum()`" },
   { path = "core::iter::Product::product", reason = "the crate's `product()`, or the machine `fold::product()`" },
   # std's sources driven by a closure with state.
-  { path = "core::iter::from_fn", reason = "`iter::unfold(seed, step)`, whose claim is made in an `unsafe` block" },
-  { path = "core::iter::successors", reason = "`iter::unfold(seed, step)`, whose claim is made in an `unsafe` block" },
-  { path = "core::iter::repeat_with", reason = "`iter::forever(seed, step)`, whose claim is made in an `unsafe` block" },
+  { path = "core::iter::from_fn", reason = "`iter::unfold(seed, step, lawful_reasoning)`, whose third argument states why the claim holds" },
+  { path = "core::iter::successors", reason = "`iter::unfold(seed, step, lawful_reasoning)`, whose third argument states why the claim holds" },
+  { path = "core::iter::repeat_with", reason = "`iter::forever(seed, step, lawful_reasoning)`, whose third argument states why the claim holds" },
   { path = "core::iter::zip", reason = "`ztd::iter::zip`, the crate's" },
   # std's higher-order methods outside `Iterator` that take `FnMut`: loops by another name.
   { path = "core::array::from_fn", reason = "a closure called once per position, with state: `ztd::array::from_fn`, which takes `Fn`, or `slots::Slots::tabulate(n, f)`" },

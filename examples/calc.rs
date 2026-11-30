@@ -1,7 +1,13 @@
-//! The `cata` module's hello-world: evaluate (and pretty-print, and size)
-//! boxed arithmetic expressions.  Everything below the `====` line is what
-//! a consumer writes; a future `#[derive(Recursive)]` would delete the
-//! section marked BOILERPLATE.
+//! The first `cata` example: fold an arithmetic expression tree.
+//!
+//! It evaluates the tree, then prints it, then does both in one traversal.
+//!
+//! This file writes by hand what `#[derive(Recursive)]` generates. The
+//! section marked BOILERPLATE is the part the derive writes for you.
+//! Read `calc2.rs` for the same tree with the derive. Read this file only
+//! if you need a tree type the derive cannot handle.
+//!
+//! Prerequisites: none.
 
 use machines::cata::{at_any, pair, FoldAlg, Recursive};
 

@@ -1,5 +1,6 @@
-// Written against std's iterators and collections, not the crate's: what these drive is the
-// experimental module, whose contracts are on the loop, not on the iterators.
+// This file uses std's iterators and collections, not the crate's.
+// The experimental module puts its contracts on the loop that runs the
+// requests, not on the iterators that feed it, so the iterators need none.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
 use machines::execution::Strict;
@@ -141,7 +142,7 @@ fn real_threads_with_sleeps_give_the_same_journal() {
 #[test]
 fn a_cap_at_the_bin_does_not_change_the_answer() {
     // (A cache needs the kind of each request, which only a protocol gives: `Cached` over
-    // these bare `u32` requests does not compile. It is tested in `tests/plans.rs`.)
+    // these bare `u32` requests does not compile. It is tested in `tests/experimental_plans.rs`.)
     let want = journal(Inline::new(ECHO, Pick::Fifo), 1);
     (0..100).for_each(|seed| {
         let capped = Capped::new(Inline::new(ECHO, Pick::Seeded(seed)), 3);

@@ -1,8 +1,9 @@
 //! The range 1..=5, one request per number, each answer mapped: a pipeline, so no machine is
 //! needed. The requests run side by side on threads that sleep a random time; `map_async`
 //! gives the answers back in the order of the range.
-// Written against std's iterators and collections, not the crate's: what these drive is the
-// experimental module, whose contracts are on the loop, not on the iterators.
+// This file uses std's iterators and collections, not the crate's.
+// The experimental module puts its contracts on the loop that runs the
+// requests, not on the iterators that feed it, so the iterators need none.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 use machines::execution::{CanExitEarly, ConsistentOrder, EndsOrStalls, Provides, RepeatsMatter};
 use machines::iter::{declare, Iterator};

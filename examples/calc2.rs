@@ -1,6 +1,13 @@
-//! Borrowed-edition derive: the fold lends payloads (&'a P) — no Clone,
-//! no Comonoid, the tree survives, Pair works on NON-duplicable payloads,
-//! and custom pointer types are holes via a 15-line Holes impl.
+//! `#[derive(Recursive)]` generates a fold that borrows the tree.
+//!
+//! The fold lends each payload as `&'a P`, so a payload needs no `Clone`
+//! and no `Comonoid`. The tree is still usable after the fold. `Pair`
+//! therefore works on a payload that no code can duplicate.
+//!
+//! `deref_holes!` accepts your own pointer type as a child position. It
+//! needs one `Deref` impl and one macro call.
+//!
+//! Prerequisites: `calc.rs`.
 
 use machines::cata::FoldAlg;
 use machines::collections::Vec;

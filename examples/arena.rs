@@ -97,7 +97,8 @@ impl<'ar> Recursive for At<'ar> {
     }
 }
 
-/// the hand-written driver: ten lines, and the arena is just a parameter
+/// The hand-written driver. The arena is one of its parameters, so the
+/// driver reads each child through the arena instead of owning it.
 fn cata<'ar, A>(at: At<'ar>, alg: &A) -> A::Out
 where
     A: FoldAlg<At<'ar>, ()>,
