@@ -1,4 +1,15 @@
 //! Plans: straight-line code with waits, compiled to a state machine whose state is data.
+//!
+//! It runs two plans. `price_order` asks for every price at once, because no line reads
+//! another line's answer. `chained` asks for the second price with the first answer, so the
+//! two requests run in sequence. The file then prints `price_order`'s steps as a graph.
+//!
+//! A plan compiles to a Mealy machine: the machine takes one answer, changes its state, and
+//! gives the next requests. A fold is a machine of the same kind (`Machine.machine≡fold`),
+//! so a plan's state is data, and `experimental_show_state.rs` prints it.
+//!
+//! Prerequisites: `experimental_fetch.rs`, and the `nonblocking::experimental` module
+//! documentation.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.

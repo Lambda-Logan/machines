@@ -1,46 +1,69 @@
 //! # Effects: concurrent in the world, ordered at the fold
 //!
-//! Experimental, behind the `experimental` feature (std, the `machines-plan` proc macro,
-//! Rust 1.88). Its design, with what each law's witness is, is `docs/DESIGN.md` in this
-//! module's directory; the Agda is `agda/` there (`agda/check.sh`); `docs/AGDA.md`,
-//! `docs/PRIOR-WORK.md` and `docs/MVC.md` are the proofs' report, the prior work, and what
-//! `mvc` taught it. The tests are `tests/experimental_*.rs`, the examples
+//! This module is experimental. The crate's version guarantee does not cover it, and any
+//! name in it can change in any release. It sits behind the `experimental` feature, which
+//! needs `std`, the `machines-plan` proc macro and Rust 1.88. Read it as a design under
+//! test, and not as a stable interface.
+//!
+//! The module does three things.
+//!
+//! * It runs an app's effects side by side in the world, and gives each answer to the fold
+//!   that asked for it in the order that fold needs.
+//! * It states every effect of an app in one line, so the compiler ties each request to the
+//!   type of its answer.
+//! * It compiles straight-line code with waits into a state machine whose state is plain
+//!   data, which a reader can print, keep and resume.
+//!
+//! `docs/DESIGN.md` in this module's directory holds the design, and names the witness of
+//! each law. The Agda is `agda/` there, and `agda/check.sh` checks it. Three more documents
+//! sit beside the design: `docs/AGDA.md` reports on the proofs, `docs/PRIOR-WORK.md` covers
+//! the prior work, and `docs/MVC.md` records what Gabriella Gonzalez's `mvc` library taught
+//! this module. The tests are `tests/experimental_*.rs`, and the examples are
 //! `examples/experimental_*.rs`.
 //!
 //! Five small pieces. Each is one idea.
 //!
 //! 1. **A protocol** ([`protocol!`]): every effect of an app is one line. The line gives a
 //!    variant of the request enum, the same variant of the answer enum, and one typed method
-//!    of the app's `World` trait. A world cannot answer with the wrong variant, and a mock
-//!    is one more `impl World`.
-//! 2. **A bin** ([`SinBin`]`<(Seq, Req), (Seq, Got)>`, in [`sin_bin`]): where a world runs. [`inline`] runs it on
-//!    this thread in an arrival order chosen by a seed (tests); [`threads`] on real threads.
-//!    A bin gives each answer back with the number its request came with, and reads nothing
-//!    into the number: it is the asking machine's, and two machines may use the same one.
-//! 3. **[`Ordered`]** (the in-order adapter), at the machine: the logic's requests are numbered as it asks; answers
-//!    arrive in any order, any number of times, and are given to the logic once each, in the
-//!    order it asked. So logic that needs order is a machine that needs nothing of arrival
-//!    order: this adapter turns the one need into the other. Its window bounds what is asked
-//!    and not yet given back. [`Raced`] is its counterpart for logic that needs no order:
-//!    no buffer, no waiting behind a slow answer.
-//! 4. **Tuners**, at the bin: [`Capped`], [`Cached`]. Nothing to do with the logic's laws.
+//!    of the app's `World` trait. A world is one `impl World`: it answers every request of
+//!    the protocol, and it cannot answer with the wrong variant. A mock world is one more
+//!    `impl World`.
+//! 2. **A runner** ([`SinBin`]`<(Seq, Req), (Seq, Got)>`, in [`sin_bin`]): where a world
+//!    runs. [`inline`] runs it on this thread, in an arrival order a seed chooses, which
+//!    suits a test. [`threads`] runs it on real threads. A runner gives each answer back
+//!    with the number its request came with, and reads nothing into that number. The number
+//!    is the asking machine's own, and two machines may use the same one.
+//! 3. **[`Ordered`]** (the in-order adapter), at the machine: the logic's requests carry the
+//!    numbers it asked under. Answers arrive in any order, any number of times, and the
+//!    adapter gives each to the logic once, in the order the logic asked. Plainly, logic
+//!    that needs order becomes a machine that needs nothing of arrival order. Algebraically,
+//!    the adapter is the adjoint that turns the one need into the other
+//!    (`agda/Ordered.agda`, `ordered-adjoint`). Its window bounds what is asked and not yet
+//!    given back. [`Raced`] is its counterpart for logic that needs no order, with no buffer
+//!    and no waiting behind a slow answer.
+//! 4. **Tuners**, at the runner: [`Capped`] and [`Cached`]. A tuner changes how many
+//!    requests run at once, or how many reach the world. It changes nothing the logic's laws
+//!    say (`agda/Tuners.agda`).
 //! 5. **A wiring** ([`Wiring`], [`Port`]): several machines as one app. The router is one
-//!    total `match` on the answer enum; each arm unwraps and gives to a port.
+//!    total `match` on the answer enum, and each arm unwraps an answer and gives it to a
+//!    port.
 //!
 //! [`Effects`] is the loop: start what was asked, give back what arrived, until nothing is
 //! outstanding. [`map_async`] is the same reorder buffer for a pipeline with no feedback.
 //!
-//! Each protocol line has a [`Kind`]: `query` (reads), `commute` (changes the world, in any
-//! order), `command` (changes it in order: a barrier). The kind decides three things: what
-//! runs side by side (everything but a command); what may be cached (a query, between
-//! commands); and what may be cancelled (a query whose answer no one can take). The kinds
-//! are claims the compiler does not check: test a protocol under a bin that reverses.
+//! Each protocol line has a [`Kind`]. A `query` reads the world. A `commute` changes the
+//! world in any order. A `command` changes it in order, as a barrier. The kind decides three
+//! things: what runs side by side (everything but a command); what may be cached (a query,
+//! between commands); and what may be cancelled (a query whose answer no one can take). The
+//! kinds are claims the compiler does not check. Test a protocol under a runner that
+//! reverses the arrival order.
 //!
-//! Which answer came first is not something the crate's contracts can say (they speak of
-//! order and repeats of a fold's input, and arrival order is neither). So it rides on the
-//! loop: [`Effects`] runs only logic marked blind to it ([`OrderBlind`]); logic that races
-//! ([`Racing`], a plan with `first!`) runs only [`Recorded`], which keeps a [`Log`] that
-//! [`replay`] checks request by request.
+//! Which answer came first is not something the crate's contracts can say. A contract speaks
+//! of the order and the repeats of a fold's input, and arrival order is neither of those.
+//! So the loop carries that need instead. [`Effects`] runs only logic marked blind to
+//! arrival order ([`OrderBlind`]). Logic that races ([`Racing`], or a plan with `first!`)
+//! runs only under [`Recorded`], which keeps a [`Log`] that [`replay`] checks request by
+//! request.
 //!
 //! Logic that needs order is refused unless it is put in order:
 //! ```compile_fail,E0277

@@ -1,4 +1,4 @@
-//! # `iter` — iterators that say what they promise
+//! # `iter` — iterators that declare what they provide
 //!
 //! ```
 //! use machines::{collections::Vec, fold::Sum, prelude::*, vec};
@@ -7,102 +7,97 @@
 //! assert_eq!(evens.into_iter().fold(Sum(0)), Sum(6));
 //! ```
 //!
-//! * **Get a stream**: a collection, a `str` piece, a range, an `Option` (contracts
-//!   given); a std iterator with [`from_std`] (the contract of its type), another crate's
+//! * **Get a stream**: a collection, a `str` piece, a range, an `Option` (each declares its
+//!   contract); a std iterator with [`from_std`] (the contract of its type), another crate's
 //!   with [`from_unseen`] (none), or [`declare`] (your claim, with its `lawful_reasoning`).
 //! * **Shape it**: `map`, `filter`, `take`, `zip`, `flat_map`, `through(machine)`.
 //! * **Answer**: `fold(state)`, `collect`, `sum`, `count`, `max`, `first`, `find`, `any`.
-//!   Each answer method says what it needs of the stream.
+//!   Each answer method declares what it requires of the stream.
 //! * **Not here**: `next` (sealed: [`crate::sealing`]), `for_each` and the other loops by
 //!   another name.
 //!
 //! ## Details
-//! An [`Iterator`] gives items, and its `Contract` ([`crate::execution`]) says what it
-//! promises about them: whether an item may arrive twice, whether the order is the same
-//! on every run, whether it ends, and whether a reader may stop early. A consumer states
-//! what it needs, and the compiler checks one against the other. That shared contract is
-//! what a `for` loop over a std iterator lacks, and why application code drives machines
-//! instead of writing loops.
+//! An [`Iterator`] gives items, and its `Contract` ([`crate::execution`]) answers four
+//! questions about them. Does every item arrive once? Is the order the same on every run?
+//! Does the stream end? Is a prefix a valid answer? A consumer declares what it requires, and
+//! the compiler checks one against the other. That shared contract is what a `for` loop over
+//! a std iterator lacks. It is also why application code drives machines instead of writing
+//! loops.
 //!
 //! Std iterators come in through [`from_std`], which gives each the contract true of its type
-//! ([`crate::std_iters::StdContract`]); another crate's through [`from_unseen`], which
-//! promises nothing but that it ends or stalls and may be dropped early. Every function that gives one a stronger contract ([`declare`],
-//! [`unfold`], [`unfold_ending`], [`forever`]) is a claim: it states the contract in full
-//! and takes a `lawful_reasoning` string saying why it holds. Nothing checks the claim;
-//! the string makes it findable and says what to test.
+//! ([`crate::std_iters::StdContract`]). Another crate's iterator comes in through
+//! [`from_unseen`], which declares only that the stream ends or stalls and that a reader may
+//! drop it early. Every function that gives a stream a stronger contract is a claim
+//! ([`declare`], [`unfold`], [`unfold_ending`], [`forever`]). A claim states the contract in
+//! full, and it takes a `lawful_reasoning` string that states why the contract holds. Nothing
+//! checks a claim: the string makes it findable, and it states what to test.
 //!
-//! Implementing [`Iterator`] for a type of your own states its `Contract`. That is a law,
-//! as with `Ord`: the compiler does not check it, and a false one is a logic error. A stream
-//! that is not stored and that also implements std's `DoubleEndedIterator` promises, by the
-//! same law, that reading it from its far end (`rev`) is a reading of the same value with the
-//! same contract: its items once, in the reverse of a consistent order, ending when it does,
-//! and a part of the reversal is as much an answer as a part read from the front. std's
-//! value types keep it ([`crate::std_iters`]). A stored stream keeps it by what its exit policy
-//! means ([`crate::execution`]); a `declare`d iterator, by its caller's claim (`declare`'s
-//! Safety). One that is also `Clone` promises that a clone is another reading from where the
-//! stream stands, with the same contract ([`Iterator::cycle`]).
+//! Implementing [`Iterator`] for a type of your own declares its `Contract`. That is a law,
+//! as it is with `Ord`: the compiler does not check it, and a false one is a logic error.
+//! A stream may also implement std's `DoubleEndedIterator`, and not be stored. The same law
+//! then covers reading it from its far end (`rev`). Such a reading is a reading of the same
+//! value, with the same contract: its items once, in the reverse of a consistent order, and
+//! ending when the stream ends. A part of the reversal is as much an answer as a part read
+//! from the front.
 //!
-//! std's iterators over values (`str::split`, ranges, `Option`, `path::Components`, ...)
-//! and std's adapters over them are iterators of this crate too, each with the strongest
-//! contract true of it: [`crate::std_iters`] lists them and argues each. Their own methods
-//! share names with std's `Iterator`, which std's prelude keeps in scope, so on them a method
-//! call is ambiguous unless the module replaces std's prelude (`#![no_implicit_prelude]` with
-//! `machines::mtd::prelude`); passing one where an [`IntoIterator`] is taken (`fold_wrapped`, `chain`, `zip`,
-//! `flat_map`) works anywhere. The collections of [`crate::collections`] are sources too.
+//! std's value types keep that law ([`crate::std_iters`]). A stored stream keeps it by what
+//! its exit policy means ([`crate::execution`]), and a `declare`d iterator keeps it by its
+//! caller's claim (`declare`'s Safety). A stream that is also `Clone` declares that a clone
+//! is another reading from where the stream stands, with the same contract
+//! ([`Iterator::cycle`]).
+//!
+//! std's iterators over values (`str::split`, ranges, `Option`, `path::Components`, ...) and
+//! std's adapters over them are iterators of this crate too, each with the strongest contract
+//! true of it. [`crate::std_iters`] lists them and argues each one. Their own methods share
+//! names with std's `Iterator`, which std's prelude keeps in scope. So on one of them a
+//! method call is ambiguous, unless the module replaces std's prelude
+//! (`#![no_implicit_prelude]` with `machines::mtd::prelude`). Passing one where an
+//! [`IntoIterator`] is taken works anywhere (`fold_wrapped`, `chain`, `zip`, `flat_map`). The
+//! collections of [`crate::collections`] are sources too.
 //!
 //! A stream's methods are its steps (`map`, `filter`, `enumerate`, `take`, `zip`, ...) and
 //! the reads that stop at an item (`first`, `find`, `position`, `nth`, `any`, `all`). Where
-//! one has std's name, it has std's meaning, and it states what that meaning needs: `first`
-//! needs an order, `position` that and no retries, and both that the stream may be stopped.
-//! A fold reads every item for one answer at the end. [`Iterator::fold`] is std's, with a
-//! state as the starting value: the stream acts on the state, which says what it needs
-//! ([`crate::machines::MutatedBy`]); `items.fold(&mut held)` folds in place.
+//! one has std's name, it has std's meaning, and it declares what that meaning requires.
+//! `first` requires an order. `position` requires an order and no retries. Both require that
+//! the stream may be stopped.
+//!
+//! A fold reads every item for one answer at the end. [`Iterator::fold`] is std's fold, with
+//! a state as the starting value. The stream acts on the state, and the state declares what
+//! it requires ([`crate::machines::MutatedBy`]). `items.fold(&mut held)` folds in place.
 //! [`Iterator::fold_with_default`] is the fold of a semigroup, whose default is the answer
 //! for no items only. A fold with an answer of its own is a machine
-//! ([`crate::machines::Machine`], run by `fold_wrapped` or `fold`): [`crate::fold`] has the totals,
-//! the extremes and the count, and a machine composes with others where a method cannot
-//! (`Pair(count(), sum())` reads the stream once). std's methods are here too, each with the
-//! need its answer has: `count` and `sum` need each item once, in any order; `max` needs
-//! nothing; `last`, `take_while` and `max_by_key` need an order. Every closure a method
-//! takes is `Fn`, so it cannot keep state of its own. std's `fold(init, f)` and `try_fold`
-//! are the exceptions: here they fold into a state (`items.fold(state)`), and a step with
-//! memory is [`crate::machines::Mealy`]. std's loops by another name are not here:
-//! `for_each`, `try_for_each`, `reduce` and `scan` put the work in a closure with no stated
-//! law, and `max_by`, `min_by`, `is_sorted_by` and `rposition` take a comparator or count
-//! from the far end with no law either. Fold into a state, run a machine, or give a key
-//! (`max_by_key`); mtd's clippy settings refuse std's forms. [`Iterator::next`] is sealed
-//! ([`crate::sealing`]): items are read by the methods, which say what they need.
-//! ```
-//! use machines::{execution::*, iter::{declare, Iterator}};
-//! let readings = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading each");
-//! assert_eq!(readings().count(), 3);
-//! assert_eq!(readings().sum::<u64>(), 8);
-//! assert_eq!(readings().max(), Some(4));
-//! ```
-//! ```compile_fail
-//! use machines::{execution::*, iter::{declare, Iterator}};
-//! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "one reading each");
-//! // error: this stream has no order that is the same on every run (the last of a bag)
-//! let n = readings.last();
-//! ```
-//! ```compile_fail
-//! use machines::{execution::*, iter::{declare, Iterator}};
-//! let ids = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([7u32, 7, 9], "DB rows");
-//! // error: items of this stream may arrive more than once (a count of a set's rows)
-//! let n = ids.count();
-//! ```
+//! ([`crate::machines::Machine`], run by `fold_wrapped` or `fold`). [`crate::fold`] has the
+//! totals, the extremes and the count, and a machine composes with others where a method
+//! cannot (`Pair(count(), sum())` reads the stream once).
+//!
+//! std's methods are here too, each with the requirement its answer has: `count` and `sum`
+//! require each item once, in any order; `max` requires nothing; `last`, `take_while` and
+//! `max_by_key` require an order. Every closure a method takes is `Fn`, so it cannot keep
+//! state of its own. std's `fold(init, f)` and `try_fold` are the exceptions: here they fold
+//! into a state (`items.fold(state)`), and a step with memory is [`crate::machines::Mealy`].
+//!
+//! std's loops by another name are not here. `for_each`, `try_for_each`, `reduce` and `scan`
+//! put the work in a closure with no stated law. `max_by`, `min_by`, `is_sorted_by` and
+//! `rposition` take a comparator, or count from the far end, with no law either. Fold into a
+//! state, run a machine, or give a key (`max_by_key`); mtd's clippy settings refuse std's
+//! forms. [`Iterator::next`] is sealed ([`crate::sealing`]): the methods read the items, and
+//! each one declares what it requires. Where the compiler rejects such a pair, the refusal
+//! names the clause that failed.
+//! [`crate::execution`](crate::execution#a-refusal-and-the-three-ways-to-fix-it) walks
+//! through one refusal and the three ways to fix it.
 //!
 //! [`Iterator::collect`] builds a [`FromIterator`] as std's does: a map keeps the last value
-//! for a key, `Option` stops at the first `None`. It is the fold from the unit of the state
-//! std means (`FromIterator::Builder`), which may differ from the type's own state: a map of
-//! totals merges what it eats (the crate's meaning, `items.fold(map)`), where `collect`
-//! keeps the last value.
+//! for a key, and `Option` stops at the first `None`. It is the fold from the unit of the
+//! state std means (`FromIterator::Builder`), which may differ from the type's own state: a
+//! map of totals merges what it takes (the crate's meaning, `items.fold(map)`), where
+//! `collect` keeps the last value.
 //!
-//! Closures passed to an iterator or machine are assumed not to make results depend on
-//! the arrival order: where calls may come in any order, a closure's result depends only
-//! on its argument. Machines take `Fn`, so a closure cannot keep state of its own between
-//! calls; state lives in the machine's `State`. Trait impls the crate calls (`Ord`,
-//! `StableOrd`, `Eq`, `Hash`, `Plus`) are assumed lawful in the same way.
+//! The crate assumes one thing of every closure an iterator or a machine takes. The closure
+//! does not make an answer depend on the arrival order. Where calls may come in any order, a
+//! closure's answer depends only on its argument. Machines take `Fn`, so a closure cannot
+//! keep state of its own between calls; state lives in the machine's `State`. The crate
+//! assumes the same of the trait impls it calls (`Ord`, `StableOrd`, `Eq`, `Hash`, `Plus`):
+//! each one is lawful.
 
 #[cfg(feature = "std")]
 use crate::base::Comonoid;
@@ -129,9 +124,9 @@ use core::ops::ControlFlow::{self, Break, Continue};
 
 /// Gives items, one at a time, on request. `Item` and `Contract` (what it provides) are those
 /// of the [`Faucet`] every iterator is: an iterator pushes its items into a sink by reading
-/// them (`push_based::pull`). Implementing it is two impls, the faucet's by
-/// [`crate::faucet_by_pull`] and this one. `next` is sealed: an impl is given a [`Sealed`],
-/// and an adapter passes its own on to the stream it reads.
+/// them (`push_based::pull`). Implementing it takes two impls: the [`Faucet`] impl, written
+/// by [`crate::faucet_by_pull`], and this one. `next` is sealed: an impl receives a
+/// [`Sealed`], and an adapter passes its own on to the stream it reads.
 /// ```
 /// use machines::{execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
 /// struct Countdown(u32);
@@ -151,9 +146,9 @@ use core::ops::ControlFlow::{self, Break, Continue};
 ///     }
 /// }
 /// ```
-/// Outside an impl, `next` cannot be called: "the next item" of a stream with no order is
-/// the arrival order, which the contract does not state. Read with the methods, which say
-/// what they need (`first`, `peekable`, a fold).
+/// Outside an impl, nothing can call `next`. "The next item" of a stream with no order names
+/// the arrival order, which the contract does not state. Read with the methods, which declare
+/// what they require (`first`, `peekable`, a fold).
 /// ```compile_fail
 /// use machines::{execution::*, iter::{declare, Iterator}};
 /// let mut bag = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "a bag");
@@ -173,8 +168,8 @@ pub trait Iterator: Faucet {
         Through::new(self, m)
     }
 
-    /// The first item. After `filter` this is a search. It needs a consistent order; a
-    /// later repeat cannot matter[^p1]. It stops reading after one item.
+    /// The first item. After `filter` this is a search. It requires a consistent order, and
+    /// a later repeat cannot matter[^p1]. It stops reading after one item.
     ///
     /// [^p1]: Proved in `agda/`: `Summaries.first-ignores-late`.
     fn first(mut self) -> Option<Self::Item>
@@ -266,9 +261,9 @@ pub trait Iterator: Faucet {
     }
     /// The first `n` items; it never reads item n + 1. It ends whenever its input ends or
     /// keeps producing ([`crate::machines::Takes`]), and it stops reading early, so its input must allow that.
-    /// A count of arrivals needs each item once. In no order, the first `n` arrivals are a part
-    /// an arrival chose ([`SoFar`]): a reader that may stop early reads it, one that needs the
-    /// whole refuses it.
+    /// A count of arrivals requires each item once. In no order, the first `n` arrivals are a
+    /// part an arrival chose ([`SoFar`]). A reader that may stop early reads that part, and
+    /// one that requires the whole refuses it.
     /// ```
     /// use machines::{collections::HashSet, prelude::*};
     /// let ids = HashSet::from([3u32, 8, 12]);
@@ -297,9 +292,9 @@ pub trait Iterator: Faucet {
     {
         Chain(Some(self), b.into_iter())
     }
-    /// Pairs by position. A repeat or a reordering on either side would change every later
-    /// pair, so both sides must have no retries and a consistent order; the longer side is
-    /// not read to its end, so both must allow stopping early:
+    /// Pairs by position. A repeat or a reordering on either side changes every later pair,
+    /// so both sides must have no retries and a consistent order. Nothing reads the longer
+    /// side to its end, so both sides must allow stopping early:
     /// ```compile_fail
     /// use machines::iter::{from_std, Iterator};
     /// from_std([1, 2]).zip(from_std(['a', 'b']));
@@ -312,8 +307,8 @@ pub trait Iterator: Faucet {
     {
         Zip(self, b.into_iter())
     }
-    /// All items of both, each with its side, interleaved in a way that is not promised.
-    /// To choose the interleaving, use a [`Tee`] (`through_tee`).
+    /// All items of both, each with its side, interleaved in a way the contract does not
+    /// state. To choose the interleaving, use a [`Tee`] (`through_tee`).
     fn merge<B: IntoIterator<Item = Self::Item>>(self, b: B) -> Merge<Self, B::IntoIter>
     where
         Self: Sized,
@@ -325,7 +320,7 @@ pub trait Iterator: Faucet {
     /// either side may still be arriving; its memory only grows. A pair carries the key of
     /// its later half, so keys must be [`StableOrd`]. A value is copied into every pair it
     /// joins, so values are [`Wysiwyg`]: what one pair's reader does cannot reach another.
-    /// It needs nothing of order or retries: a retried row only repeats its pairs, so the
+    /// It requires nothing of order or retries: a retried row only repeats its pairs, so the
     /// pairs may repeat when either side may ([`Joined`]). The join of two sets is a set:
     /// ```
     /// use machines::{execution::*, iter::declare, prelude::*};
@@ -387,7 +382,7 @@ pub trait Iterator: Faucet {
         }
     }
     /// Two sorted iterators into one sorted iterator; at a tie, the left item first. The
-    /// order is promised, so the result is consistent when both inputs are.
+    /// order is part of the contract, so the result is consistent when both inputs are.
     fn merge_sorted<B: IntoIterator<Item = Self::Item>>(
         self,
         b: B,
@@ -446,7 +441,7 @@ pub trait Iterator: Faucet {
     {
         OnlySome(Through::new(self, Map(f)))
     }
-    /// Every item after the first `n`. A position needs no retries and a consistent order.
+    /// Every item after the first `n`. A position requires no retries and a consistent order.
     /// What is left is a part of the stream, so a part must be an answer (`CanExitEarly`), as
     /// for `take`: a part read from the back is as much an answer as one read from the front.
     /// ```
@@ -474,15 +469,10 @@ pub trait Iterator: Faucet {
     /// let tens: Vec<u32> = vec![1u32, 2, 3, 4, 5].into_iter().map(|x| x * 10).step_by(2).collect();
     /// assert_eq!(tens, vec![10, 30, 50]);
     /// ```
-    /// A position means something only in an order, and a retry would shift the stride, so
-    /// it needs each item once, in order, and that a part is an answer, as `skip` does. The
-    /// output keeps the input's contract. A set's members have no positions:
-    /// ```compile_fail
-    /// use machines::{collections::HashSet, prelude::*};
-    /// let ids = HashSet::from([1u32, 2, 3, 4]);
-    /// // error: this stream has no order that is the same on every run
-    /// let _ = ids.into_iter().step_by(2);
-    /// ```
+    /// A position means something only in an order, and a retry shifts the stride. So it
+    /// requires each item once, in order, and that a part is an answer, as `skip` does. The
+    /// output keeps the input's contract. A set's members have no positions, and
+    /// [`ConsistentOrder`] shows that refusal.
     /// ```compile_fail,E0277
     /// use machines::{execution::*, iter::declare, prelude::*};
     /// type Estimates = Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, MustFinish>;
@@ -536,7 +526,7 @@ pub trait Iterator: Faucet {
     /// A clone is another reading of the stream from where it stands: by a law of
     /// implementing [`Iterator`] for a type that is also `Clone`, it gives the same items with
     /// the same contract. The crate's adapters and std's value types keep it. So each pass
-    /// gives what the input promises, and a pass joined to a pass keeps it: the output keeps
+    /// gives what the input declares, and a pass joined to a pass keeps it: the output keeps
     /// every clause but finiteness, which becomes `lattice::Cycling`'s image (an empty stream still
     /// ends, any other never does). It asks nothing of the contract. Each item is a copy for
     /// another pass, so the items must be [`Wysiwyg`], as for `vec![x; n]`. A stream that
@@ -557,8 +547,8 @@ pub trait Iterator: Faucet {
             it: self,
         }
     }
-    /// The number of items: [`crate::fold::count`]. A retry would be counted twice, so it
-    /// needs each item once; any order.
+    /// The number of items: [`crate::fold::count`]. It counts a retry twice, so it requires
+    /// each item once, in any order.
     fn count(mut self) -> usize
     where
         Self: Sized,
@@ -572,9 +562,9 @@ pub trait Iterator: Faucet {
         n
     }
     /// The total, in any order: [`crate::fold::sum`]. It adds with [`crate::fold::Plus`]
-    /// (saturating, checked or wrapping, as the type says; not floats), so it is the same in
-    /// every order, unlike std's, which panics on overflow in debug builds. It needs each item
-    /// once. `S` may be wider than the items (`u64` from `u32`).
+    /// (saturating, checked or wrapping, as the type states; not floats), so it is the same
+    /// in every order. std's `sum` panics on overflow in debug builds, and this one does not.
+    /// It requires each item once. `S` may be wider than the items (`u64` from `u32`).
     fn sum<S: crate::fold::Plus + MadeFrom<Self::Item>>(mut self) -> S
     where
         Self: Sized,
@@ -588,7 +578,7 @@ pub trait Iterator: Faucet {
         total
     }
     /// The product, in any order: [`crate::fold::product`], with [`crate::fold::Times`]. It
-    /// needs each item once.
+    /// requires each item once.
     fn product<S: crate::fold::Times + MadeFrom<Self::Item>>(mut self) -> S
     where
         Self: Sized,
@@ -638,8 +628,8 @@ pub trait Iterator: Faucet {
         });
         best
     }
-    /// The last item: [`crate::fold::last`]. It needs an order; a repeat in place changes
-    /// nothing.
+    /// The last item: [`crate::fold::last`]. It requires an order, and a repeat in place
+    /// changes nothing.
     fn last(mut self) -> Option<Self::Item>
     where
         Self: Sized,
@@ -687,7 +677,7 @@ pub trait Iterator: Faucet {
         });
         found
     }
-    /// The position of the first item `f` says yes to. A position needs no retries and a
+    /// The position of the first item `f` says yes to. A position requires no retries and a
     /// consistent order, and it stops there.
     fn position<F: Fn(Self::Item) -> bool>(mut self, f: F) -> Option<usize>
     where
@@ -719,9 +709,10 @@ pub trait Iterator: Faucet {
             }
         })
     }
-    /// std's `fold`, with a state as the starting value: every item eaten in turn, and the
-    /// state given back. A state says how it eats an item and what that needs of the stream
-    /// ([`MutatedBy`]); the stream must provide it, and must end.
+    /// std's `fold`, with a state as the starting value: the state takes every item in turn,
+    /// and the method gives the state back. A state declares how it takes an item, and what
+    /// that requires of the stream ([`MutatedBy`]). The stream must provide that, and it must
+    /// end.
     /// ```
     /// use machines::{fold::{Max, Sum}, prelude::*, vec};
     /// assert_eq!(vec![3u32, 1, 4].into_iter().fold(Sum(0)), Sum(8));
@@ -736,9 +727,10 @@ pub trait Iterator: Faucet {
     /// **The law.** `b.fold(a.fold(s))` is `a.chain(b).fold(s)`, and folding nothing changes
     /// nothing (`Action.feed-++`): the stream acts on the state, and the step determines the
     /// action[^p1]. Each call checks its own stream; the state carries no
-    /// record of what it ate, and loses nothing by it: a need met by each of two streams is met
-    /// by their [`Chained`] contract (which gives no behaviour neither gives; the converse holds
-    /// in every clause but finiteness[^p2]), and [`Plain`] is its unit[^p3].
+    /// record of what it took, and loses nothing by it: a requirement met by each of two
+    /// streams is met by their [`Chained`] contract, which gives no behaviour that neither of
+    /// them gives. The converse holds in every clause but finiteness[^p2], and [`Plain`] is
+    /// the unit of chaining[^p3].
     ///
     /// What no type catches, and is the caller's, as it already is for `chain`:
     /// * **the same item on both sides of a boundary.** Two segments that each list their
@@ -747,23 +739,25 @@ pub trait Iterator: Faucet {
     ///   drawn from it.
     /// * **the order of calls made by hand.** `&mut` gives one call after another and
     ///   nothing more: a lock hands it out in race order, and a borrowed segment can be
-    ///   delivered twice. Segments that are the items of a stream are folded as one stream
-    ///   (`batches.flat_map(|b| b).fold(state)`), and then their order and retries are
+    ///   delivered twice. Fold segments that are the items of a stream as one stream
+    ///   (`batches.flat_map(|b| b).fold(state)`), and their order and retries are then
     ///   ordinary contract checks ([`Flattened`]); `machines::Endo` over a stream of updates
     ///   is the same fold seen as updates[^p4].
     ///
     /// A fold is the state's algebra, then a reader to the end ([`Ends`]). A state never
     /// stops, so what it yields ends as its input does (`machines::Folds`), and the input
-    /// meets both needs: the state's and `Ends`. A stream that never ends is not folded (a
-    /// fold that stops is a machine: `machines::Machine::fold_wrapped`), and a state that
-    /// needs an order is not fed what arrived in none:
+    /// meets both requirements: the state's and `Ends`. A stream that never ends is not
+    /// folded, because a fold that stops is a machine
+    /// (`machines::Machine::fold_wrapped`). A state that requires an order is not fed what
+    /// arrived in none:
     /// ```compile_fail
     /// use machines::{fold::Last, iter::from_std, prelude::*};
     /// let _ = from_std([1u32, 2]).fold(Last(0));
     /// ```
     ///
     /// [^p1]: Proved in `agda/`: `Action.feed-unique`.
-    /// [^p2]: Proved in `agda/`: `Meet.chained-is-meet`.
+    /// [^p2]: Proved in `agda/`: `Meet.each⇒chained-meets`, and `Meet.chained-meets⇒each`
+    /// for the converse.
     /// [^p3]: Proved in `agda/`: `Meet.plain-is-unit`.
     /// [^p4]: Proved in `agda/`: `Cayley.endo-hom`.
     fn fold<S: InfalliblyMutatedBy<Self::Item>>(mut self, mut start: S) -> S
@@ -778,7 +772,7 @@ pub trait Iterator: Faucet {
         start
     }
     /// The fold from a seed: every item read into it, and the answer given back. The seed's
-    /// type is the algebra ([`crate::machines::Algebra`]): a state eats each item and is the
+    /// type is the algebra ([`crate::machines::Algebra`]): a state takes each item and is the
     /// answer (`Max(v)`, `Last(0)`, a map of summaries, `&mut held` to go on from a state the
     /// caller keeps); a machine with an answer for no items gives its footnote (`count()`,
     /// `Pair(count(), sum())`). Haskell: `foldl'` from the seed; for a machine, `L.fold`.
@@ -797,9 +791,10 @@ pub trait Iterator: Faucet {
     /// **The law.** `b.fold_from(a.fold_from(s))` is `a.chain(b).fold_from(s)`, and folding
     /// nothing changes nothing (`Action.feed-++`): the stream acts on the state, and the step
     /// determines the action[^p1]. Each call checks its own stream; the state carries no
-    /// record of what it ate, and loses nothing by it: a need met by each of two streams is met
-    /// by their [`Chained`] contract (which gives no behaviour neither gives; the converse holds
-    /// in every clause but finiteness[^p2]), and [`Plain`] is its unit[^p3].
+    /// record of what it took, and loses nothing by it: a requirement met by each of two
+    /// streams is met by their [`Chained`] contract, which gives no behaviour that neither of
+    /// them gives. The converse holds in every clause but finiteness[^p2], and [`Plain`] is
+    /// the unit of chaining[^p3].
     ///
     /// What no type catches, and is the caller's, as it already is for `chain`:
     /// * **the same item on both sides of a boundary.** Two segments that each list their
@@ -808,16 +803,17 @@ pub trait Iterator: Faucet {
     ///   drawn from it.
     /// * **the order of calls made by hand.** `&mut` gives one call after another and
     ///   nothing more: a lock hands it out in race order, and a borrowed segment can be
-    ///   delivered twice. Segments that are the items of a stream are folded as one stream
-    ///   (`batches.flat_map(|b| b).fold_from(state)`), and then their order and retries are
+    ///   delivered twice. Fold segments that are the items of a stream as one stream
+    ///   (`batches.flat_map(|b| b).fold_from(state)`), and their order and retries are then
     ///   ordinary contract checks ([`Flattened`]); `machines::Endo` over a stream of updates
     ///   is the same fold seen as updates[^p4].
     ///
     /// A fold is the algebra, then a reader to the end ([`Ends`]): the input meets the
-    /// algebra's need and `Ends` pulled back through what it yields. A state never stops, so
-    /// what it yields ends as its input does (`machines::Folds`): a stream that never ends is
-    /// not folded into one, but a machine that stops reads it (`take_first().or_none()`, a
-    /// server). A state that needs an order is not fed what arrived in none:
+    /// algebra's requirement, and `Ends` pulled back through what the algebra yields. A state
+    /// never stops, so what it yields ends as its input does (`machines::Folds`): a stream
+    /// that never ends is not folded into one, and a machine that stops reads it
+    /// (`take_first().or_none()`, a server). A state that requires an order is not fed what
+    /// arrived in none:
     /// ```compile_fail,E0277
     /// use machines::{collections::HashSet, fold::Last, prelude::*};
     /// // error: this stream has no order that is the same on every run, and this consumer needs one
@@ -825,7 +821,8 @@ pub trait Iterator: Faucet {
     /// ```
     ///
     /// [^p1]: Proved in `agda/`: `Action.feed-unique`.
-    /// [^p2]: Proved in `agda/`: `Meet.chained-is-meet`.
+    /// [^p2]: Proved in `agda/`: `Meet.each⇒chained-meets`, and `Meet.chained-meets⇒each`
+    /// for the converse.
     /// [^p3]: Proved in `agda/`: `Meet.plain-is-unit`.
     /// [^p4]: Proved in `agda/`: `Cayley.endo-hom`.
     fn fold_from<A: crate::machines::Algebra<Self::Item, How>, How>(self, seed: A) -> A::Answer
@@ -856,10 +853,11 @@ pub trait Iterator: Faucet {
     }
     /// The fold from a seed, read after every item: each yield is the answer for the items so
     /// far (Haskell's `scanl`, less its first element, the seed). The seed is a state or a
-    /// machine, as for [`Iterator::fold_from`] ([`crate::machines::Scanner`]). It needs what
-    /// the scan needs ([`crate::scan::Running`]: an order, and the algebra's need), and
-    /// nothing about ending: its yields are a stream, and whoever reads them says what it
-    /// needs. Every prefix of them is an answer, so they may be cut short.
+    /// machine, as for [`Iterator::fold_from`] ([`crate::machines::Scanner`]). It requires
+    /// what the scan requires ([`crate::scan::Running`]: an order, and the algebra's
+    /// requirement). It asks nothing about ending: its yields are a stream, and whoever reads
+    /// them declares what it requires. Every prefix of them is an answer, so they may be cut
+    /// short.
     /// ```
     /// use machines::{collections::Vec, fold::Max, iter::from_std, prelude::*, vec};
     /// let highs: Vec<Max<i32>> = from_std(0..).scan_from(Max(1)).take(3).collect();
@@ -885,10 +883,11 @@ pub trait Iterator: Faucet {
         Through::new(self, crate::scan::Running(seed.scanner()))
     }
     /// [`Iterator::fold`] into a state that may refuse: it stops at the first refusal, which
-    /// it gives back; the rest is not read. The refused item was not eaten, so a state lent
-    /// as `&mut held` holds the fold of the items before it[^p1].
-    /// Which item is refused first, and what was eaten before it, depend on the order, so it
-    /// needs a consistent order and that the stream may be stopped, whatever the state needs[^p2].
+    /// it gives back, and it does not read the rest. The state did not take the refused item,
+    /// so a state lent as `&mut held` holds the fold of the items before it[^p1].
+    /// Which item is refused first, and what the state took before it, depend on the order.
+    /// So it requires a consistent order, and that the stream may be stopped, whatever the
+    /// state requires[^p2].
     /// It is the sink `machines::try_folding`, a fold that may stop, so the stream meets `Ends`
     /// pulled back through what a stopping fold yields (`After<Folds, Stops>`), as
     /// `fold_wrapped` pulls it back: whether a refusal comes is the state's, so a stream that
@@ -913,7 +912,7 @@ pub trait Iterator: Faucet {
     /// use core::fmt;
     /// struct Path(Vec<&'static str>);
     /// impl fmt::Display for Path {
-    ///     // `f` is borrowed: others wrote to it before, and others will after.
+    ///     // `f` is borrowed: others wrote to it before, and others write to it after.
     ///     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     ///         self.0.iter().copied().try_fold(f).map(drop)
     ///     }
@@ -944,7 +943,7 @@ pub trait Iterator: Faucet {
         }
     }
     /// The fold of a semigroup, with a default for no items: the first item makes the state
-    /// (`From`), the rest are eaten, and `default` is the answer only when there is no item.
+    /// (`From`), the state takes the rest, and `default` is the answer only for no items.
     /// A default takes no part in the answer, where a starting value of [`Iterator::fold`]
     /// does: the largest of -3 and -1, defaulting to 0, is -1, and starting from 0 it is 0.
     /// ```
@@ -970,7 +969,7 @@ pub trait Iterator: Faucet {
     }
 
     /// Build `S` from every item, as std's `collect` does: [`FromIterator`] as a method. `S`
-    /// says what it needs, so `collect::<Vec<T>>()` needs an order and
+    /// declares what it requires, so `collect::<Vec<T>>()` requires an order and
     /// `collect::<HashSet<T>>()` does not. It reads to the end, so the stream must end.
     fn collect<S: FromIterator<Self::Item>>(self) -> S
     where
@@ -980,11 +979,11 @@ pub trait Iterator: Faucet {
         S::from_iter(self)
     }
 
-    /// The items while `f` says yes; it stops at the first no, so the stream must allow
-    /// stopping. A repeat in place is kept or dropped with its item. Which items come before the
-    /// first no depends on the order: in order they are a prefix, and in no order a part an
-    /// arrival chose ([`SoFar`]), as for `until_err`: a reader that may stop early reads it,
-    /// one that needs the whole refuses it.
+    /// The items while `f` says yes. It stops at the first no, so the stream must allow
+    /// stopping. A repeat in place is kept or dropped with its item. Which items come before
+    /// the first no depends on the order: in order they are a prefix, and in no order they are
+    /// a part an arrival chose ([`SoFar`]), as for `until_err`. A reader that may stop early
+    /// reads that part, and one that requires the whole refuses it.
     /// ```
     /// use machines::{collections::HashSet, prelude::*};
     /// let readings = HashSet::from([3u32, 8, 12]);
@@ -1017,8 +1016,8 @@ pub trait Iterator: Faucet {
     /// let rest: Vec<u32> = vec![1u32, 2, 5, 1].into_iter().skip_while(|n| *n < 3).collect();
     /// assert_eq!(rest, vec![5, 1]);
     /// ```
-    /// Zipped with a stream that ends, it is not "known to end", so a fold that needs that is
-    /// refused:
+    /// Zipped with a stream that ends, it is not known to end, so a fold that requires an end
+    /// is refused:
     /// ```compile_fail,E0277
     /// use machines::{execution::*, iter::{forever, Iterator}, vec};
     /// fn needs_an_end<I: Iterator>(_: I) where I::Contract: Satisfies<Needs<Idempotent, AnyOrder, AlwaysEnds, AnyExit>> {}
@@ -1127,7 +1126,7 @@ pub trait Iterator: Faucet {
         first_kept(&mut self, f)
     }
     /// The item whose key is largest; of equal keys, the last, as std's. Which item that is
-    /// depends on the order, so it needs one; a repeat in place changes nothing. The key's
+    /// depends on the order, so it requires one; a repeat in place changes nothing. The key's
     /// order must be [`StableOrd`]; `f` is `Fn`, as `map`'s is.
     fn max_by_key<K: StableOrd, F: Fn(&Self::Item) -> K>(mut self, f: F) -> Option<Self::Item>
     where
@@ -1164,7 +1163,7 @@ pub trait Iterator: Faucet {
         best.map(|(_, t)| t)
     }
     /// The items `f` says yes to, and the rest, each collected as `B`. Each side is the stream
-    /// filtered, so each must give what `B` needs; `B`'s builder may not refuse.
+    /// filtered, so each must provide what `B` requires; `B`'s builder may not refuse.
     fn partition<B, F: Fn(&Self::Item) -> bool>(mut self, f: F) -> (B, B)
     where
         Self: Sized,
@@ -1193,9 +1192,10 @@ pub trait Iterator: Faucet {
     {
         self.collect()
     }
-    /// Whether each item is at most the next. It needs an order; a repeat in place is equal to
-    /// itself, so it changes nothing. It stops at the first item out of order: a search, as
-    /// `any` is, so over a stream that never ends and never descends it does not return.
+    /// Whether each item is at most the next. It requires an order, and a repeat in place is
+    /// equal to itself, so a repeat changes nothing. It stops at the first item out of order,
+    /// as the search `any` does. So over a stream that never ends and never descends it does
+    /// not return.
     /// ```
     /// use machines::{iter::forever, prelude::*};
     /// assert!(!forever(9u32, |n| (n, n.saturating_sub(1)), "counts down").is_sorted());
@@ -1356,7 +1356,7 @@ pub type Sorted<T, U, E> =
 pub trait IntoIterator {
     /// What it gives.
     type Item;
-    /// What it promises about the items.
+    /// What it declares about the items.
     type Contract: Clauses;
     /// The iterator it becomes.
     type IntoIter: Iterator<Item = Self::Item, Contract = Self::Contract>;
@@ -1372,13 +1372,8 @@ impl<I: Iterator> IntoIterator for I {
     }
 }
 
-/// An array carries the list contract ([`Plain`]): its order is
-/// its content, each item once, and it ends.
-///
-/// ```
-/// use machines::{fold::Last, iter::{IntoIterator, Iterator}};
-/// assert_eq!(IntoIterator::into_iter([2u32, 2, 87]).fold(Last(0)), Last(87));
-/// ```
+/// An array carries the list contract ([`Plain`]): its order is its content, each item
+/// arrives once, and it ends. [`Plain`] shows what every method then reads.
 impl<T, const N: usize> IntoIterator for [T; N] {
     type Item = T;
     type Contract = crate::execution::Plain;
@@ -1396,11 +1391,11 @@ impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
         Iter::new(self.iter())
     }
 }
-/// A slice claims nothing ([`ByHand`]): its type does not say what
-/// filled it, and a std `Vec` filled from a `HashSet` looks ordered and is not. It still
-/// reads, for the answers that need nothing: `max`, `any`, a set, `sorted()`. For more,
-/// take a [`Seq`](crate::collections::Seq), which carries what filled it, or make a claim
-/// with [`declare`].
+/// A slice claims nothing ([`ByHand`]). Its type does not state what filled it, and a std
+/// `Vec` filled from a `HashSet` looks ordered and is not. It still reads, for the answers
+/// that require nothing: `max`, `any`, a set, `sorted()`. For more, take a
+/// [`Seq`](crate::collections::Seq), which carries what filled it, or make a claim with
+/// [`declare`].
 ///
 /// ```
 /// use machines::iter::{IntoIterator, Iterator};
@@ -1423,8 +1418,9 @@ impl<'a, T> IntoIterator for &'a [T] {
 
 crate::faucet_by_pull! { [I: Iterator + ?Sized] &mut I => I::Item, I::Contract, where [I::Contract: Satisfies<MayStop<RepeatsMatter, ConsistentOrder>>]; }
 /// Read through a borrow: the items the iterator has left. Whoever reads through it may stop,
-/// and the rest is read later. So it asks what [`Iterator::nth`] asks, the list contract and
-/// that a reader may stop: only then is the rest after a stop the same on every run.
+/// and a later reader reads the rest. So it asks what [`Iterator::nth`] asks: the list
+/// contract, and that a reader may stop. Only then is the rest after a stop the same on every
+/// run.
 /// ```
 /// use machines::{prelude::*, vec};
 /// let mut it = vec![1u32, 2, 3, 4].into_iter();
@@ -1440,7 +1436,7 @@ crate::faucet_by_pull! { [I: Iterator + ?Sized] &mut I => I::Item, I::Contract, 
 /// let rest: u32 = it.sum(); // the members that arrived after 4: a different total each run
 /// ```
 /// (`(&mut it).any(..)` is refused too, as E0507: the borrow is not a stream, so the call
-/// falls through to `it.any(..)`, which would move `it`.)
+/// falls through to `it.any(..)`, which moves `it`.)
 /// Under `Idempotent`, `[2, 2, 87]` is `[2, 87]`, yet two reads give `(2, 2)` and `(2, 87)`:
 /// ```compile_fail,E0277
 /// use machines::{execution::*, iter::declare, prelude::*};
@@ -1448,13 +1444,9 @@ crate::faucet_by_pull! { [I: Iterator + ?Sized] &mut I => I::Item, I::Contract, 
 /// // error: items of this stream may arrive more than once, and this consumer sees each arrival
 /// let _ = (it.by_ref().first(), it.by_ref().first());
 /// ```
-/// A fold's yields may not be split this way either: only the whole is an answer.
-/// ```compile_fail,E0277
-/// use machines::{fold::sum, prelude::*, vec};
-/// let mut totals = vec![3u32, 1].into_iter().through(sum());
-/// // error: only the whole of this stream is an answer, and this consumer reads part of it
-/// let _ = totals.by_ref().any(|t| t > 3);
-/// ```
+/// A fold's yields may not be split this way either, because only the whole is an answer
+/// ([`MustFinish`]).
+///
 /// Law: under the list contract, `k` items read through the borrow and then the rest are the
 /// stream (Haskell's `splitAt`). To read an unordered stream in parts, give it an order first
 /// (`.sorted()`); to stop at an `Err` and keep it, read by value
@@ -1477,7 +1469,7 @@ impl<I: Iterator + ?Sized> Iterator for alloc::boxed::Box<I> {
 
 /// Something built from every item of a stream, as std's `FromIterator` builds it: a view
 /// that names the state which builds it, and how what was built is sealed. It carries no
-/// contract of its own: collecting needs what its builder needs ([`Needed`]), and
+/// contract of its own: collecting requires what its builder requires ([`Needed`]), and
 /// [`Iterator::collect`] is the fold from the builder's unit, sealed.
 ///
 /// Under std's name it means what std means, or it is not implemented. For most types the
@@ -1487,26 +1479,27 @@ impl<I: Iterator + ?Sized> Iterator for alloc::boxed::Box<I> {
 ///
 /// | std's name on | the builder | the crate's own `eat` on that type |
 /// |---|---|---|
-/// | a map, `(K, V)` | `MapBuilder`: each key's value is a [`Last`](crate::fold::Last) | each key's value eats ([`MutatedBy`] on the map) |
+/// | a map, `(K, V)` | `MapBuilder`: each key's value is a [`Last`](crate::fold::Last) | each key's value takes its items ([`MutatedBy`] on the map) |
 /// | `Option<V>` from `Option<T>` | [`UntilNone`]: the first `None` stops it | `None` is the unit |
 /// | `Result<V, E>` from `Result<T, E>` | [`UntilErr`]: the first `Err` stops it | — |
-/// | a pair, `(T, U)` | [`Unzip`]: each half eats its half, in one pass | each half eats a copy |
-/// | a container that claims `G` | `ListBuilder`: eats what meets `G`, and is sealed once | only a container written by hand eats |
+/// | a pair, `(T, U)` | [`Unzip`]: each half takes its half, in one pass | each half takes a copy |
+/// | a container that claims `G` | `ListBuilder`: takes what meets `G`, and is sealed once | only a container written by hand takes items |
 ///
 /// So a list (`Vec`, `VecDeque`, `LinkedList` of [`crate::collections`]) holds every item in
-/// turn and needs what it will claim; a set holds each item once and needs nothing; a
-/// `BinaryHeap` counts them; a map keeps the last value for each key, so it needs each key's
-/// values in a consistent order (the keys themselves may come in any order); a text
+/// turn and requires what it claims; a set holds each item once and requires nothing; a
+/// `BinaryHeap` counts them; a map keeps the last value for each key, so it requires each
+/// key's values in a consistent order (the keys themselves may come in any order); a text
 /// (`String`, `Box<str>`, `Cow<str>`, `OsString`, `PathBuf`) joins its pieces in turn, and
-/// needs an order and no retries; `Option` and `Result` stop at the first `None` or `Err`,
+/// requires an order and no retries; `Option` and `Result` stop at the first `None` or `Err`,
 /// which is the answer: which one is first depends on the order for `Result` (every `None`
 /// is the same answer), and the rest is not read, so the stream must allow stopping, as
 /// [`crate::machines::Compose::until_err`] does; `()` reads every `()`.
 ///
 /// Merging into a state (a total, a map of totals, a summary in an `Option`) is the crate's
 /// own meaning: fold the items into it ([`Iterator::fold`]). A boxed or shared slice
-/// (`Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`, `Cow<[T]>`) has several slots and no doppelgänger, so
-/// it is not built here: collect a [`crate::collections::Vec`] and leave with `into_std`.
+/// (`Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`, `Cow<[T]>`) has several slots and no replacement type,
+/// so the crate does not build it: collect a [`crate::collections::Vec`], and leave with
+/// `into_std`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not built from a stream of `{T}` here",
     label = "`collect` builds a `FromIterator` of the crate's",
@@ -1520,7 +1513,7 @@ pub trait FromIterator<T>: Sized {
     /// What was built, or the refusal that stopped the builder.
     fn seal(built: Result<Self::Builder, <Self::Builder as MutatedBy<T>>::Error>) -> Self;
     /// Build it from every item: the fold from the builder's unit, sealed. It stops at the
-    /// first refusal, which only a builder whose need allows stopping may make.
+    /// first refusal, which only a builder whose requirement allows stopping may make.
     fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self
     where
         I::Contract: Satisfies<Needed<Self, T>> + Satisfies<Ends>,
@@ -1540,7 +1533,7 @@ pub trait FromIterator<T>: Sized {
         })
     }
 }
-/// What collecting `C` from `T`s needs: what its builder needs.
+/// What collecting `C` from `T`s requires: what its builder requires.
 pub type Needed<C, T> = <<C as FromIterator<T>>::Builder as MutatedBy<T>>::Contract;
 
 /// `FromIterator` for a type that is its own builder: std's name means its own `eat`
@@ -1599,8 +1592,9 @@ text_from! {
     alloc::borrow::Cow<'a, str> => char, &'a str, alloc::string::String;
 }
 
-/// What stopping at the first `Err` adds to a need: the part read so far is the answer, and
-/// which error is first depends on the order. It is what [`crate::fold::TakeFirst`] asks.
+/// What stopping at the first `Err` adds to a requirement: the part read so far is the
+/// answer, and which error is first depends on the order. It is what
+/// [`crate::fold::TakeFirst`] asks.
 use crate::machines::StopsAtErr;
 
 /// `Option<V>` under std's names: the builder of `V`, which the first `None` stops for good.
@@ -1671,9 +1665,9 @@ where
     }
 }
 
-/// A pair under std's names: each half eats its half of every pair, in one pass, as std's
+/// A pair under std's names: each half takes its half of every pair, in one pass, as std's
 /// `unzip` and std's `FromIterator` for pairs do. A retry or a reordering of a pair is one of
-/// each half, so the stream must meet what both need.
+/// each half, so the stream must meet what both halves require.
 pub struct Unzip<A, B>(A, B);
 impl<A: HasUnit, B: HasUnit> HasUnit for Unzip<A, B> {
     fn unit() -> Self {
@@ -1765,7 +1759,7 @@ where
     }
 }
 impl<I: Iterator, M: Machine<I::Item, F>, F> Through<I, M, F> {
-    /// For machines that need nothing, the contract check is skipped.
+    /// The constructor for machines that require nothing: it makes no contract check.
     fn new(input: I, machine: M) -> Self {
         Through {
             input,
@@ -1886,7 +1880,7 @@ impl<I: Iterator + Clone> Iterator for Cycle<I> {
 /// The stream form of [`Compose::until_err`](crate::machines::Compose::until_err): the `Ok`
 /// items, up to the first `Err`, which ends the stream and is kept. The `Err` is read back
 /// only in order ([`StopsAtErr`], as the machine form asks): in no order, which `Err` ends the
-/// stream depends on the arrival, as `find(Result::is_err)` would.
+/// stream depends on the arrival, as it does for `find(Result::is_err)`.
 /// ```compile_fail,E0277
 /// use machines::{collections::HashSet, prelude::*};
 /// let oks = HashSet::from([Err('a'), Err('b'), Err('c'), Ok(1u32)]).into_iter().until_err();
@@ -1956,8 +1950,8 @@ where
     }
 }
 
-/// What [`Iterator::rev`] needs: a stream that can be read from its far end, which is a
-/// double-ended std source. It exists mainly for its error message, which says what to do
+/// What [`Iterator::rev`] requires: a stream that a reader can read from its far end, which
+/// is a double-ended std source. It exists for its error message, which states what to do
 /// with the crate's adapters, whose output has no far end until it is stored.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be read from its far end",
@@ -2028,9 +2022,10 @@ impl<I: Iterator> Iterator for Peekable<I> {
     }
 }
 impl<I: Iterator> Peekable<I> {
-    /// The next item, not taken. Before any read it is [`Iterator::first`], and it needs what
-    /// `first` needs: an order, and that a part is an answer. A later read is through a borrow
-    /// (`&mut I`), which asks the list contract, so a repeat cannot make two peeks differ.
+    /// The next item, not taken. Before any read it is [`Iterator::first`], and it requires
+    /// what `first` requires: an order, and that a part is an answer. A later read is through
+    /// a borrow (`&mut I`), which asks the list contract, so a repeat cannot make two peeks
+    /// differ.
     /// ```
     /// use machines::{execution::*, iter::declare, prelude::*};
     /// let mut p = declare::<Stutters, _>([2u32, 2, 87], "a retried step").peekable();
@@ -2304,12 +2299,13 @@ impl<I: core::iter::Iterator, G: Clauses> Iterator for Iter<I, G> {
     }
 }
 
-/// A std iterator, with the contract true of its type ([`crate::std_iters::StdContract`]): a
-/// source of [`crate::std_iters`]'s tables gives its contract there (a range, a text's pieces);
-/// a container's iterator (a slice, a std `Vec`, a std map) claims nothing but that it ends;
-/// a std adapter, its input's finiteness through the adapter; a source driven by a closure
-/// (`iter::from_fn`, `successors`), what a source the crate cannot see gives
-/// ([`crate::std_iters::Unseen`]). Every one may be dropped before its end.
+/// A std iterator, with the contract true of its type ([`crate::std_iters::StdContract`]).
+/// A source of [`crate::std_iters`]'s tables gives its contract there (a range, a text's
+/// pieces). A container's iterator (a slice, a std `Vec`, a std map) claims nothing but that
+/// it ends. A std adapter gives its input's finiteness through the adapter. A source driven
+/// by a closure (`iter::from_fn`, `successors`) gives what a source the crate cannot see
+/// gives ([`crate::std_iters::Unseen`]). A reader may drop every one of them before its
+/// end.
 /// ```
 /// use machines::{fold::Max, iter::{from_std, Iterator}};
 /// assert_eq!(Iterator::fold(from_std([3u32, 9, 4]), Max(0)), Max(9)); // a container: it ends
@@ -2331,8 +2327,8 @@ where
 }
 
 /// Any iterator, as a source the crate cannot see ([`crate::std_iters::Unseen`]): it may
-/// repeat, in any order, it ends or stalls, and it may be dropped before its end. For an
-/// iterator of another crate; std's are read with [`from_std`], which knows more.
+/// repeat, in any order, it ends or stalls, and a reader may drop it before its end. Use it
+/// for an iterator of another crate. [`from_std`] reads std's own, and it knows more.
 /// ```
 /// use machines::{fold::Max, iter::{from_unseen, Iterator}};
 /// struct Countdown(u32);
@@ -2360,13 +2356,13 @@ pub fn from_unseen<I: core::iter::IntoIterator>(
 /// assert_eq!(bytes.fold(Last(0)), Last(9));
 /// ```
 ///
-/// Every claim states its contract in full (`G`, e.g. [`Plain`] or
-/// `Provides<RepeatsMatter, AnyOrder, EndsOrStalls, CanExitEarly>`) and says why it holds in
-/// `lawful_reasoning`: why every run gives the items with that contract. Nothing checks
-/// it, and a false claim makes every law downstream false. If the iterator is double-ended,
-/// the claim covers reading it from its far end (`Iter::rev`) too: its items once if they
-/// are once, in the reverse of the stated order. Find every claim with the grep line in
-/// `HAZARDS.md`.
+/// Every claim states its contract in full, as `G`: for example [`Plain`], or
+/// `Provides<RepeatsMatter, AnyOrder, EndsOrStalls, CanExitEarly>`. It states why that
+/// contract holds in `lawful_reasoning`, which is why every run gives the items with that
+/// contract. Nothing checks a claim, and a false claim makes every law downstream false.
+/// If the iterator is double-ended, the claim covers reading it from its far end
+/// (`Iter::rev`) too: its items once if they are once, in the reverse of the stated order.
+/// Find every claim with the grep line in `HAZARDS.md`.
 pub fn declare<G: Clauses, I: core::iter::IntoIterator>(
     items: I,
     lawful_reasoning: &'static str,
@@ -2378,7 +2374,7 @@ where
     Iter::new(items.into_iter())
 }
 
-/// Every claim says why. An empty reason is a claim with none.
+/// Every claim states why it holds. An empty reason is a claim with none.
 #[inline(always)]
 pub(crate) fn claimed(lawful_reasoning: &'static str) {
     debug_assert!(
@@ -2395,9 +2391,9 @@ pub(crate) fn claimed(lawful_reasoning: &'static str) {
 /// assert_eq!(halvings.fold(Sum(0)), Sum(100 + 50 + 25 + 12 + 6 + 3 + 1));
 /// ```
 ///
-/// A claim: `lawful_reasoning` says why the seed and the step give the same items in the
-/// same order on every run. A seed read from a `HashSet`, a clock or a global breaks it, as
-/// does a step with effects.
+/// A claim: `lawful_reasoning` states why the seed and the step give the same items in the
+/// same order on every run. A seed read from a `HashSet`, a clock or a global breaks it, and
+/// so does a step with effects.
 pub fn unfold<S, T>(
     seed: S,
     step: impl Fn(S) -> Option<(T, S)>,
@@ -2410,8 +2406,9 @@ pub fn unfold<S, T>(
     stepped(seed, step)
 }
 
-/// [`unfold`], with the further claim that the step reaches `None`: the stream ends, so it
-/// may be folded. `lawful_reasoning` says why it ends too (a measure that shrinks each step).
+/// [`unfold`], with the further claim that the step reaches `None`: the stream ends, so a
+/// fold reads it. `lawful_reasoning` states why it ends too, such as a measure that shrinks
+/// at each step.
 pub fn unfold_ending<S, T>(
     seed: S,
     step: impl Fn(S) -> Option<(T, S)>,
@@ -2591,7 +2588,8 @@ mod tests {
         declare::<crate::execution::Plain, _>(v, "a literal list")
     }
 
-    /// std's methods give std's answers on a list-like stream, each with the need its answer has.
+    /// std's methods give std's answers on a list-like stream, each with the requirement its
+    /// answer has.
     #[test]
     // A `Cell` watches what `inspect` is shown; that is the point of `inspect`.
     #[allow(clippy::disallowed_types)]
@@ -2924,7 +2922,7 @@ mod tests {
         let ok: Result<String, u8> = ordered(vec![Ok('a'), Ok('b')]).collect();
         let err: Result<String, u8> = ordered(vec![Ok('a'), Err(7), Err(9)]).collect();
         assert_eq!((ok.as_deref(), err), (Ok("ab"), Err(7)));
-        // One pass, no buffer: each half eats its half.
+        // One pass, no buffer: each half takes its half.
         let (text, set): (String, BTreeSet<u8>) =
             ordered(vec![('a', 2u8), ('b', 1), ('c', 2)]).collect();
         assert_eq!((text.as_str(), set.len()), ("abc", 2));

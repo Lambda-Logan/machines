@@ -4,9 +4,9 @@ What Gabriella Gonzalez's `mvc` (and `pipes`, `pipes-concurrency`, `managed`, `f
 
 **Provenance.** Written against the prototype this module grew from (`effects-proto`, with the bins in a crate `sin-bin`): `src/lib.rs` there is `src/nonblocking/experimental/mod.rs` here, `loop-proto/src/lib.rs` is `sin_bin.rs`, `plan-macro/src/lib.rs` is `plan/src/lib.rs`, and the tests and examples carry an `experimental_` prefix. Line numbers are to that tree. Of section 4, P1 (one loop with a tape) and P4 (barriers per resource) are built here, as is the fix of probe 3 (a machine's requests carry their kinds) and an `each!` with a fold in place of P5; P2, P3 and P6 to P8 are not.
 
-**Sources read.** Cloned from github.com/Gabriella439 (shallow, Nov 2026): `Haskell-MVC-Library` (HEAD 51c6805, Sep 2022; `src/MVC.hs` 503 lines, `src/MVC/Prelude.hs` 227, `README.md`), `Haskell-Pipes-Library` (`Pipes/Internal.hs`, `Pipes/Core.hs`), `pipes-concurrency` (`Pipes/Concurrent.hs`), `managed` (`Control/Monad/Managed.hs`), `Haskell-Foldl-Library` (`Control/Foldl.hs`). (The repo names `Haskell-Pipes-Concurrency-Library` and `Haskell-Managed-Library` no longer resolve; the current names are `pipes-concurrency` and `managed`.) Blog posts fetched with WebFetch: [mvc announcement][mvc-post], [scalable program architectures][scalable], [the category design pattern][catpat], [why free monads matter][free], [cooperative threads in 33 lines][threads] (only the first half came through; the scheduler section was not in the fetched text, so I cite nothing from it). File paths below are relative to those repos (`MVC.hs` = `Haskell-MVC-Library/src/MVC.hs`, etc.). Our code is cited at its paths under `/home/claude/effects-proto` (lines as of the original, unmodified tree).
+**Sources read.** Cloned from github.com/Gabriella439 (shallow, Nov 2026): `Haskell-MVC-Library` (HEAD 51c6805, Sep 2022; `src/MVC.hs` 503 lines, `src/MVC/Prelude.hs` 227, `README.md`), `Haskell-Pipes-Library` (`Pipes/Internal.hs`, `Pipes/Core.hs`), `pipes-concurrency` (`Pipes/Concurrent.hs`), `managed` (`Control/Monad/Managed.hs`), `Haskell-Foldl-Library` (`Control/Foldl.hs`). (The repo names `Haskell-Pipes-Concurrency-Library` and `Haskell-Managed-Library` no longer resolve; the current names are `pipes-concurrency` and `managed`.) Five blog posts were read online: [mvc announcement][mvc-post], [scalable program architectures][scalable], [the category design pattern][catpat], [why free monads matter][free], [cooperative threads in 33 lines][threads] (only the first half of the last was retrievable; its scheduler section is not cited here). File paths below are relative to those repos (`MVC.hs` = `Haskell-MVC-Library/src/MVC.hs`, etc.). This module's own code is cited at its paths in the prototype described above, at the line numbers it had in the unmodified tree.
 
-**What I ran.** `cargo test -q --release --offline` in `effects-proto` (all pass: 49 tests incl. 7 doctests). A copy at `/tmp/effects-proto-mvc` with three changes (section 6): a `scoped` bin, `Recorded` folded into `Effects` as a tape parameter, and four probe tests in `tests/mvc.rs`. The originals under `/home/claude` are untouched.
+**What was measured.** `cargo test -q --release --offline` on the prototype: 49 tests pass, 7 of them doctests. The probes of section 6 were run on a scratch copy carrying three changes: a `scoped` bin, `Recorded` folded into `Effects` as a tape parameter, and four probe tests. The prototype itself was left unmodified.
 
 ---
 
@@ -196,7 +196,7 @@ Marks: **exact** = same structure; **analogy** = same role, different structure;
 
 **Our duplication.** `Effects` and `Recorded` already share `drive` and a private `Tape` trait (`src/lib.rs:321-336, 393-426`). They differ only in the tape and in which logic they admit.
 
-**Change (prototyped in `/tmp/effects-proto-mvc/src/lib.rs`):**
+**Change (prototyped on the scratch copy):**
 
 ```rust,ignore
 pub struct Effects<B, Req, Got, T = ()>(B, Vec<(Seq, Req, Kind)>, Vec<Seq>, T, PhantomData<fn() -> Got>);
@@ -367,9 +367,9 @@ pub struct Over<L: Layer, M> { logic: M, handlers: Plans<Seq, L::P> }
 
 ## 6. The runs
 
-Original tree: `cd /home/claude/effects-proto && cargo test -q --release --offline` gives 0 + 7 + 8 + 10 + 7 + 8 + 2 passing unit/integration tests and 7 doctests, all ok.
+Prototype, unmodified: `cargo test -q --release --offline` gives 0 + 7 + 8 + 10 + 7 + 8 + 2 passing unit/integration tests and 7 doctests, all ok.
 
-Copy (`/tmp/effects-proto-mvc`), after P1 and P2 and the new `tests/mvc.rs`:
+Scratch copy, after P1 and P2 and the four new probe tests:
 
 ```
 $ cargo test -q --release --offline 2>&1 | grep -E "test result|error"

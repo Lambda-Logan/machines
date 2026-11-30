@@ -6,27 +6,31 @@
 //! assert_eq!(Pair(count(), max()).fold_wrapped(vec![3u32, 9, 4]), Some((3, Max(9))));
 //! ```
 //!
-//! A state is changed by what it eats ([`MutatedBy`]); its `Contract` is the weakest
-//! contract under which the result does not depend on how the input arrived. A state
-//! with a unit ([`HasUnit`]) that eats its own kind is a [`Monoid`].
+//! A state takes items one at a time ([`MutatedBy`]). Its `Contract` is the weakest
+//! contract under which the answer does not depend on how the input arrived. A state with a
+//! unit ([`HasUnit`]) that takes its own kind is a [`Monoid`].
 //!
-//! A [`Machine`] is behaviour only: it holds no state, so it is shared through `&self`
-//! and its state lives beside it. It is a Mealy machine that can stop:
+//! A [`Machine`] is behaviour only. It holds no state, so it is shared through `&self`, and
+//! its state lives beside it. It is a Mealy machine that can stop: a Mealy machine takes one
+//! item, changes its state, and gives one output.
 //! * `first_step`: the first item makes the state, and may give something. No state exists
-//!   before it: a driver that must hold one holds an `Option`, `None` until the first item
-//!   (`iter::Through`, and [`Machine::fold_wrapped`]'s `None` for no items). Nothing on a machine
-//!   makes a state from nothing, since a semigroup's state cannot be;
+//!   before the first item. A driver that must hold one holds an `Option`, which is `None`
+//!   until the first item arrives (`iter::Through` does this, and [`Machine::fold_wrapped`]
+//!   answers `None` for no items). Nothing on a machine makes a state from nothing, because
+//!   a semigroup has no unit to make one from;
 //! * `next_step`: each later item changes the state, and may give something;
-//! * `end`: the state becomes the footnote.
+//! * `end`: the state becomes the final value.
 //!
-//! A machine states two contracts: `InputContract`, what it needs of its input, and
-//! `YieldContract`, a [`ContractMorphism`] saying what its yields provide given what its
-//! input provides. The footnote is only a footnote: it is not an item, and it takes no
-//! part in composing or in the contract.
+//! A machine declares two contracts. `InputContract` is what it requires of its input.
+//! `YieldContract` is a [`ContractMorphism`]: what its yields provide, given what its input
+//! provides. The table on [`ContractMorphism`] chooses that type for your own machine. The
+//! final value is not an item. It takes no part in composing a machine, and no part in the
+//! contract.
 //!
-//! A machine stops (`Break`) only to say it is done, never to report a failure. A machine
-//! that can fail says so in its footnote, as a `Result`; none in this crate panics on its
-//! own. When a closure it calls panics, the state is left as it was when the panic began.
+//! A machine stops (`Break`) only to declare it is done, never to report a failure. A machine
+//! that can fail reports the failure in its final value, as a `Result`. No machine in this
+//! crate panics on its own. When a closure it calls panics, the state is left as it was when
+//! the panic began.
 //!
 //! In Haskell: a machine is a Mealy machine that may halt (`Data.Machine.Mealy`), `then` is
 //! `>>>`, [`Map`] is `arr`, [`Pair`] is `&&&` and [`EachSide`] is `+++`.
@@ -47,8 +51,9 @@
 //! | `&&&` | [`Pair`] | both read every item; each step gives [`These`] |
 //! | `\|\|\|` | [`EachSide`] | a `Left` item to one, a `Right` item to the other |
 //!
-//! Each is shown on a shape the ports met. A running count of the digits in a text, as
-//! `semver` and `humantime` tokenize: a closure classifies, then a machine counts.
+//! The examples that follow show each one on a shape the ported crates met. The first counts
+//! the digits in a text, as `semver` and `humantime` do when they tokenise: a closure
+//! classifies each byte, then a machine counts.
 //! ```
 //! use machines::{execution::*, iter::declare, machines::{Map, Mealy}, prelude::*};
 //! let text = || declare::<Plain, _>(*b"v1.20", "a text");
@@ -57,16 +62,16 @@
 //! let seen: machines::collections::Vec<u32> = text().through(digits).collect();
 //! assert_eq!(seen, machines::vec![0, 1, 1, 2, 3]);
 //! ```
-//! The mean, in one pass, as `average`'s estimators combine: two folds side by side, and
-//! one division at the end.
+//! The next example takes the mean in one pass, as `average`'s estimators combine: two folds
+//! side by side, and one division at the end.
 //! ```
 //! use machines::{execution::*, fold::{count, sum, Sum}, iter::declare, machines::Pair, prelude::*};
 //! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 5], "one reading each");
 //! let mean = Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
 //! assert_eq!(mean.fold_wrapped(readings), Some(3));
 //! ```
-//! The lines a diff deletes and inserts, counted apart, as `similar` reports them: each
-//! side to its own machine, after the two are merged.
+//! The last example counts the deleted lines apart from the inserted ones, as `similar`
+//! reports them: `merge` joins the two streams, then each side goes to its own machine.
 //! ```
 //! use machines::{execution::*, fold::count, iter::declare, machines::EachSide, prelude::*};
 //! let deleted = declare::<Plain, _>(["a", "b"], "old lines");
@@ -103,31 +108,38 @@ use core::hash::Hash;
 use core::marker::PhantomData as P;
 use core::ops::ControlFlow::{self, Break, Continue};
 
-/// A state changed by what it eats: a step `S × T → S`, which may refuse an item. This is
-/// the trait a state implements; one that refuses nothing says `type Error = Infallible`,
-/// and gets [`InfalliblyMutatedBy::eat`].
+/// A state that takes items one at a time: a step `S × T → S` that may refuse an item.
+///
+/// This is the trait a state implements. One that refuses nothing sets `type Error =
+/// Infallible`, and gains [`InfalliblyMutatedBy::eat`].
 ///
 /// `Contract` is the weakest contract it accepts:
-/// * it needs `ConsistentOrder` unless its steps commute;
-/// * it needs `RepeatsMatter` unless eating the same item twice in a row changes nothing.
+/// * it requires `ConsistentOrder` unless its steps commute;
+/// * it requires `RepeatsMatter` unless taking the same item twice in a row changes nothing.
 ///
-/// Both directions hold: a state's fold cannot tell apart the arrivals a contract calls the
-/// same exactly when its step keeps those laws[^p1]. Idempotence × consistency says which monoid the arrivals form:
+/// A refusal means the state did not take the item. The state then holds the fold of the
+/// items before it. Some states may take part of a refused item, as std's `write_all` does.
+/// Such a state records that in its own documentation, and is not offered that item again.
+///
+/// A refusal that depends on the state, such as a budget running out, sees the order of what
+/// came before it. So a fold into a state the caller keeps requires an order
+/// ([`crate::iter::Iterator::try_fold`]).
+///
+/// # Laws
+/// A refusal that depends on the state sees the order of the items before it[^p7].
+///
+/// Both directions hold. A state's fold cannot tell apart the arrivals a contract calls the
+/// same, exactly when its step keeps that contract's equations[^p1]. The product of the
+/// idempotence clause and the consistency clause says which monoid the arrivals form:
 ///
 /// | | `ConsistentOrder` | `AnyOrder` |
 /// |---|---|---|
 /// | `RepeatsMatter` | the list contract[^p2] | a bag[^p3] |
-/// | `Idempotent` | words with each run squashed to one ([`Stutters`])[^p4] | a set[^p5] |
+/// | `Idempotent` | words with each block of equal items cut to one ([`Stutters`])[^p4] | a set[^p5] |
 ///
-/// and a state may claim a contract exactly when its step keeps that monoid's laws. The
-/// fourth corner is not a band: 1 2 1 2 is not 1 2[^p6]; only a single
-/// item again is absorbed.
-///
-/// The law of a refusal: `Err` means the item was not eaten, and the state holds the fold of
-/// the items before it. A state that may have eaten part of a refused item (std's
-/// `write_all`) says so in its docs, and is not offered that item again. A refusal that
-/// depends on the state (a budget running out) sees the order of what came before, so a
-/// fold into a state the caller keeps needs an order ([`crate::iter::Iterator::try_fold`])[^p7].
+/// A state may claim a contract exactly when its step keeps that monoid's laws. The fourth
+/// corner is not a band: 1 2 1 2 is not 1 2[^p6]. Only one item again, right after itself,
+/// is absorbed.
 ///
 /// [^p1]: Proved in `agda/`: `Square.exact`, from `Square.sound` and `Square.complete`.
 /// [^p2]: Proved in `agda/`: `Square.list-corner`.
@@ -144,20 +156,20 @@ use core::ops::ControlFlow::{self, Break, Continue};
     note = "a state of your own: implement `MutatedBy<{Input}>` (its `Contract` is a claim the compiler cannot check; see the `hazards` docs)"
 )]
 pub trait MutatedBy<Input> {
-    /// What it needs of its input.
+    /// What the state requires of its input.
     type Contract: Clauses;
     /// Why an item was refused: `Infallible` for a state that refuses nothing.
     type Error;
-    /// Eat one item, or refuse it.
+    /// Takes one item, or refuses it.
     fn try_eat(&mut self, t: Input) -> Result<(), Self::Error>;
 }
 
-/// A state that refuses nothing: one whose `Error` has no values. It is given by one blanket
-/// impl for every such [`MutatedBy`], and never implemented by hand.
+/// A state that refuses nothing: one whose `Error` has no values. One blanket impl gives it
+/// for every such [`MutatedBy`], and nobody implements it by hand.
 ///
-/// (The other direction, `MutatedBy` as the base with a fallible trait given by blanket,
-/// is refused by coherence (E0119) for any adapter generic in its item: "downstream crates
-/// may implement" the base for it.)
+/// The other direction does not work. Put `MutatedBy` at the base, and give the fallible
+/// trait by a blanket impl. Coherence then rejects that blanket (E0119) for any adapter
+/// generic in its item: "downstream crates may implement" the base for it.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a state that eats `{Input}` and never refuses",
     label = "a fold starts from a state, which eats each item",
@@ -166,7 +178,7 @@ pub trait MutatedBy<Input> {
     note = "a state that may refuse is folded with `try_fold`; a state of your own implements `MutatedBy<{Input}>`"
 )]
 pub trait InfalliblyMutatedBy<Input>: MutatedBy<Input, Error = Infallible> {
-    /// Eat one item.
+    /// Takes one item.
     fn eat(&mut self, t: Input);
 }
 impl<T, S: MutatedBy<T, Error = Infallible> + ?Sized> InfalliblyMutatedBy<T> for S {
@@ -179,7 +191,7 @@ impl<T, S: MutatedBy<T, Error = Infallible> + ?Sized> InfalliblyMutatedBy<T> for
     }
 }
 
-/// A borrowed state is a state: what it eats, the state it borrows eats. Folding into
+/// A borrowed state is a state: it takes what the state it borrows takes. A fold into
 /// `&mut held` goes on from a state the caller keeps.
 impl<T, S: MutatedBy<T> + ?Sized> MutatedBy<T> for &mut S {
     type Contract = S::Contract;
@@ -190,7 +202,7 @@ impl<T, S: MutatedBy<T> + ?Sized> MutatedBy<T> for &mut S {
     }
 }
 
-/// The value that eating leaves unchanged: `unit().eat(x)` is `x` for a state that eats
+/// The value that a step leaves unchanged: `unit().eat(x)` is `x` for a state that takes
 /// its own kind.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no unit: no value of it stands for no items",
@@ -203,10 +215,13 @@ pub trait HasUnit {
 }
 
 /// A state an item can start: what a map of summaries keeps per key, made by the key's first
-/// item. A state with a unit starts as the unit eating it; a summary with no unit (`First`,
-/// `Last`, `Max`, `Min`) is made from it, so `BTreeMap<K, First<T>>` needs no `Option`. Law:
-/// `starts_from(t)` is the state that eating `t` would leave, had there been one before it
-/// (for a unit: `unit().eat(t)`); a refusal makes nothing.
+/// item. A state with a unit starts as the unit after it takes that item. A summary with no
+/// unit (`First`, `Last`, `Max`, `Min`) is made from the item itself, so
+/// `BTreeMap<K, First<T>>` carries no `Option`.
+///
+/// # Laws
+/// `starts_from(t)` is the state that taking `t` leaves, had there been a state before it.
+/// For a state with a unit, that state is `unit().eat(t)`. A refusal makes nothing.
 pub trait StartsFrom<T>: MutatedBy<T> + Sized {
     /// The state of one item, or its refusal.
     fn starts_from(t: T) -> Result<Self, Self::Error>;
@@ -219,17 +234,20 @@ impl<T, S: HasUnit + MutatedBy<T>> StartsFrom<T> for S {
     }
 }
 
-/// A state with a unit that eats its own kind: partial results merge.
+/// A state with a unit that takes its own kind: two partial answers merge into one.
 ///
-/// No trait says more: `Sum` and `Product` together are a commutative semiring on each
-/// number type of [`crate::fold::Plus`] and [`crate::fold::Times`] (tested:
-/// `plus_and_times_are_a_commutative_semiring`), and `Min` with `Sum` is the tropical one
-/// (shortest paths), each by its own summaries. A trait would wait for a combinator that
-/// needs distributivity.
+/// # Laws
+/// No trait in this crate says more than this one. `Sum` and `Product` together are a
+/// commutative semiring on each number type of [`crate::fold::Plus`] and
+/// [`crate::fold::Times`] (tested: `plus_and_times_are_a_commutative_semiring`), and `Min`
+/// with `Sum` is the tropical semiring, which gives shortest paths. Each one holds by its
+/// own summaries. A trait for a semiring waits for a combinator that requires
+/// distributivity.
 pub trait Monoid: HasUnit + InfalliblyMutatedBy<Self> + Sized {}
 impl<S: HasUnit + InfalliblyMutatedBy<Self>> Monoid for S {}
 
-/// A monoid where every value has an opposite: `x` eating `x.opposite()` is the unit.
+/// A monoid where every value has an opposite: `x` after it takes `x.opposite()` is the
+/// unit.
 pub trait HasOpposite: Monoid {
     /// The value that cancels this one.
     fn opposite(self) -> Self;
@@ -238,7 +256,8 @@ pub trait HasOpposite: Monoid {
 impl HasUnit for () {
     fn unit() {}
 }
-/// `()` eats `()`s: what std's `()` does when collected or extended. It needs nothing.
+/// `()` takes `()`s, as std's `()` does when it is collected or extended. It requires
+/// nothing of its input.
 impl MutatedBy<()> for () {
     type Contract = Any;
     type Error = Infallible;
@@ -246,11 +265,15 @@ impl MutatedBy<()> for () {
         Ok(())
     }
 }
-/// A summary without a unit gains one as an `Option`: `None` is the summary of nothing.
-/// With the impl below this is the free unit on a state that merges (Haskell's
-/// `Semigroup a => Monoid (Maybe a)`): whatever maps `S` into a monoid, keeping the merge,
-/// maps `Option<S>` into it in one way, `None` to the unit[^p1]. "No item yet" is said this way throughout: a machine has no state
-/// before its first item, and [`Machine::fold_wrapped`] answers `None` for no items.
+/// A summary without a unit gains one as an `Option`: `None` is the summary of nothing. The
+/// crate says "no item yet" this way throughout. A machine has no state before its first
+/// item, and [`Machine::fold_wrapped`] answers `None` for no items.
+///
+/// # Laws
+/// With the `MutatedBy` impl for `Option<S>`, this is the free unit on a state that merges
+/// (Haskell's `Semigroup a => Monoid (Maybe a)`). Whatever maps `S` into a monoid, and keeps
+/// the merge, maps `Option<S>` into that monoid in one way, and sends `None` to the
+/// unit[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Unit.lift-hom`, `Unit.lift-unique`.
 impl<S> HasUnit for Option<S> {
@@ -258,7 +281,7 @@ impl<S> HasUnit for Option<S> {
         None
     }
 }
-/// `Option<S>` merges as `S` does; `None` changes nothing.
+/// `Option<S>` merges as `S` does, and `None` changes nothing.
 impl<S: MutatedBy<S>> MutatedBy<Option<S>> for Option<S> {
     type Contract = S::Contract;
     type Error = S::Error;
@@ -278,7 +301,7 @@ impl<A: HasUnit, B: HasUnit> HasUnit for (A, B) {
         (A::unit(), B::unit())
     }
 }
-/// Two states fed one stream: each eats its own copy of every item.
+/// Two states fed one stream: each one takes its own copy of every item.
 impl<T: Comonoid + Wysiwyg, A: InfalliblyMutatedBy<T>, B: InfalliblyMutatedBy<T>> MutatedBy<T>
     for (A, B)
 where
@@ -298,28 +321,68 @@ where
 /// How a machine changes a contract: what its yields provide, as a function of what its
 /// input provides.
 ///
+/// `Requires<N>` is what the input must give so that the yields give `N`. `Provides<G>` is
+/// what the yields give when the input gives `G`. [`Then`] uses `Requires` to turn the next
+/// machine's requirement into a requirement on this machine's input.
+///
+/// Every `impl Machine` names one of these as its `type YieldContract`. The choice describes
+/// the machine's **yields**, not the control flow of its step. Read the rows in order and
+/// take the first that fits:
+///
+/// | If your machine | Write | As in |
+/// |---|---|---|
+/// | yields one value for each item, and changes neither the keys nor the ending | [`Keeps`] | `Echo`, `Filter`, `Mealy`, `Enumerate` |
+/// | maps each item to a new value | [`Rekeys`] | `Map`, `Each` |
+/// | maps the value of a keyed item and keeps its key | [`KeepsKeys`] | `Values` |
+/// | gives its answer as the final value | [`Folds`] | `Endo` |
+/// | can stop before the input ends | [`Stops`] | `DfaMachine`, `Pulled` |
+/// | bounds the input to a known count | [`Takes`] | `Take` |
+/// | wraps another machine and changes nothing | `M::YieldContract` | `Box<M>`, `OrNone` |
+///
+/// For a machine that does two of these, compose them with [`After`]. A machine that folds
+/// and can stop writes `After<Folds, Stops>`, which is what `Find` and `Server` write.
+///
+/// A machine that drops items is not in this table. `Filter` yields `Option<T>` once for
+/// each item and drops nothing, so it writes [`Keeps`]; `iter::Iterator::only_some` drops
+/// the `None`s, and [`Filters`] describes that relation. The remaining types serve the
+/// combinators ([`Both`], [`Longer`], [`EndsAs`], [`InKey`]) and the finiteness relations
+/// ([`EndsBy`], [`Unordered`]).
+///
+/// The compiler cannot check the choice. A machine that claims more than its step keeps
+/// gives a wrong answer. A search for `type YieldContract` finds every place a choice is
+/// made.
+///
+/// # Laws
 /// `Requires` and `Provides` are a Galois connection between contracts ordered by
-/// [`Satisfies`]: at its best, `Requires<N> ≤ G` exactly when `N ≤ Provides<G>`, the left
-/// adjoint asking the least of the input that gets the need through. It is the law
+/// [`Satisfies`]: an adapter's output contract and its input requirement determine each
+/// other. At its best, `Requires<N> ≤ G` exactly when `N ≤ Provides<G>`, the left adjoint
+/// asking the least of the input that gets the requirement through. It is the law
 /// [`crate::base::RoundTripApprox`] states for values (`lower(a) ≤ b` ⟺ `a ≤ upper(b)`), at
 /// the level of contracts.
 pub trait ContractMorphism {
-    /// An input contract under which the yields provide `N`: what `then` asks of the input
-    /// so the next machine gets what it needs. `then` trusts it, so it must be sound: an
-    /// input that meets `Requires<N>` gives yields that meet `N`. Where no input can, a
-    /// clause is [`Refused`]. Best is the weakest (`Requires<N> ≤ G` exactly when
-    /// `N ≤ Provides<G>`); a stronger one is safe but refuses more.
+    /// An input contract under which the yields provide `N`: what `then` requires of the
+    /// input, so that the next machine gets what it requires. `then` trusts this type, so it
+    /// must be sound. An input that meets `Requires<N>` gives yields that meet `N`. Where no
+    /// input can, a clause is [`Refused`].
+    ///
+    /// # Laws
+    /// The best `Requires<N>` is the weakest one: `Requires<N> ≤ G` exactly when
+    /// `N ≤ Provides<G>`. A stronger one is sound, and it refuses more streams.
     type Requires<N: Clauses>: Clauses;
     /// What the yields provide when the input provides `G`.
     type Provides<G: Clauses>: Clauses;
 }
-/// Keeps every guarantee.
+/// Keeps every clause of the input's contract.
 pub struct Keeps;
 impl ContractMorphism for Keeps {
     type Requires<N: Clauses> = N;
     type Provides<G: Clauses> = G;
 }
-/// May change keys: keeps what is still true without the old keys[^p1].
+/// May change keys, so it keeps what is still true without the old keys.
+///
+/// # Laws
+/// A rekey drops the old keys. It demotes each clause the contract stated per key to the
+/// clause that holds across keys[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Keyed.rekey-demotes`.
 pub struct Rekeys;
@@ -333,29 +396,35 @@ impl ContractMorphism for KeepsKeys {
     type Requires<N: Clauses> = Unrevalued<N>;
     type Provides<G: Clauses> = Revalued<G>;
 }
-/// Changes only the finiteness clause, by a relation on its atoms (`execution::lattice::Rel`):
-/// `Provides` is the relation's image, `Requires` its universal preimage, both made from the
-/// one relation, so `Requires<N> ≤ G` exactly when `N ≤ Provides<G>`.
+/// Changes only the finiteness clause, by a relation on its atoms
+/// (`execution::lattice::Rel`).
+///
+/// # Laws
+/// `Provides` is the relation's image, and `Requires` is its universal preimage. Both come
+/// from the one relation, so `Requires<N> ≤ G` exactly when `N ≤ Provides<G>`.
 pub struct EndsBy<R>(P<R>);
 impl<R: lattice::Relation> ContractMorphism for EndsBy<R> {
     type Requires<N: Clauses> = WithEnd<N, lattice::Preimage<R, N::Finiteness>>;
     type Provides<G: Clauses> = WithEnd<G, lattice::Image<R, G::Finiteness>>;
 }
-/// After `take(n)`: it ends if the input ends or is endless, and may stall if the input may
-/// ([`lattice::Taking`]).
+/// The yields of `take(n)`. They end if the input ends or never ends, and they may stall if
+/// the input may stall ([`lattice::Taking`]).
 pub type Takes = EndsBy<lattice::Taking>;
-/// After dropping items (`filter`): what never ends may stall searching for the next item
-/// kept, and nothing that did not end ends ([`lattice::Filtering`]).
+/// The yields of a machine that drops items (`filter`). An input that never ends may stall
+/// while the machine looks for the next item it keeps. An input that does not end gives
+/// yields that do not end ([`lattice::Filtering`]).
 pub type Filters = EndsBy<lattice::Filtering>;
-/// A machine that may stop (`Break`): over a stream that never ends its yields end at the
-/// stop or go on; over one that may stall, the stop may come first ([`lattice::Stopping`]).
-/// What a machine whose step can `Break` composes into its `YieldContract`.
+/// The yields of a machine that may stop (`Break`). Write this one when your step can
+/// `Break`.
+///
+/// Over a stream that never ends, the yields end at the stop, or go on where the stop never
+/// comes. Over a stream that may stall, the stop may come first ([`lattice::Stopping`]).
 pub type Stops = EndsBy<lattice::Stopping>;
-/// Forgets the order across items. What follows it may not need an order:
+/// Forgets the order across items, so what follows it may not require an order:
 /// ```compile_fail
 /// use machines::{execution::*, fold::last, iter::declare, machines::*};
 /// let src = declare::<Plain, _>([(Side::Left, 1u8)], "a literal");
-/// // The two sides' yields come in no promised order, so the last one is not an answer.
+/// // The sides' yields arrive in no order the contract fixes, so the last is not an answer.
 /// Then(EachSide(Echo, Echo), last::<Option<(Side, u8)>>()).fold_wrapped(src);
 /// ```
 pub struct Unordered;
@@ -368,8 +437,9 @@ impl ContractMorphism for Unordered {
     >;
     type Provides<G: Clauses> = Execution<G::Idempotence, AnyOrder, G::Finiteness, G::ExitPolicy>;
 }
-/// A machine whose answer is its footnote: its yields must be read to the end, so what
-/// follows it may not stop early (`execution::Exits`). Cutting a fold short is refused:
+/// A machine whose answer is its final value. Its yields must be read to the end, so what
+/// follows it may not stop early (`execution::Exits`). The compiler rejects a fold cut
+/// short:
 /// ```compile_fail
 /// use machines::{execution::*, fold::{count, sum}, iter::{declare, Iterator}, machines::Machine};
 /// let src = declare::<Plain, _>([3u32, 1, 4], "a literal array");
@@ -388,27 +458,30 @@ impl ContractMorphism for Folds {
     type Provides<G: Clauses> =
         Execution<G::Idempotence, G::Consistency, G::Finiteness, lattice::Folded<G::ExitPolicy>>;
 }
-/// `A`'s clauses, with `B`'s ending: for a machine whose yields are `A`'s but end when
-/// another's do (`scan::Running(m)` ends as `m`'s yields end).
+/// `A`'s clauses, with `B`'s ending: for a machine whose yields are `A`'s, and end when
+/// another machine's yields end (`scan::Running(m)` ends as `m`'s yields end).
 ///
-/// Law: every clause is computed on its own ([`crate::execution::Ending`] reads only the
-/// finiteness), so where `A` and `B` are adjoint pairs, so is this.
+/// # Laws
+/// Every clause is computed on its own, and [`crate::execution::Ending`] reads only the
+/// finiteness. So where `A` and `B` are adjoint pairs, this one is an adjoint pair too.
 pub struct EndsAs<A, B>(P<(A, B)>);
 impl<A: ContractMorphism, B: ContractMorphism> ContractMorphism for EndsAs<A, B> {
     type Requires<N: Clauses> = WithEnd<A::Requires<N>, <B::Requires<N> as Clauses>::Finiteness>;
     type Provides<G: Clauses> = WithEnd<A::Provides<G>, <B::Provides<G> as Clauses>::Finiteness>;
 }
-/// `M`'s clauses, with the input's ending: for a machine that never stops though a part of
-/// it may ([`ErrorsInto`]: a stopped lane gives `None`, and the stream goes on).
+/// `M`'s clauses, with the input's ending: for a machine that never stops, though a part of
+/// it may stop ([`ErrorsInto`]: a part that has stopped gives `None`, and the stream goes
+/// on).
 pub type KeepsEnding<M> = EndsAs<M, Keeps>;
-/// Two morphisms read side by side: what both yields give together, the meet of the two in
-/// every clause ([`lattice::GivenMeet`]), and what an input must give for both to meet a need,
-/// the meet of the two pullbacks ([`lattice::NeedMeet`]). It is the total meet inside a
-/// morphism that two machines on one input need ([`Pair`], [`EachSide`]).
+/// Two morphisms read side by side: the meet taken inside a morphism, which two machines on
+/// one input require ([`Pair`], [`EachSide`]). What both sets of yields give together is the
+/// meet of the two in every clause ([`lattice::GivenMeet`]). What an input must give for both
+/// to meet a requirement is the meet of the two pullbacks ([`lattice::NeedMeet`]).
 ///
-/// Law: where `A` and `B` are adjoint pairs, so is this, on orders that say nothing per key:
+/// # Laws
+/// Where `A` and `B` are adjoint pairs, so is this one, on orders that say nothing per key:
 /// `G ⊨ NeedMeet<RA N, RB N>` ⟺ `G ⊨ RA N` and `G ⊨ RB N` ⟺ `PA G ⊨ N` and `PB G ⊨ N` ⟺
-/// `GivenMeet<PA G, PB G> ⊨ N`, each step a meet's universal property, clause by clause
+/// `GivenMeet<PA G, PB G> ⊨ N`. Each step is a meet's universal property, clause by clause
 /// (tested: `both_is_the_meet_of_two_morphisms`).
 pub struct Both<A, B>(P<(A, B)>);
 impl<A: ContractMorphism, B: ContractMorphism> ContractMorphism for Both<A, B> {
@@ -416,16 +489,18 @@ impl<A: ContractMorphism, B: ContractMorphism> ContractMorphism for Both<A, B> {
     type Provides<G: Clauses> = lattice::GivenMeet<A::Provides<G>, B::Provides<G>>;
 }
 /// The finiteness of two machines' yields read side by side, each until it stops, as
-/// [`Pair`] reads them: the pair yields while either part does, so it ends when both have,
-/// stalls when either does, and is endless when one is and the other ends or is endless
-/// ([`lattice::Merged`]), for each behaviour of the input. Its other clauses are the input's
-/// (compose it with [`Both`] by [`EndsAs`]).
+/// [`Pair`] reads them. The pair yields while either part yields. So the yields end when both
+/// parts have ended, and they stall when either part stalls. They never end when one part
+/// never ends, and the other part ends or never ends ([`lattice::Merged`]). That holds for
+/// each behaviour of the input. The other clauses are the input's; compose this type with
+/// [`Both`] through [`EndsAs`].
 ///
-/// Law: `Provides` is computed per atom of the input, so it preserves unions, and `Requires`
-/// is its universal preimage, made from the same per-atom images: they are adjoint. A part's
-/// ending is read from its morphism on a probe that differs from the input only in its ending,
-/// so this is exact where a part's ending depends only on its input's ending (every machine of
-/// the crate).
+/// # Laws
+/// `Provides` is computed per atom of the input, so it preserves unions. `Requires` is its
+/// universal preimage, made from the same per-atom images, so the two are adjoint. A part's
+/// ending is read from its morphism on a probe that differs from the input only in its
+/// ending. So this type is exact where a part's ending depends only on its input's ending,
+/// which holds for every machine of the crate.
 pub struct Longer<A, B>(P<(A, B)>);
 /// How two parts end, side by side, over an input `G`.
 type SideBySide<A, B, G> = lattice::Merged<
@@ -463,9 +538,14 @@ impl<A: ContractMorphism, B: ContractMorphism> ContractMorphism for After<A, B> 
     type Requires<N: Clauses> = A::Requires<B::Requires<N>>;
     type Provides<G: Clauses> = B::Provides<A::Provides<G>>;
 }
-/// A morphism applied inside each key, for a machine that needs `C` of each key's items.
-/// Within a key: what the morphism provides, its exit policy too, so the yields of a fold per
-/// key are read whole. Across keys: nothing, so what follows may not need an order:
+/// A morphism applied inside each key, for a machine that requires `C` of each key's items.
+/// Within a key it provides what the morphism provides, including the exit policy, so the
+/// yields of a fold per key are read whole. Across keys it provides nothing, so what follows
+/// it may not require an order:
+// ste-exception(9): every `// error:` comment in this file quotes an
+// `#[diagnostic::on_unimplemented]` message of `crate::execution` word for word, so a reader
+// can match the doctest against the compiler's output. A rewrite of "needs" to "requires"
+// there makes the quotation false.
 /// ```compile_fail,E0277
 /// use machines::{fold::sum, machines::each_key, prelude::*, vec};
 /// let pairs = vec![('a', 1u32), ('a', 2), ('b', 3)];
@@ -485,7 +565,7 @@ impl<A: ContractMorphism, B: ContractMorphism> ContractMorphism for After<A, B> 
 /// ```
 pub struct InKey<S, C>(P<(S, C)>);
 impl<S: ContractMorphism, C: Clauses> ContractMorphism for InKey<S, C> {
-    /// Across keys nothing is kept, so what follows may not need an order.
+    /// Across keys nothing is kept, so what follows may not require an order.
     type Requires<N: Clauses> = Execution<
         <S::Requires<N> as Clauses>::Idempotence,
         <N::Consistency as AfterRekey>::Unordered,
@@ -500,40 +580,46 @@ impl<S: ContractMorphism, C: Clauses> ContractMorphism for InKey<S, C> {
     >;
 }
 
-/// A machine's answer for a stream of no items: the footnote of nothing.
+/// A machine's answer for a stream of no items: the final value of nothing.
 ///
-/// No machine has a state before its first item, and none needs one: [`Machine::fold_wrapped`]
-/// answers `None` for no items, the unit every answer gains as an `Option`. A machine that
-/// has an answer of its own for no items (a total's zero, an empty `Vec`, a seeded
-/// machine's seed) gives it here, and [`Machine::fold`] returns it in place of `None`. It is
-/// an answer, not a state, so a machine whose state only an item can make (`Reduce` of
-/// `Max`, `TakeFirst`) has none, and `fold` is not offered for it:
+/// No machine has a state before its first item, and no machine requires one.
+/// [`Machine::fold_wrapped`] answers `None` for no items, the unit every answer gains as an
+/// `Option`. Some machines have an answer of their own for no items: a total's zero, an
+/// empty `Vec`, a seeded machine's seed. Such a machine gives that answer here, and
+/// [`Machine::fold`] returns it in place of `None`.
+///
+/// The answer for nothing is an answer, not a state. So a machine whose state only an item
+/// can make (`Reduce` of `Max`, `TakeFirst`) has none, and the compiler does not offer it
+/// `fold`:
 /// ```compile_fail
 /// use machines::{fold::max, prelude::*, vec};
 /// // The largest of no items is not an item.
 /// let _ = max::<u32>().fold(vec![3u32, 1]);
 /// ```
-/// The law: `of_nothing()` is what the machine means by no items. If the machine can also
-/// be stepped from a state `s` that its author hands out, `end(s)` is `of_nothing()`.
+///
+/// # Laws
+/// `of_nothing()` is what the machine means by no items. Where the machine can also be
+/// stepped from a state `s` that its author hands out, `end(s)` is `of_nothing()`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no answer for no items, so it has no `fold`",
     label = "use `fold_wrapped`, which gives `None` for no items",
     note = "the largest, smallest or last of no items is not an item: `max().fold_wrapped(items)` gives an `Option`; `fold` is for machines with an answer for nothing (`sum`, `count`, `FoldFrom`)"
 )]
 pub trait OfNothing<Footnote> {
-    /// The footnote for no items.
+    /// Gives the final value for no items.
     fn of_nothing(&self) -> Footnote;
 }
 
-/// Behaviour that steps a state. See the module docs.
+/// Behaviour that steps a state. The `machines` module documentation introduces machines.
 ///
-/// Promises:
-/// * `YieldContract::Provides<G>` is true of what it yields whenever its input provides
-///   `G`. So a machine whose step can `Break` does not keep `NeverEnds` (compose
-///   [`Filters`] or [`Takes`]), and one that never stops does not claim a part's stop
-///   ([`KeepsEnding`]): a fold relies on it to know whether it returns, and a server after
-///   it on it to know its input never ended. The compiler cannot check it; `type
-///   YieldContract` finds every place;
+/// # Contract
+/// A machine declares these two, and the compiler cannot check either one.
+/// * `YieldContract::Provides<G>` is true of what the machine yields whenever its input
+///   provides `G`. So a machine whose step can `Break` does not keep `NeverEnds`: compose
+///   [`Filters`] or [`Takes`]. A machine that never stops does not claim a part's stop:
+///   compose [`KeepsEnding`]. A fold reads this clause to know whether it returns, and a
+///   server after the machine reads it to know its input never ended. A search for `type
+///   YieldContract` finds every place a machine claims one;
 /// * if `InputContract` is weaker than [`Strict`], a later step cannot depend on what the
 ///   contract leaves open.
 #[diagnostic::on_unimplemented(
@@ -543,36 +629,39 @@ pub trait OfNothing<Footnote> {
     note = "a step with memory: `machines::Mealy(start, |state, item| ..)`; a state that eats items is folded (`items.fold(state)`), or made a machine with `fold::FoldFrom(state)`"
 )]
 pub trait Machine<Input, Footnote = ()> {
-    /// What it keeps between items.
+    /// The machine keeps one value of this type between items.
     type State;
-    /// What one step gives.
+    /// Each step gives one value of this type.
     type Yields;
-    /// What it needs of its input.
+    /// What the machine requires of its input.
     type InputContract: Clauses;
-    /// What its yields provide, given what its input provides.
+    /// What its yields provide, given what its input provides. The table on
+    /// [`ContractMorphism`] chooses this type.
     type YieldContract: ContractMorphism;
-    /// The first item: make the state, and give `Continue(y)`, or `Break` to want no more.
+    /// Takes the first item: makes the state, and gives `Continue(y)`, or `Break` to want no
+    /// more items.
     fn first_step(&self, t: Input) -> (Self::State, ControlFlow<(), Self::Yields>);
-    /// A later item.
+    /// Takes a later item.
     fn next_step(&self, state: &mut Self::State, t: Input) -> ControlFlow<(), Self::Yields>;
-    /// The input is over, or the machine stopped.
+    /// Ends the machine, after the input ran out or after the machine stopped.
     fn end(&self, state: Self::State) -> Footnote;
 
-    /// Read an iterator until it ends or this machine stops. What the steps give is
-    /// dropped; the footnote is the result, and `None` for an empty iterator.
+    /// Reads an iterator until it ends or until this machine stops. What the steps give is
+    /// dropped. The answer is the final value, and `None` for an iterator with no items.
     ///
     /// A fold is this machine, then a reader of its yields to the end: `self.then(r)`, where
-    /// `r` needs [`Ends`]. So the input meets two needs: this machine's, and `Ends` pulled
-    /// back through its `YieldContract` (`Requires<Ends>`), as [`Then`] pulls back the need
-    /// of what follows. A machine that stops says so in its yields ([`Takes`], [`Filters`]),
-    /// and then a stream that never ends may be its input:
+    /// `r` requires [`Ends`]. So the input meets two requirements: this machine's, and
+    /// `Ends` pulled back through its `YieldContract` (`Requires<Ends>`), as [`Then`] pulls
+    /// back the requirement of what follows. A machine that stops declares that in its
+    /// yields ([`Takes`], [`Filters`]), and then a stream that never ends may be its
+    /// input:
     /// ```
     /// use machines::{fold::take_first, iter::forever, machines::Machine};
     /// let naturals = forever(0u32, |n| (n, n + 1), "the n-th item, from n alone");
     /// assert_eq!(take_first().fold_wrapped(naturals), Some(0));
     /// ```
-    /// A server needs a stream that never ends (`NeverEnds`), and stops (`Break`) on a
-    /// shutdown item: its yields may end ([`Filters`]).
+    /// A server requires a stream that never ends (`NeverEnds`), and stops (`Break`) on a
+    /// shutdown item, so its yields may end ([`Filters`]).
     /// ```
     /// use machines::{execution::*, iter::forever, machines::{After, Folds, Machine, Stops}};
     /// use core::ops::ControlFlow::{self, Break, Continue};
@@ -582,7 +671,7 @@ pub trait Machine<Input, Footnote = ()> {
     ///     type State = u32;
     ///     type Yields = ();
     ///     type InputContract = Needs<RepeatsMatter, ConsistentOrder, NeverEnds, CanExitEarly>;
-    ///     /// Its answer is its footnote, and it stops on `Shutdown`.
+    ///     /// Its answer is its final value, and it stops on `Shutdown`.
     ///     type YieldContract = After<Folds, Stops>;
     ///     fn first_step(&self, r: Request) -> (u32, ControlFlow<(), ()>) {
     ///         let mut done = 0;
@@ -600,7 +689,7 @@ pub trait Machine<Input, Footnote = ()> {
     /// let requests = forever(0u32, |n| (if n == 3 { Request::Shutdown } else { Request::Work(n) }, n + 1), "the n-th request, from n alone");
     /// assert_eq!(Server.fold_wrapped(requests), Some(0 + 1 + 2));
     /// ```
-    /// A server fed a stream that ends is refused by its own need:
+    /// The server's own requirement rejects a stream that ends:
     /// ```compile_fail,E0277
     /// # use machines::{execution::*, machines::{After, Folds, Machine, Stops}, vec};
     /// # use core::ops::ControlFlow::{self, Continue};
@@ -617,21 +706,23 @@ pub trait Machine<Input, Footnote = ()> {
     /// // error: this stream may end, and this consumer needs one that never ends
     /// let _ = Server.fold_wrapped(vec![1u32, 2]);
     /// ```
-    /// A machine that never stops, over a stream that never ends, is refused by the reader:
+    /// The reader rejects a machine that never stops over a stream that never ends:
     /// ```compile_fail,E0277
     /// use machines::{fold::sum, iter::forever, machines::Machine};
     /// // error: this stream may give items for ever, and this consumer reads to the end
     /// let _ = sum::<u32>().fold(forever(1u32, |n| (n, n), "every step gives 1"));
     /// ```
     ///
-    /// Laws: `Requires` is the left adjoint of `Provides` ([`ContractMorphism`]), so the
-    /// input meets `Requires<Ends>` exactly when `items.through(self)` meets `Ends`, where the
-    /// morphism is exact; and meeting two needs is meeting their meet ([`Stricter`]).
+    /// To go on from a state, or to keep the state a run reached, hand the items to the sink
+    /// that [`Machine::start_at`] makes (from a state) or that [`Machine::unstarted`] makes
+    /// (from no state), then `open` that sink to take the machine and its state back. As a
+    /// sink, either one requires what this method requires ([`FoldNeeds`]), so `pump_into`
+    /// accepts it exactly where a fold reads it.
     ///
-    /// To go on from a state, or to keep the state a run reached: pump the items into
-    /// [`Machine::start_at`] (from a state) or [`Machine::unstarted`] (from none), and
-    /// `open` the sink to take the machine and its state back. As a sink either needs what
-    /// this does ([`FoldNeeds`]), so a faucet is pumped into it exactly where a fold reads it.
+    /// # Laws
+    /// `Requires` is the left adjoint of `Provides` ([`ContractMorphism`]). So the input
+    /// meets `Requires<Ends>` exactly when `items.through(self)` meets `Ends`, where the
+    /// morphism is exact. Meeting two requirements is meeting their meet ([`Stricter`]).
     fn fold_wrapped<I: IntoIterator<Item = Input>>(&self, items: I) -> Option<Footnote>
     where
         Self: Sized,
@@ -649,10 +740,10 @@ pub trait Machine<Input, Footnote = ()> {
         Some(self.end(state))
     }
 
-    /// This machine and a state for it, as one thing with the state inside: a
-    /// [`BlackboxMachine`], and so a [`Sink`](crate::push_based::Sink) a faucet can be pumped
-    /// into; and a machine of its own, which starts each run at a copy of the state. The state
-    /// is often one the caller held, or one a first item made.
+    /// Puts this machine and a state for it together, with the state inside. The result is a
+    /// [`BlackboxMachine`], and so a [`Sink`](crate::push_based::Sink) that `pump_into`
+    /// accepts. It is also a machine of its own, which starts each run at a copy of the
+    /// state. The state is often one the caller held, or one a first item made.
     fn start_at(self, state: Self::State) -> StartAt<Self, Input, Footnote>
     where
         Self: Sized,
@@ -664,8 +755,9 @@ pub trait Machine<Input, Footnote = ()> {
         }
     }
 
-    /// This machine before any item, as one thing: its first item makes its state, as in
-    /// `fold_wrapped`, and its footnote is `None` for no items. Nothing makes a state from nothing.
+    /// Puts this machine together with no state at all. Its first item makes its state, as in
+    /// `fold_wrapped`, and its final value is `None` for no items. Nothing makes a state from
+    /// nothing.
     fn unstarted(self) -> Unstarted<Self, Input, Footnote>
     where
         Self: Sized,
@@ -677,12 +769,14 @@ pub trait Machine<Input, Footnote = ()> {
         }
     }
 
-    /// `fold_wrapped`, with the machine's own answer for no items in place of `None`
-    /// ([`OfNothing`]). A stream is no items, or a first item and the rest, so this is all an
-    /// answer for nothing adds to `fold_wrapped`[^p1]: the two cannot
-    /// disagree on a stream that has an item, since `fold` is `fold_wrapped` there. It never starts
-    /// from the unit of the state's type, which a machine with a seed of its own (a header
-    /// it writes first) would not start from.
+    /// Runs `fold_wrapped`, with the machine's own answer for no items in place of `None`
+    /// ([`OfNothing`]). It never starts from the unit of the state's type. A machine with a
+    /// seed of its own, such as a header it writes first, does not start from that unit.
+    ///
+    /// # Laws
+    /// A stream is no items, or a first item and the rest. So an answer for nothing adds
+    /// nothing else to `fold_wrapped`[^p1]. The two cannot disagree on a stream that has an
+    /// item, because `fold` is `fold_wrapped` there.
     ///
     /// [^p1]: Proved in `agda/`: `Unit.fold-is-run-or-empty`.
     fn fold<I: IntoIterator<Item = Input>>(&self, items: I) -> Footnote
@@ -698,21 +792,26 @@ pub trait Machine<Input, Footnote = ()> {
     }
 }
 
-/// How a seed folds: as a state that eats each item. Inferred, never written.
+/// How a seed folds: as a state that takes each item. The compiler infers it, and nobody
+/// writes it.
 pub struct AsState;
-/// How a seed folds: as a machine with footnote `F`. Inferred, never written.
+/// How a seed folds: as a machine whose final value is `F`. The compiler infers it, and
+/// nobody writes it.
 pub struct AsMachine<F>(P<fn() -> F>);
 
-/// What a stream folds into from a seed ([`crate::iter::Iterator::fold_from`]): a state, which
-/// eats each item and is the answer (`Max(0)`, `Last(0)`, a map of summaries, `&mut held`), or
-/// a machine with an answer for no items ([`OfNothing`]), whose footnote is the answer
-/// (`count()`, `Pair(count(), sum())`). `How` ([`AsState`] or [`AsMachine`]) is inferred from
-/// the seed's type.
+/// What a stream folds into from a seed ([`crate::iter::Iterator::fold_from`]).
 ///
-/// A fold is the algebra, then a reader of what it yields to the end ([`Ends`]): the input
-/// meets the algebra's need (`Need`) and `Ends` pulled back through what it yields
-/// (`YieldContract::Requires<Ends>`). A state never stops, so it yields as its input ends
-/// ([`Folds`]); a machine that stops (`take_first()`, a server) reads a stream that never ends.
+/// A seed is one of two things. It is a state, which takes each item and is itself the
+/// answer: `Max(0)`, `Last(0)`, a map of summaries, or `&mut held`. Or it is a machine with
+/// an answer for no items ([`OfNothing`]), whose final value is the answer: `count()`, or
+/// `Pair(count(), sum())`. `How` ([`AsState`] or [`AsMachine`]) is inferred from the seed's
+/// type.
+///
+/// A fold is the algebra, then a reader of what it yields to the end ([`Ends`]). The input
+/// meets the algebra's requirement (`Need`), and `Ends` pulled back through what it yields
+/// (`YieldContract::Requires<Ends>`). A state never stops, so its yields end as its input
+/// ends ([`Folds`]). A machine that stops (`take_first()`, a server) reads a stream that
+/// never ends.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a seed `fold_from` can fold `{T}` into",
     label = "a seed is a state that eats each item, or a machine with an answer for no items",
@@ -721,13 +820,14 @@ pub struct AsMachine<F>(P<fn() -> F>);
     note = "a step with memory, an output per item: `xs.through(machines::Mealy(start, |state, item| ..))`"
 )]
 pub trait Algebra<T, How> {
-    /// What it needs of its input.
+    /// What the algebra requires of its input.
     type Need: Clauses;
     /// What it yields, given what its input provides.
     type YieldContract: ContractMorphism;
     /// The answer.
     type Answer;
-    /// Read `items` to their end, or until it stops: what `fold_from` runs.
+    /// Reads `items` to their end, or until the algebra stops. This is what `fold_from`
+    /// runs.
     fn fold_all<I: Iterator<Item = T>>(self, items: I) -> Self::Answer;
 }
 impl<T, S: InfalliblyMutatedBy<T>> Algebra<T, AsState> for S {
@@ -750,7 +850,7 @@ impl<T, F, M: Machine<T, F> + OfNothing<F>> Algebra<T, AsMachine<F>> for M {
         run(&self, items).unwrap_or_else(|| self.of_nothing())
     }
 }
-/// Read `items` through `m` until they end or it stops: `None` for no items.
+/// Reads `items` through `m` until they end or until `m` stops. Gives `None` for no items.
 pub(crate) fn run<T, F, M: Machine<T, F>, I: Iterator<Item = T>>(m: &M, mut items: I) -> Option<F> {
     let (mut state, flow) = m.first_step(items.next(Sealed::new())?);
     if flow.is_continue() {
@@ -762,10 +862,12 @@ pub(crate) fn run<T, F, M: Machine<T, F>, I: Iterator<Item = T>>(m: &M, mut item
     Some(m.end(state))
 }
 
-/// What a stream is scanned by from a seed ([`crate::iter::Iterator::scan_from`]): a state,
-/// read after every item (it is copied to be read, so it is `Clone` and [`Wysiwyg`]), or a
-/// machine, whose footnote is read after every item ([`crate::scan::Running`]). `How` is
-/// inferred, as for [`Algebra`].
+/// A seed that scans a stream ([`crate::iter::Iterator::scan_from`]).
+///
+/// A seed is one of two things. It is a state, read after every item: the scan copies it to
+/// read it, so it is `Clone` and [`Wysiwyg`]. Or it is a machine, whose final value is read
+/// after every item ([`crate::scan::Running`]). `How` is inferred, as it is for
+/// [`Algebra`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a seed `scan_from` can read after every `{T}`",
     label = "a seed is a state that eats each item (`Clone` and `Wysiwyg`, to be read), or a machine",
@@ -773,11 +875,11 @@ pub(crate) fn run<T, F, M: Machine<T, F>, I: Iterator<Item = T>>(m: &M, mut item
     note = "a step with memory, an output per item: `xs.through(machines::Mealy(start, |state, item| ..))`"
 )]
 pub trait Scanner<T, How> {
-    /// What it gives after each item.
+    /// What the seed gives after each item.
     type Answer;
-    /// It as a machine.
+    /// The seed, as a machine.
     type Machine: Machine<T, Self::Answer>;
-    /// It as a machine.
+    /// Gives the seed as a machine.
     fn scanner(self) -> Self::Machine;
 }
 impl<T, S: InfalliblyMutatedBy<T> + Clone + Wysiwyg> Scanner<T, AsState> for S {
@@ -795,11 +897,15 @@ impl<T, F, M: Machine<T, F>> Scanner<T, AsMachine<F>> for M {
     }
 }
 
-/// An algebra that needs no seed, for [`crate::iter::Iterator::fold`] and `scan`: a state with
-/// a unit ([`HasUnit`]: `Sum`, `Product`, `Option<Max<_>>`, a map of summaries), folded from it
-/// ([`crate::fold::FromUnit`]); or a machine that is its own unit, with an answer for no items
-/// ([`crate::fold::Count`], `FromUnit`). `xs.fold::<S>()` is Haskell's `mconcat` (`foldMap`) by
-/// the `Monoid` instance. A machine of your own may implement it, as `Count` does.
+/// An algebra that requires no seed, for [`crate::iter::Iterator::fold`] and `scan`.
+///
+/// It is a state with a unit ([`HasUnit`]: `Sum`, `Product`, `Option<Max<_>>`, a map of
+/// summaries), folded from that unit ([`crate::fold::FromUnit`]). Or it is a machine that is
+/// its own unit, with an answer for no items ([`crate::fold::Count`], `FromUnit`). A machine
+/// of your own may implement this trait, as `Count` does.
+///
+/// # Laws
+/// `xs.fold::<S>()` is Haskell's `mconcat` (`foldMap`) by the `Monoid` instance.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no unit, so `fold::<{Self}>()` and `scan::<{Self}>()` have nothing to start from",
     label = "`fold` and `scan` start from the type's unit; `fold_from` and `scan_from` start from a seed",
@@ -811,7 +917,7 @@ pub trait Unital<T> {
     type Answer;
     /// The machine that folds from the unit.
     type Machine: Machine<T, Self::Answer> + OfNothing<Self::Answer>;
-    /// The machine that folds from the unit.
+    /// Gives the machine that folds from the unit.
     fn unital() -> Self::Machine;
 }
 impl<T, S: HasUnit + InfalliblyMutatedBy<T>> Unital<T> for S {
@@ -822,56 +928,60 @@ impl<T, S: HasUnit + InfalliblyMutatedBy<T>> Unital<T> for S {
     }
 }
 
-/// A machine with its state inside: [`Machine`]'s associated types, less `State`. It is what
-/// an implementor writes when the state is the machine's own business, with [`step`], which
-/// changes it in place; with no state type to name, it is also what `dyn` holds
-/// ([`DynBlackbox`]). A faucet is given one as a [`crate::push_based::Sink`], whose
+/// A machine with its state inside: [`Machine`]'s associated types, less `State`.
+///
+/// This is what an implementor writes when the state is the machine's own business. [`step`]
+/// changes that state in place. It names no state type, so it is also what `dyn` holds
+/// ([`DynBlackbox`]). `pump_into` is given one as a [`crate::push_based::Sink`], whose
 /// by-value face cannot be stepped after it stops.
 ///
 /// A [`Machine`] and a blackbox machine are the same data held differently. A `Machine` is a
-/// description, used through `&self` any number of times, its state beside it with the type
-/// exposed, and no state until the first item: the exposed state is what lets a caller lend
-/// a cache, pair two states, or checkpoint a run. A blackbox machine is one running thing
-/// with its state inside. [`Machine::start_at`] makes one from a machine and a state for it;
-/// [`Machine::unstarted`], from a machine that has no state yet. A borrowed state that eats
-/// and refuses nothing, `&mut S`, is one already.
+/// description. It is used through `&self` any number of times, and its state sits beside it
+/// with the type exposed. It has no state until the first item. The exposed state is what
+/// lets a caller lend a cache, pair two states, or checkpoint a run. A blackbox machine is one
+/// running thing with its state inside. [`Machine::start_at`] makes one from a machine and a
+/// state for it, and [`Machine::unstarted`] makes one from a machine that has no state yet. A
+/// borrowed state that takes items and refuses nothing, `&mut S`, is one already.
 ///
-/// Its step may `Break`, so what it yields over its input is [`Stops`]: over a stream that
-/// never ends, its yields end at the stop or, if the stop does not come, stall. That is the
-/// yield contract of every blackbox machine, and so of every sink, through which a faucet
-/// pulls back [`Ends`] ([`crate::push_based::SinkEnds`]); its [`Machine`] view, [`Pulled`],
-/// says it. What is known more exactly is in `Contract`: a machine started at a state needs
-/// what a fold through it needs ([`FoldNeeds`]), and a borrowed state needs its input to end
-/// ([`AndEnds`]).
+/// Its step may `Break`, so what it yields over its input is [`Stops`]. Over a stream that
+/// never ends, its yields end at the stop, or stall where the stop does not come. That is
+/// the yield contract of every blackbox machine, and so of every sink, through which a
+/// `Faucet` pulls back [`Ends`] ([`crate::push_based::SinkEnds`]). Its [`Machine`] view,
+/// [`Pulled`], declares it. `Contract` holds what is known more exactly: a machine started
+/// at a state requires what a fold through it requires ([`FoldNeeds`]), and a borrowed state
+/// requires its input to end ([`AndEnds`]).
 ///
-/// Laws: `Contract` is the weakest contract its input may have, as
-/// [`Machine::InputContract`] is; and after `step` gives `Break`, it is ended, not stepped.
-/// A sink cannot break the second; code that holds the machine itself, or a `dyn` one,
-/// keeps it. Its answer is its `Footnote`, whoever ended it: it stopped, or the items ran
-/// out. Where the two mean different things, the footnote is an enum that says so (a
-/// fallible sink's is a `Result`, a search's an `Option`): either exit can carry either arm,
-/// since a parser fails at the end of its input and a search succeeds early.
+/// Its answer is its `Footnote`, whoever ended it: it stopped, or the items ran out. Where
+/// the two mean different things, the final value is an enum that separates them. A fallible
+/// sink's is a `Result`, and a search's is an `Option`. Either exit can carry either arm,
+/// because a parser fails at the end of its input and a search succeeds early.
+///
+/// # Laws
+/// `Contract` is the weakest contract its input may have, as [`Machine::InputContract`] is.
+/// After `step` gives `Break`, the caller ends the machine and does not step it again. A
+/// sink cannot break the second law; code that holds the machine itself, or a `dyn` one,
+/// keeps it.
 ///
 /// [`step`]: BlackboxMachine::step
 pub trait BlackboxMachine<Input> {
-    /// What one step gives: to a faucet, its heartbeat.
+    /// Each step gives one value of this type. A `Faucet` reads it as its `HeartBeat`.
     type Yields;
     /// Its answer once finished, whether it stopped or the items ran out.
     type Footnote;
-    /// What it needs of its input.
+    /// What the machine requires of its input.
     type Contract: Clauses;
-    /// One item: `Continue(y)`, or `Break` to want no more.
+    /// Takes one item: `Continue(y)`, or `Break` to want no more.
     fn step(&mut self, t: Input) -> ControlFlow<(), Self::Yields>;
-    /// No more items, or it stopped.
+    /// Ends the machine, after the items ran out or after it stopped.
     fn end(self) -> Self::Footnote
     where
         Self: Sized;
     /// [`end`](Self::end) for a boxed one, which is how a `dyn` machine is ended. Write
     /// `(*self).end()`.
     fn end_boxed(self: Box<Self>) -> Self::Footnote;
-    /// The same machine, saying nothing per item: its heartbeat is `()`. A faucet that is
-    /// known only as an [`Iterator`] (`impl Iterator`, or a type
-    /// parameter) is a faucet for the heartbeat `()`, and pumps into this.
+    /// Gives the same machine with nothing to say per item: its `HeartBeat` is `()`. A
+    /// `Faucet` that is known only as an [`Iterator`] (`impl Iterator`, or a type parameter)
+    /// is a `Faucet` for the `HeartBeat` `()`. `pump_into` accepts this machine.
     fn muted(self) -> Muted<Self>
     where
         Self: Sized,
@@ -904,7 +1014,7 @@ impl<T, B: BlackboxMachine<T>> BlackboxMachine<T> for Muted<B> {
     }
 }
 /// A blackbox machine behind a pointer, with no state type to name: input `T`, yields `Y`,
-/// footnote `F`, and what it needs, `C`.
+/// final value `F`, and `C` for what it requires.
 pub type DynBlackbox<'a, T, Y, F, C> =
     Box<dyn BlackboxMachine<T, Yields = Y, Footnote = F, Contract = C> + 'a>;
 
@@ -931,15 +1041,18 @@ pub struct StartAt<M: Machine<T, F>, T, F> {
     of: P<fn(T) -> F>,
 }
 impl<M: Machine<T, F>, T, F> StartAt<M, T, F> {
-    /// The machine and its state again, to step by hand, lend or keep.
+    /// Gives the machine and its state back, to step by hand, to lend, or to keep.
     pub fn open(self) -> (M, M::State) {
         (self.machine, self.state)
     }
 }
-/// What a fold through `M` needs of its input: `M`'s own need, met with [`Ends`] pulled back
-/// through its yields ([`Stricter`]), the two bounds of [`Machine::fold_wrapped`] as one. It is
-/// the need of `M` as a sink ([`StartAt`], [`Unstarted`]), so a faucet is pumped into it where
-/// a fold reads it: a server that stops takes a stream that never ends, a total does not.
+/// What a fold through `M` requires of its input: `M`'s own requirement, met with [`Ends`]
+/// pulled back through its yields ([`Stricter`]). It is the two bounds of
+/// [`Machine::fold_wrapped`] as one.
+///
+/// It is also what `M` requires as a sink ([`StartAt`], [`Unstarted`]), so `pump_into`
+/// accepts it exactly where a fold reads it. A server that stops takes a stream that never
+/// ends; a total does not.
 pub type FoldNeeds<M, T, F> = <<M as Machine<T, F>>::InputContract as Stricter<
     <<M as Machine<T, F>>::YieldContract as ContractMorphism>::Requires<Ends>,
 >>::Out;
@@ -961,10 +1074,11 @@ where
         (*self).end()
     }
 }
-/// A machine started at a state, as a machine: each run starts at a copy of the state (as
-/// [`Mealy`] starts at a copy of its seed), so a stream is pulled through it from there
-/// (`items.through(m.start_at(s))`). Its yields are `M`'s, with `M`'s own `YieldContract`:
-/// exact, where any other blackbox machine's view says only [`Stops`] ([`Pulled`]).
+/// A machine started at a state, as a machine. Each run starts at a copy of the state, as
+/// [`Mealy`] starts at a copy of its seed. So a stream is pulled through it from there
+/// (`items.through(m.start_at(s))`). Its yields are `M`'s, with `M`'s own `YieldContract`.
+/// That contract is exact, where any other blackbox machine's view declares only [`Stops`]
+/// ([`Pulled`]).
 /// ```
 /// use machines::{machines::{Machine, Mealy}, prelude::*, vec};
 /// let running = Mealy(0u32, |s: &mut u32, t: u32| { *s += t; *s });
@@ -992,15 +1106,16 @@ where
     }
 }
 
-/// Any blackbox machine as a [`Machine`]: its state is the blackbox itself, and each run
-/// starts at a copy of this one (as [`Mealy`] starts at a copy of its seed). Its step may
-/// `Break`, so its yields are [`Stops`]: the yield contract of every blackbox machine, and of
+/// Any blackbox machine as a [`Machine`]. Its state is the blackbox machine itself. Each run
+/// starts at a copy of this one, as [`Mealy`] starts at a copy of its seed. Its step may
+/// `Break`, so its yields are [`Stops`], the yield contract of every blackbox machine and of
 /// every sink ([`crate::push_based::SinkEnds`]). A machine started at a state is a machine of
 /// its own, with its machine's exact contract ([`StartAt`]).
 ///
-/// It is a wrapper, not `impl Machine for B`: coherence refuses that blanket (E0119), since a
-/// machine of the crate (`Then<A, B>`, `StartAt`) may be a blackbox machine too, downstream or
-/// here, and stable Rust has no specialization to prefer the exact contract over `Stops`.
+/// It is a wrapper, not `impl Machine for B`. Coherence rejects that blanket impl (E0119),
+/// because a machine of the crate (`Then<A, B>`, `StartAt`) may be a blackbox machine too,
+/// downstream or here. Stable Rust has no specialisation to prefer the exact contract over
+/// `Stops`.
 /// ```
 /// use machines::{base::Wysiwyg, execution::Strict, machines::{BlackboxMachine, Pulled}, prelude::*, vec};
 /// use core::ops::ControlFlow::{self, Break, Continue};
@@ -1044,15 +1159,15 @@ impl<T, B: BlackboxMachine<T> + Wysiwyg + Clone> Machine<T, B::Footnote> for Pul
 }
 
 /// A machine that has no state yet, as one thing: [`Machine::unstarted`]. Its first item
-/// makes the state; with no item there is none, and its footnote is `None`, as [`Machine::fold_wrapped`]
-/// answers.
+/// makes the state. With no item there is no state, and its final value is `None`, as
+/// [`Machine::fold_wrapped`] answers.
 pub struct Unstarted<M: Machine<T, F>, T, F> {
     machine: M,
     state: Option<M::State>,
     of: P<fn(T) -> F>,
 }
 impl<M: Machine<T, F>, T, F> Unstarted<M, T, F> {
-    /// The machine, and its state if an item made one.
+    /// Gives the machine back, with its state if an item made one.
     pub fn open(self) -> (M, Option<M::State>) {
         (self.machine, self.state)
     }
@@ -1077,9 +1192,12 @@ where
     }
 }
 
-/// One step of a machine that may not have started: the first item makes its state. This is
-/// every machine's free start, `None`[^p1]; `iter::Through`, [`Then`] and
-/// [`Unstarted`] step with it, and [`Machine::fold_wrapped`] is the fold from it.
+/// One step of a machine that may not have started: the first item makes its state.
+/// `iter::Through`, [`Then`] and [`Unstarted`] step with this function, and
+/// [`Machine::fold_wrapped`] is the fold from it.
+///
+/// # Laws
+/// `None` is every machine's free start[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Unit.one-fold-none`.
 pub(crate) fn step_or_start<T, F, M: Machine<T, F> + ?Sized>(
@@ -1097,10 +1215,11 @@ pub(crate) fn step_or_start<T, F, M: Machine<T, F> + ?Sized>(
     }
 }
 
-/// A borrowed state that eats and refuses nothing is a blackbox machine: it gives nothing per
-/// item, never stops, and its answer is the state the caller still holds. So a faucet pours
-/// into a sink the caller holds (`items.pump_into(&mut total)`), which needs no unit. Since it
-/// never stops, it needs what the state needs, and that its input ends ([`AndEnds`]).
+/// A borrowed state that takes items and refuses nothing is a blackbox machine. It gives
+/// nothing per item, it never stops, and its answer is the state the caller still holds. So a
+/// `pump_into` sends a `Faucet`'s items to a sink the caller holds
+/// (`items.pump_into(&mut total)`), and that sink requires no unit. It never stops, so it
+/// requires what the state requires, and that its input ends ([`AndEnds`]).
 impl<T, S: MutatedBy<T, Error = Infallible> + ?Sized> BlackboxMachine<T> for &mut S {
     type Yields = ();
     type Footnote = ();
@@ -1113,15 +1232,21 @@ impl<T, S: MutatedBy<T, Error = Infallible> + ?Sized> BlackboxMachine<T> for &mu
     fn end_boxed(self: Box<Self>) {}
 }
 
-/// What stopping at the first refusal adds to a state's need: what is eaten before it, and
-/// which item is refused, depend on the order, and the rest is not read[^p1].
+/// What a stop at the first refusal adds to a state's requirement. What the state took
+/// before the refusal depends on the order, and so does which item is refused. The rest of
+/// the stream is not read.
+///
+/// # Laws
+/// A fold that keeps the state it reached sees the order of the items before the
+/// refusal[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Kleisli.kept-sees-order`.
 pub type StopsAtErr = Needs<Idempotent, ConsistentOrder, AnyEnding, CanExitEarly>;
 
-/// A state that may refuse, as a blackbox machine: it stops at the first refusal, and its
+/// A state that may refuse, as a blackbox machine. It stops at the first refusal, and its
 /// answer is the state, or the refusal ([`try_folding`]). The state is often lent
-/// (`try_folding(&mut held)`), and then the caller keeps what was eaten before the refusal.
+/// (`try_folding(&mut held)`), and then the caller keeps what the state took before the
+/// refusal.
 pub struct TryFolding<S, E> {
     state: S,
     refused: Option<E>,
@@ -1162,21 +1287,22 @@ where
 }
 
 /// The ways to combine machines, as methods. They name no input, so they work on a machine
-/// that accepts several kinds of item (`Take`, `Echo`, `Count`, `FoldFrom<Sum<_>>`), whose
-/// input is known only once it runs. It is implemented for every type; the result is a
-/// machine when its parts are.
+/// that accepts several kinds of item: `Take`, `Echo`, `Count`, `FoldFrom<Sum<_>>`. Such a
+/// machine's input is known only once it runs. Every type implements this trait, and the
+/// result is a machine when its parts are machines.
 pub trait Compose: Sized {
-    /// This machine, then `b`: what this one yields goes into `b`. The footnote is both
-    /// footnotes, side by side; `b`'s is `None` when this one never yielded. A pure step
-    /// (`Map`, `Filter`) is usually clearer on the stream, where convenient:
-    /// `sum().fold_wrapped(xs.map(f))` rather than `Map(f).then(sum())`, whose footnote carries `Map`'s
-    /// `()`.
+    /// Gives this machine, then `b`: what this one yields goes into `b`. The final value is
+    /// both final values, side by side, and `b`'s is `None` when this machine never yielded.
+    ///
+    /// A pure step (`Map`, `Filter`) reads better on the stream, where the stream is to hand:
+    /// write `sum().fold_wrapped(xs.map(f))` rather than `Map(f).then(sum())`, whose final
+    /// value carries `Map`'s `()`.
     fn then<B>(self, b: B) -> Then<Self, B> {
         Then(self, b)
     }
-    /// The same machine with its footnote passed through `f`: the footnote's `map`, as a
-    /// fold's result maps (`foldl`'s `Fold` is a functor). It changes nothing else, so the
-    /// contracts are this machine's.
+    /// Gives the same machine with its final value passed through `f`: the final value's
+    /// `map`, as a fold's answer maps. It changes nothing else, so the contracts are this
+    /// machine's.
     /// ```
     /// use machines::{execution::*, fold::{count, sum, Sum}, iter::declare, machines::Pair, prelude::*};
     /// let src = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 5], "one reading each");
@@ -1184,24 +1310,27 @@ pub trait Compose: Sized {
     /// let mean = Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
     /// assert_eq!(mean.fold_wrapped(src()), Some(3));
     /// ```
+    ///
+    /// # Laws
+    /// A fold is a functor in its answer (`foldl`'s `Fold`), and this method is that
+    /// functor's `map`.
     fn map_footnote<F, G, H: Fn(F) -> G>(self, f: H) -> MapFootnote<Self, H, F> {
         MapFootnote(self, f, P)
     }
 
-    /// Items are `Result`s, and the first `Err` stops them. On a machine, `Ok` items go to
-    /// it and the first `Err` becomes the footnote. On a stream, it is the stream of the
-    /// `Ok`s before the first `Err`, which ends it and is kept: [`UntilErr::end`] gives it.
-    /// The rest is not read, so the input must be one that may be stopped (`CanExitEarly`).
-    /// Like `filter`, it may end where its input never ends.
+    /// Takes items that are `Result`s, and the first `Err` stops them. On a machine, the `Ok`
+    /// items go to the machine, and the first `Err` becomes the final value. On a stream, the
+    /// answer is the stream of the `Ok`s before the first `Err`. That `Err` ends the stream
+    /// and is kept: [`UntilErr::end`] gives it. The rest is not read, so the input must be
+    /// one that may be stopped (`CanExitEarly`). Like `filter`, it may end where its input
+    /// never ends.
     ///
-    /// Which `Ok`s come before the first `Err` depends on the order. In order, they are a
-    /// prefix, and any consumer reads them. In no order (a `HashSet`), they are a part no
-    /// order fixes ([`SoFar`] in the exit clause: what has arrived so far), and only a consumer that needs no order and may stop early reads
-    /// them (`any`, `all`). Law: a consumer that is commutative (`AnyOrder`) and safe to stop
-    /// early (`CanExitEarly`: its answer on a part is an answer) answers rightly for the part
-    /// before the first `Err` in any arrival order, since that is one such part; any other
-    /// consumer would answer for a part chosen by the arrival. A machine stops at the first
-    /// `Err` it is given, so its form needs an order ([`StopsAtErr`]).
+    /// Which `Ok`s come before the first `Err` depends on the order. In order they are a
+    /// prefix, and any consumer reads them. In no order, as from a `HashSet`, they are a part
+    /// that no order fixes: [`SoFar`] in the exit clause, which is what has arrived so far.
+    /// Only a consumer that requires no order, and may stop early, reads them (`any`,
+    /// `all`). A machine stops at the first `Err` it is given, so its form requires an order
+    /// ([`StopsAtErr`]).
     /// ```
     /// use machines::{fold::{sum, Sum}, prelude::*, vec};
     /// let parsed = || vec!["1", "2", "x", "4"].into_iter().map(|s| s.parse::<u32>());
@@ -1213,8 +1342,8 @@ pub trait Compose: Sized {
     /// assert!(oks.end().is_err());
     /// ```
     /// Over a stream with no order, a consumer that is commutative and may stop early reads
-    /// the `Ok`s before the first `Err`; one that reads to the end, or needs an order, is
-    /// refused at the consumer:
+    /// the `Ok`s before the first `Err`. The compiler rejects one that reads to the end, or
+    /// that requires an order:
     /// ```
     /// use machines::{collections::HashSet, prelude::*};
     /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
@@ -1227,6 +1356,12 @@ pub trait Compose: Sized {
     /// // needs the whole. A total of some part is not the total.
     /// let total = parsed.into_iter().until_err().fold(Sum(0));
     /// ```
+    ///
+    /// # Laws
+    /// Take a consumer that is commutative (`AnyOrder`) and safe to stop early
+    /// (`CanExitEarly`: its answer on a part is an answer). It answers rightly for the part
+    /// before the first `Err` in any arrival order, because that part is one such part. Any
+    /// other consumer answers for a part the arrival chose.
     fn until_err<E>(self) -> UntilErr<Self, E> {
         UntilErr {
             inner: self,
@@ -1234,11 +1369,11 @@ pub trait Compose: Sized {
         }
     }
 
-    /// Items are `Result`s: `Ok` items go to this machine and every `Err` to `errors`. The
-    /// footnote is this machine's footnote if there was no error, else the footnote of
-    /// `errors`: every error, as with `Validated`. It never stops (a stopped machine's `Ok`s
-    /// are dropped, and the errors go on), so its yields end as its input does
-    /// ([`KeepsEnding`]):
+    /// Takes items that are `Result`s: the `Ok` items go to this machine, and every `Err`
+    /// goes to `errors`. The final value is this machine's final value where there was no
+    /// error. Otherwise it is the final value of `errors`, which holds every error, as
+    /// `Validated` does. It never stops, because the `Ok`s of a stopped machine are dropped
+    /// and the errors go on. So its yields end as its input ends ([`KeepsEnding`]):
     /// ```
     /// use machines::{fold::{count, take_first}, machines::{Compose, Machine}, prelude::*, vec};
     /// let parsed = vec![Ok(1u32), Err('x'), Ok(2), Err('y')];
@@ -1254,15 +1389,18 @@ pub trait Compose: Sized {
         ErrorsInto(self, errors)
     }
 
-    /// The same machine with `None` as its answer for no items, and `Some` of its footnote
-    /// otherwise: the unit every answer gains as an `Option` (Haskell's `Maybe` over a
-    /// semigroup), so a machine with no answer of its own for nothing is folded
-    /// ([`Algebra`]). It changes nothing else.
+    /// Gives the same machine with `None` as its answer for no items, and `Some` of its final
+    /// value otherwise. It changes nothing else, so a machine with no answer of its own for
+    /// nothing is folded ([`Algebra`]).
     /// ```
     /// use machines::{fold::{take_first, Max}, iter::forever, machines::Compose, prelude::*, vec};
     /// assert_eq!(forever(7u32, |n| (n, n + 1), "from n alone").fold_from(take_first().or_none()), Some(7));
     /// assert_eq!(vec![0u32; 0].into_iter().fold_from(take_first().or_none()), None);
     /// ```
+    ///
+    /// # Laws
+    /// This is the unit every answer gains as an `Option`: Haskell's `Maybe` over a
+    /// semigroup.
     fn or_none(self) -> OrNone<Self> {
         OrNone(self)
     }
@@ -1294,7 +1432,7 @@ impl<F, M> OfNothing<Option<F>> for OrNone<M> {
     }
 }
 
-/// A machine with its footnote mapped: [`Compose::map_footnote`].
+/// A machine with its final value mapped: [`Compose::map_footnote`].
 pub struct MapFootnote<M, H, F>(M, H, P<fn(F)>);
 impl<T, F, G, M: Machine<T, F>, H: Fn(F) -> G> Machine<T, G> for MapFootnote<M, H, F> {
     type State = M::State;
@@ -1345,8 +1483,8 @@ impl<T, F, M: ?Sized + Machine<T, F>> Machine<T, F> for Box<M> {
     }
 }
 
-/// `a.then(b)`. It needs what `a` needs, and what `a` must be given so that `b` gets what
-/// it needs. `b` has no state until `a` first yields.
+/// `a.then(b)`. It requires what `a` requires, and what `a` must be given so that `b` gets
+/// what it requires. `b` has no state until `a` first yields.
 pub struct Then<A, B>(pub A, pub B);
 type ThenNeeds<T, FA, FB, A, B> = <<A as Machine<T, FA>>::InputContract as Stricter<
     <<A as Machine<T, FA>>::YieldContract as ContractMorphism>::Requires<
@@ -1453,8 +1591,8 @@ where
     type State = Validated<Stoppable<M::State>, Stoppable<N::State>>;
     type Yields = Option<M::Yields>;
     type InputContract = <M::InputContract as Stricter<N::InputContract>>::Out;
-    /// `M`'s, but it never stops: a stopped `M` gives `None` and the errors go on, so its
-    /// yields end as its input does ([`KeepsEnding`]).
+    /// `M`'s, but it never stops. A stopped `M` gives `None` and the errors go on, so its
+    /// yields end as its input ends ([`KeepsEnding`]).
     type YieldContract = KeepsEnding<M::YieldContract>;
     fn first_step(&self, t: Result<T, E>) -> (Self::State, ControlFlow<(), Self::Yields>) {
         match t {
@@ -1478,7 +1616,7 @@ where
             }
             (Validated::Valid(_), Err(e)) => {
                 let err = start_lane(&self.1, e).0;
-                // The valid side's state moves next to the first error.
+                // The valid part's state moves next to the first error.
                 let placeholder = Validated::Invalid(None, err);
                 if let (Validated::Valid(ok), Validated::Invalid(slot, _)) =
                     (core::mem::replace(state, placeholder), &mut *state)
@@ -1497,8 +1635,8 @@ where
     }
 }
 
-/// The state of [`ErrorsInto`]: no error yet, or the errors' state and the valid side's,
-/// if it has started.
+/// The state of [`ErrorsInto`]: no error yet, or the errors' state together with the valid
+/// part's state, where that part has started.
 pub enum Validated<S, E> {
     /// Every item so far was `Ok`.
     Valid(S),
@@ -1506,8 +1644,8 @@ pub enum Validated<S, E> {
     Invalid(Option<S>, E),
 }
 
-/// A machine's state, and whether it has stopped: a stopped one is not stepped again.
-/// [`Pair`]'s state is two of them; `Stoppable::new(s)` is one running at `s`.
+/// A machine's state, and whether it has stopped. Nothing steps a stopped machine again.
+/// [`Pair`]'s state is two of these, and `Stoppable::new(s)` is one running at `s`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Stoppable<S> {
     state: S,
@@ -1538,13 +1676,13 @@ impl<S: Finite> Finite for Stoppable<S> {
         }
     }
 }
-/// Start a machine on its first item.
+/// Starts a machine on its first item.
 fn start_lane<T, F, M: Machine<T, F>>(m: &M, t: T) -> (Stoppable<M::State>, Option<M::Yields>) {
     let (state, flow) = m.first_step(t);
     let stopped = flow.is_break();
     (Stoppable { state, stopped }, continued(flow))
 }
-/// One step of the machine in `lane`, starting it if it has no state yet.
+/// One step of the machine in one part, which this function starts if it has no state yet.
 fn step_lane<T, F, M: Machine<T, F>>(
     m: &M,
     lane: &mut Option<Stoppable<M::State>>,
@@ -1568,7 +1706,7 @@ fn step_lane<T, F, M: Machine<T, F>>(
 }
 
 // What each machine answers for no items ([`OfNothing`]). A combinator answers what its
-// parts do; a machine whose footnote says nothing says it of no items too.
+// parts answer, and a machine whose final value is `()` gives `()` for no items too.
 impl<F, G, M: OfNothing<F>, H: Fn(F) -> G> OfNothing<G> for MapFootnote<M, H, F> {
     fn of_nothing(&self) -> G {
         (self.1)(self.0.of_nothing())
@@ -1584,7 +1722,7 @@ impl<F, M: ?Sized + OfNothing<F>> OfNothing<F> for Box<M> {
         (**self).of_nothing()
     }
 }
-/// Nothing in, so nothing reached `b`: its footnote is `None`, as when `a` never yields.
+/// Nothing in, so nothing reached `b`: its final value is `None`, as when `a` never yields.
 impl<FA, FB, A: OfNothing<FA>, B> OfNothing<(FA, Option<FB>)> for Then<A, B> {
     fn of_nothing(&self) -> (FA, Option<FB>) {
         (self.0.of_nothing(), None)
@@ -1615,7 +1753,7 @@ impl<K, F, M> OfNothing<std::collections::HashMap<K, F>> for EachKey<K, M> {
         std::collections::HashMap::new()
     }
 }
-/// Nothing found.
+/// Nothing was found, so the answer is `None`.
 impl<T, F> OfNothing<Option<T>> for Find<F> {
     fn of_nothing(&self) -> Option<T> {
         None
@@ -1644,7 +1782,7 @@ nothing_to_say! {
     [K] PerKey<K>;
 }
 
-/// Gives what it takes: the identity of `then`.
+/// Gives back what it takes: the identity of `then`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Echo;
 impl<T> Machine<T> for Echo {
@@ -1662,7 +1800,7 @@ impl<T> Machine<T> for Echo {
 }
 
 /// A function, item by item: `return`, or `pure`, for machines (`arr`, in the arrow
-/// vocabulary). It has no state and never stops. It may change keys, so it provides only
+/// vocabulary). It has no state and it never stops. It may change keys, so it provides only
 /// what is still true without the old keys.
 #[derive(Clone, Copy)]
 pub struct Map<F>(pub F);
@@ -1680,9 +1818,12 @@ impl<X, B, F: Fn(X) -> B> Machine<X> for Map<F> {
     fn end(&self, _: ()) {}
 }
 
-/// Changes the values of pairs and keeps the keys, so it keeps every guarantee stated
-/// about those keys[^p1]. A value may itself be a pair; what was
-/// stated about the values' own keys is weakened as by `rekey` ([`KeepsKeys`]).
+/// Changes the values of pairs and keeps the keys, so it keeps every clause declared about
+/// those keys. A value may itself be a pair, and what was declared about the values' own keys
+/// is demoted as `rekey` demotes it ([`KeepsKeys`]).
+///
+/// # Laws
+/// A map of the values keeps every clause stated about the keys[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Keyed.map-values-keeps`.
 #[derive(Clone, Copy)]
@@ -1701,8 +1842,8 @@ impl<K, V, W, F: Fn(V) -> W> Machine<(K, V)> for Values<F> {
     fn end(&self, _: ()) {}
 }
 
-/// Keeps the items `f` says yes to; gives `None` for the others, so it yields once per
-/// item. Dropping the `None`s (`iter::Iterator::only_some`) is what may stall.
+/// Keeps the items `f` accepts, and gives `None` for the others, so it yields once per item.
+/// The step that drops the `None`s (`iter::Iterator::only_some`) is the one that may stall.
 #[derive(Clone, Copy)]
 pub struct Filter<F>(pub F);
 impl<T, F: Fn(&T) -> bool> Machine<T> for Filter<F> {
@@ -1720,23 +1861,38 @@ impl<T, F: Fn(&T) -> bool> Machine<T> for Filter<F> {
 }
 
 /// A deterministic finite automaton run from a table: a [`Machine`] whose state and input are
-/// [`Finite`], its step tabulated once. One class load and one cell load per item, no branch
-/// on the state. Use it where a `match` on (state, input) is the hot loop: a lexer, a
-/// validator, a parser's byte loop.
+/// [`Finite`], its step tabulated once.
 ///
-/// Classically a DFA is `(Q, Σ, δ, q₀, F)`, with `δ : Q × Σ → Q` and `F ⊆ Q`. Here:
-/// * `Q` is `S: Finite`, `Σ` is `I: Finite`;
-/// * `δ`, with an output `λ` on each transition (a Mealy machine), is
-///   `step : S × I → S × ControlFlow<(), Y>`;
-/// * a partial `δ`, or a dead state, is a cell that gives `Break`: the run stops there;
-/// * `q₀` is `start`;
-/// * `F ⊆ Q` is generalised to `done : S → F`, read when the input ends: acceptance is
-///   `F = bool`;
-/// * the input classes are the kernel of `i ↦ (s ↦ step(s, i))`: two inputs share a class
-///   exactly when every state steps alike on them. They are derived, not supplied.
+/// It does one class load and one cell load per item, and no branch on the state. Use it
+/// where a `match` on (state, input) is the hot loop: a lexer, a validator, or a parser's
+/// byte loop.
 ///
-/// A Moore machine (an output `ρ` per state) embeds as `λ = ρ ∘ δ`:
-/// `|s, i| { let t = δ(s, i); (t, Continue(ρ(t))) }`.
+/// * **Built** once, from a step ([`DfaMachine::tabulate`]) or from any machine with finite
+///   state ([`DfaMachine::of`]: a [`Then`] or [`Pair`] of DFAs is one table). It is shared
+///   through `&self`, and each run's state is an `S`.
+/// * **Resumed** at any state with [`Machine::start_at`]: a sink, and a machine of its own.
+/// * **Takes a block of items** ([`Seq`]) at a state, on the table alone. It gives `Ok` when
+///   no item stops it, and the state is then the state after the block's items in order.
+///   Otherwise it gives [`Stopped`] and leaves the state untouched; step the block's items
+///   one at a time to reach the stop. The yields are dropped, so take blocks where the answer
+///   is the state or the final value. A block comes from `Seq::chunks` or
+///   `Seq::split_inclusive`.
+/// * **Yields** are [`Stops`], because a cell may `Break`. That is exact up to the decision
+///   still open on finiteness, where a stop that may never come counts as a stall
+///   ([`lattice::Stopping`]).
+/// * **Sizes** are the types': classes `I::N`, rows `S::N`, each row the class count rounded
+///   up to a power of two. A table past `2^24` cells, or an `I` past `2^16` values, is a
+///   build error:
+// ste-exception(9): the `// error:` comment below quotes the `const` assert message word for
+// word, so a reader can match the doctest against the compiler's output.
+/// ```compile_fail,E0080
+/// use machines::machines::DfaMachine;
+/// use core::ops::ControlFlow::Continue;
+/// // error: a DfaMachine's input has at most 2^16 values, and its table at most 2^24 cells
+/// let _ = DfaMachine::tabulate((0u8, false), |s, _: (u8, u8)| (s, Continue(())), |_| ());
+/// ```
+///
+/// # Examples
 /// ```
 /// use machines::{collections::Seq, machines::{DfaMachine, Machine, MutatedBy, Stopped}};
 /// use core::ops::ControlFlow::{Break, Continue};
@@ -1756,34 +1912,31 @@ impl<T, F: Fn(&T) -> bool> Machine<T> for Filter<F> {
 /// assert!(!dfa.fold("abx".bytes()));
 /// assert!(!dfa.fold("".bytes())); // no bytes: done(start)
 ///
-/// // Resumed at a state, it eats a run whole: the run's items, in order, on the table alone.
+/// // Resumed at a state, it takes a whole block of items: the block's items, in order, on
+/// // the table alone.
 /// let mut at = (&dfa).start_at(dfa.start());
 /// assert_eq!(at.try_eat(Seq::from(b"ab")), Ok(()));
 /// assert_eq!(at.try_eat(Seq::from(b"bx")), Err(Stopped)); // `x` stops it: refused, untouched
 /// assert_eq!(at.open().1, Q::A);
 /// ```
 ///
-/// * **Built** once, from a step ([`DfaMachine::tabulate`]) or from any machine with finite
-///   state ([`DfaMachine::of`]: a [`Then`] or [`Pair`] of DFAs is one table). Shared through
-///   `&self`; each run's state is an `S`.
-/// * **Resumed** at any state with [`Machine::start_at`]: a sink, and a machine of its own.
-/// * **Eats a run** ([`Seq`]) at a state, on the table alone: `Ok` when no item stops it, the
-///   state then that after its items in order; else [`Stopped`], untouched (step the run's
-///   items to the stop). The yields are dropped: eat runs where the answer is the state or
-///   footnote. Runs come from `Seq::chunks` or `Seq::split_inclusive`.
-/// * **Yields** are [`Stops`]: a cell may `Break`. Exact up to the decision still open on
-///   finiteness: a stop that may never come counts as a stall ([`lattice::Stopping`]).
-/// * **Sizes** are the types': classes `I::N`, rows `S::N`, each row the class count rounded
-///   up to a power of two. A table past `2^24` cells, or an `I` past `2^16` values, is a
-///   build error:
-/// ```compile_fail,E0080
-/// use machines::machines::DfaMachine;
-/// use core::ops::ControlFlow::Continue;
-/// // error: a DfaMachine's input has at most 2^16 values, and its table at most 2^24 cells
-/// let _ = DfaMachine::tabulate((0u8, false), |s, _: (u8, u8)| (s, Continue(())), |_| ());
-/// ```
-///
 /// # Laws
+/// A deterministic finite automaton is classically `(Q, Σ, δ, q₀, F)`, with `δ : Q × Σ → Q`
+/// and `F ⊆ Q`. Here:
+/// * `Q` is `S: Finite`, and `Σ` is `I: Finite`;
+/// * `δ`, with an output `λ` on each transition, which makes it a Mealy machine, is
+///   `step : S × I → S × ControlFlow<(), Y>`;
+/// * a partial `δ`, or a dead state, is a cell that gives `Break`, and the run stops there;
+/// * `q₀` is `start`;
+/// * `F ⊆ Q` is generalised to `done : S → F`, read when the input ends. Acceptance is the
+///   case `F = bool`;
+/// * the input classes are the kernel of `i ↦ (s ↦ step(s, i))`: two inputs share a class
+///   exactly when every state steps alike on them. The build derives them, and no caller
+///   supplies them.
+///
+/// A Moore machine has an output `ρ` per state, and embeds here as `λ = ρ ∘ δ`:
+/// `|s, i| { let t = δ(s, i); (t, Continue(ρ(t))) }`.
+///
 /// For `d = DfaMachine::tabulate(start, step, done)`:
 /// * **Table = function:** `d.next_step(&mut s, i)` gives `step(s, i)`'s flow and leaves
 ///   `step(s, i)`'s state in `s`; `d.end(s) = done(s)`; `d.first_step(i)` is `next_step` from
@@ -1792,23 +1945,25 @@ impl<T, F: Fn(&T) -> bool> Machine<T> for Filter<F> {
 ///   every correct classing factors through this one (the coarsest)[^p1]. Tested on all pairs.
 /// * **Action:** running `xs` then `ys` is running `xs ++ ys`[^p2]; so resuming at the state
 ///   after `xs` and reading `ys` is reading `xs ++ ys`[^p3].
-/// * **Runs:** a run is eaten as its items in order when no cell breaks, and refused
-///   untouched when one does[^p4]. Tested on every word up to length 6, in runs of 1, 2, 3.
+/// * **Blocks:** a block of items is taken as its items in order when no cell breaks, and
+///   refused untouched when one cell breaks[^p4]. Tested on every word up to length 6, in
+///   blocks of 1, 2 and 3.
 /// * **Mealy trace:** with no `Break` in `xs`, the yields over `xs ++ ys` are those over `xs`,
 ///   then those over `ys` from the state after `xs`[^p5].
 /// * **Closure:** `DfaMachine::of(&m, s)` is `m.start_at(s)` on every word, for `m` with
 ///   finite state. Tested for `Then` and `Pair` of DFAs on every word up to length 6 over a
 ///   small alphabet.
 ///
-/// In Haskell: `foldl' step start` with `step` memoised (`Data.Machine.Mealy`, finite).
+/// The category theory is exact. For finite `S` and `I`, the table is the isomorphism
+/// `Hom(S × I, X) ≅ X^{|S|·|I|}` at `X = S × (1 + Y)`, which is the first law. The classes
+/// are the image factorisation `I ↠ I/ker κ ↣ (S × (1 + Y))^S` of the curried step `κ`, which
+/// is the second law. `feed` is a monoid homomorphism `I* → End(S)ᵒᵖ`. Finite sets are closed
+/// under `×` and `1 + −`, `Then`'s state is `S₁ × (1 + S₂)`, and `Pair`'s is
+/// `(2·S₁) × (2·S₂)`. So `of` applies to any composite of DFAs, and it changes the
+/// representation, not the behaviour, which is the closure law. `S` is the caller's state
+/// type, so it is not the minimal (Myhill–Nerode) one.
 ///
-/// Category theory, exact: for finite `S`, `I`, the table is the iso
-/// `Hom(S × I, X) ≅ X^{|S|·|I|}` at `X = S × (1 + Y)` (the first law). The classes are the
-/// image factorisation `I ↠ I/ker κ ↣ (S × (1 + Y))^S` of the curried step `κ` (the second).
-/// `feed` is a monoid homomorphism `I* → End(S)ᵒᵖ`. Finite sets are closed under `×` and
-/// `1 + −`, and `Then`'s state is `S₁ × (1 + S₂)`, `Pair`'s `(2·S₁) × (2·S₂)`: so `of` applies
-/// to any composite of DFAs, and changes its representation, not its behaviour (the closure
-/// law). `S` is the user's, so not the minimal (Myhill–Nerode) one.
+/// In Haskell: `foldl' step start` with `step` memoised (`Data.Machine.Mealy`, finite).
 ///
 /// [^p1]: Proved in `agda/`: `Dfa.classes-are-positions`, `Dfa.kernel`, `Dfa.columns`.
 /// [^p2]: Proved in `agda/`: `Action.feed-++`.
@@ -1836,12 +1991,14 @@ pub struct DfaMachine<I, S, Y, F> {
 /// The bit of a jump that says its cell breaks: above every row start (`< 2^24`).
 const STOPS: u32 = 1 << 31;
 
-/// A run held an item on which the machine stops: a [`DfaMachine`] at a state refuses that
-/// run untouched. Step its items ([`BlackboxMachine::step`]) to reach the stop.
+/// A block of items held an item on which the machine stops, so a [`DfaMachine`] at a state
+/// refused that block untouched. Step the block's items one at a time
+/// ([`BlackboxMachine::step`]) to reach the stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stopped;
 
-/// Whether `from_index(index(x)) == x`, and `index(x) < N`, for every `x = from_index(i)`.
+/// Tells whether `from_index(index(x)) == x`, and `index(x) < N`, for every
+/// `x = from_index(i)`.
 fn round_trips<X: Finite>() -> bool {
     use core::iter::Iterator as Std;
     Std::all(&mut (0..X::N), |i| {
@@ -1851,9 +2008,12 @@ fn round_trips<X: Finite>() -> bool {
 }
 
 impl<I: Finite, S: Finite, Y: Clone + PartialEq, F> DfaMachine<I, S, Y, F> {
-    /// Tabulate `step` from every state on every input, and `done` on every state. Total:
-    /// the types say every index is in range. The classes are derived (`I::N · S::N` calls of
-    /// `step`). Panics if a `Finite` impl breaks its round trip.
+    /// Tabulates `step` from every state on every input, and `done` on every state. The
+    /// method is total, because the types say every index is in range. The build derives the
+    /// classes, with `I::N · S::N` calls of `step`.
+    ///
+    /// # Panics
+    /// Panics where a `Finite` impl breaks its round trip.
     pub fn tabulate(
         start: S,
         step: impl Fn(S, I) -> (S, ControlFlow<(), Y>),
@@ -1914,10 +2074,10 @@ impl<I: Finite, S: Finite, Y: Clone + PartialEq, F> DfaMachine<I, S, Y, F> {
         }
     }
 
-    /// Tabulate a machine from a state: its `next_step` from every state, its `end` on every
-    /// state. The table is `m.start_at(start)` (the closure law), so a machine built from
-    /// DFAs is one table: a [`Then`] from `(a.start(), None)`, a [`Pair`] from
-    /// `(Stoppable::new(a.start()), Stoppable::new(b.start()))`.
+    /// Tabulates a machine from a state: its `next_step` from every state, and its `end` on
+    /// every state. The table is `m.start_at(start)`, by the closure law, so a machine built
+    /// from DFAs is one table. A [`Then`] starts from `(a.start(), None)`, and a [`Pair`]
+    /// from `(Stoppable::new(a.start()), Stoppable::new(b.start()))`.
     /// ```
     /// use machines::{machines::{DfaMachine, Machine, Then}, vec};
     /// use core::ops::ControlFlow::Continue;
@@ -1941,11 +2101,12 @@ impl<I: Finite, S: Finite, Y: Clone + PartialEq, F> DfaMachine<I, S, Y, F> {
 }
 
 impl<I: Finite, S: Finite, Y, F> DfaMachine<I, S, Y, F> {
-    /// The start state: where `first_step` steps from, and a state to resume at.
+    /// Gives the start state: where `first_step` steps from, and a state to resume at.
     pub fn start(&self) -> S {
         self.start
     }
-    /// The class of `i`: two inputs share one exactly when every state steps alike on them.
+    /// Gives the class of `i`: two inputs share one exactly when every state steps alike on
+    /// them.
     #[inline(always)]
     fn class(&self, i: I) -> usize {
         usize::from(self.classes[i.index()])
@@ -1954,7 +2115,8 @@ impl<I: Finite, S: Finite, Y, F> DfaMachine<I, S, Y, F> {
     fn cell(&self, s: S, i: I) -> &(S, ControlFlow<(), Y>) {
         &self.cells[(s.index() << self.shift) | self.class(i)]
     }
-    /// The state after `items` from `s`, on the jump table; `None` if a cell breaks.
+    /// Gives the state after `items` from `s`, on the jump table, and `None` where a cell
+    /// breaks.
     #[inline]
     fn walk(&self, s: S, items: &[I]) -> Option<S> {
         use core::iter::Iterator as Std;
@@ -1996,9 +2158,10 @@ impl<I: Finite, S: Finite, Y, F: Clone> OfNothing<F> for DfaMachine<I, S, Y, F> 
         self.done[self.start.index()].clone()
     }
 }
-/// A DFA at a state eats a run of items whole, on the table, as eating them in order
-/// (`feed-++`); a run with an item that stops it is refused untouched ([`Stopped`]). The
-/// yields are dropped. Its need is the DFA's: each item once, in order, and so is the run's.
+/// A DFA at a state takes a whole block of items, on the table, as it takes them one at a
+/// time in order (`feed-++`). It refuses a block that holds an item which stops it, and it
+/// leaves the state untouched ([`Stopped`]). The yields are dropped. It requires what the DFA
+/// requires, each item once and in order, and so does the block.
 macro_rules! dfa_eats_runs {
     ($([$($g:tt)*] $m:ty;)*) => { $(
         impl<'a, $($g)* I, S, Y, F, G> MutatedBy<Seq<'a, I, G>> for StartAt<$m, I, F>
@@ -2025,9 +2188,9 @@ dfa_eats_runs! {
     ['d,] &'d DfaMachine<I, S, Y, F>;
 }
 
-/// A Mealy machine from a function: the state starts as a copy of the first field and the
-/// function steps it. Any step is allowed, so it needs the strongest contract, and an
-/// iterator that promises nothing is refused:
+/// A Mealy machine from a function: the state starts as a copy of the first field, and the
+/// function steps it. Any step is allowed, so it requires the strongest contract. The
+/// compiler rejects an iterator that declares nothing:
 /// ```compile_fail
 /// use machines::{iter::from_std, machines::{Machine, Mealy}};
 /// Mealy(0, |s: &mut u32, x: u32| { *s += x; *s }).fold_wrapped(from_std([1, 2, 3]));
@@ -2037,10 +2200,10 @@ dfa_eats_runs! {
 /// let ordered = declare::<Plain, _>([1, 2, 3], "a literal array");
 /// assert_eq!(Mealy(0, |s: &mut u32, x: u32| { *s += x; *s }).fold_wrapped(ordered), Some(()));
 /// ```
-/// Each run starts from a copy of the seed, which is [`Wysiwyg`], so one run cannot see
-/// what another did to a shared part of it. Its state is the seed's type, whatever unit that
-/// type has: [`Machine::fold`] is `fold_wrapped` with the machine's own answer for no items, never a
-/// fold from the unit of the state's type.
+/// Each run starts from a copy of the seed, which is [`Wysiwyg`]. So one run cannot see what
+/// another run did to a shared part of it. Its state is the seed's type, whatever unit that
+/// type has. [`Machine::fold`] is `fold_wrapped` with the machine's own answer for no items,
+/// and never a fold from the unit of the state's type.
 #[derive(Clone, Copy)]
 pub struct Mealy<St, F>(pub St, pub F);
 impl<T, St: Wysiwyg + Clone, B, F: Fn(&mut St, T) -> B> Machine<T> for Mealy<St, F> {
@@ -2059,9 +2222,9 @@ impl<T, St: Wysiwyg + Clone, B, F: Fn(&mut St, T) -> B> Machine<T> for Mealy<St,
     fn end(&self, _: St) {}
 }
 
-/// Pairs each item with its position. It is `fold::Count` read after every item,
-/// so the two differ only in exit policy: positions are right on any prefix, a count only
-/// at the end. Positions need every item once, in order.
+/// Pairs each item with its position. It is `fold::Count` read after every item, so the two
+/// differ only in the exit clause: a position is right on any prefix, and a count only at the
+/// end. Positions require every item once, in order.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Enumerate;
 impl<T> Machine<T> for Enumerate {
@@ -2080,8 +2243,11 @@ impl<T> Machine<T> for Enumerate {
 }
 
 /// Gives each item the number of its first occurrence: x, y, x becomes (0, x), (1, y),
-/// (0, x). An item again right after itself gets the number it already had and changes
-/// nothing[^p1], so repeats are allowed.
+/// (0, x). One item again, right after itself, gets the number it already had and changes
+/// nothing, so repeats are allowed.
+///
+/// # Laws
+/// A replayed item keeps the number it already had[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `FirstSeen.ids-replay`.
 #[cfg(feature = "std")]
@@ -2111,8 +2277,11 @@ impl<T: Eq + Hash + Comonoid> Machine<T> for FirstSeen<T> {
     fn end(&self, _: Self::State) {}
 }
 
-/// Counts within each key: the n-th value of key k becomes (k, (n, value)). One counter
-/// per key, so the numbers do not depend on how keys interleave[^p1].
+/// Counts within each key: the n-th value of key k becomes (k, (n, value)). It holds one
+/// counter per key, so the numbers do not depend on how the keys interleave.
+///
+/// # Laws
+/// The numbers within a key respect any interleaving of the keys[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Keyed.number-resp`.
 #[cfg(feature = "std")]
@@ -2143,10 +2312,10 @@ impl<K: Eq + Hash + Comonoid, V> Machine<(K, V)> for PerKey<K> {
     fn end(&self, _: Self::State) {}
 }
 
-/// The first `n` items. A machine learns it is done only when the next item arrives, so it
-/// reads item n + 1 and drops it (`iter::Iterator::take` reads exactly `n`). It may stop
-/// early, so its input must allow that. It stops, so its yields end ([`Takes`]): a fold of it,
-/// or of it then a fold, reads a stream that never ends.
+/// The first `n` items. A machine learns it is done only when the next item arrives, so this
+/// one reads item n + 1 and drops it; `iter::Iterator::take` reads exactly `n`. It may stop
+/// early, so its input must allow an early stop. It stops, so its yields end ([`Takes`]), and
+/// a fold of it, or of it then a fold, reads a stream that never ends.
 #[derive(Clone, Copy, Debug)]
 pub struct Take(pub usize);
 impl<T> Machine<T> for Take {
@@ -2170,18 +2339,18 @@ impl<T> Machine<T> for Take {
 }
 
 /// What two machines side by side give for one item: what one gave, what the other gave, or
-/// both. Never neither: when neither gives, both have stopped.
+/// both. It is never neither, because when neither gives, both have stopped.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum These<A, B> {
-    /// Only the first gave (the second has stopped).
+    /// Only the first part gave a value; the second has stopped.
     This(A),
-    /// Only the second gave (the first has stopped).
+    /// Only the second part gave a value; the first has stopped.
     That(B),
     /// Both gave.
     Both(A, B),
 }
 impl<A, B> These<A, B> {
-    /// What each gave, as two options; not both `None`.
+    /// Gives what each part gave, as two options. They are never both `None`.
     pub fn options(self) -> (Option<A>, Option<B>) {
         match self {
             These::This(a) => (Some(a), None),
@@ -2189,7 +2358,7 @@ impl<A, B> These<A, B> {
             These::Both(a, b) => (Some(a), Some(b)),
         }
     }
-    /// Two options as these, or `None` when neither gave.
+    /// Gives two options as one of these, or `None` where neither part gave a value.
     fn of(a: Option<A>, b: Option<B>) -> Option<Self> {
         match (a, b) {
             (Some(a), Some(b)) => Some(These::Both(a, b)),
@@ -2202,12 +2371,14 @@ impl<A, B> These<A, B> {
 
 /// Two machines on one stream, each given its own copy of every item: the product of the
 /// arrow vocabulary. The items are [`Comonoid`] and [`Wysiwyg`], so neither machine sees what
-/// the other does to its copy. It needs what both need. Each step gives what both give
-/// ([`These`]: a side that has stopped gives nothing); it stops when both have stopped; its
-/// footnote is both footnotes.
+/// the other does to its copy. A `Comonoid` type can copy a value on purpose.
 ///
-/// It stops when both parts have, so a server after it is refused: the server would read
-/// what ended when the pair stopped.
+/// It requires what both parts require. Each step gives what both parts give ([`These`]: a
+/// part that has stopped gives nothing). It stops when both parts have stopped, and its final
+/// value is both final values.
+///
+/// It stops when both parts have stopped, so the compiler rejects a server after it. The
+/// server reads a stream that ended when the pair stopped.
 /// ```compile_fail,E0277
 /// # use machines::{execution::*, fold::take_first, iter::forever, machines::{After, Compose, Folds, Machine, Pair, Stops, Take}};
 /// # use core::ops::ControlFlow::{self, Continue};
@@ -2225,9 +2396,10 @@ impl<A, B> These<A, B> {
 /// // error: no stream meets this consumer's finiteness clause (`Refused`)
 /// let _ = Pair(take_first(), Take(2)).then(Server).fold_wrapped(naturals);
 /// ```
-/// It yields while either part does, so a server beside a summary over a stream that never
-/// ends never stops yielding unless the server does, and the summary's yields never end:
-/// reading the pair to the end is refused, as the summary alone is.
+/// It yields while either part yields. So a server beside a summary, over a stream that never
+/// ends, goes on yielding until the server stops, and the summary's yields never end. The
+/// compiler rejects a read of the pair to the end, as it rejects a read of the summary
+/// alone.
 /// ```compile_fail,E0277
 /// # use machines::{execution::*, fold::count, iter::forever, machines::{After, Folds, Machine, Pair, Stops}};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
@@ -2245,7 +2417,7 @@ impl<A, B> These<A, B> {
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = Pair(Server, count()).fold_wrapped(requests);
 /// ```
-/// Beside a part that stops, it is read ([`Longer`]):
+/// Beside a part that stops, a reader may read it to the end ([`Longer`]):
 /// ```
 /// # use machines::{execution::*, fold::take_first, iter::forever, machines::{After, Folds, Machine, Pair, Stops}};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
@@ -2262,7 +2434,7 @@ impl<A, B> These<A, B> {
 /// let requests = forever(1u32, |n| (n, n + 1), "the n-th request");
 /// assert_eq!(Pair(Server, take_first()).fold_wrapped(requests), Some((1 + 2, 1)));
 /// ```
-/// Over a stream that ends, the server's own need refuses it:
+/// Over a stream that ends, the server's own requirement rejects the pair:
 /// ```compile_fail,E0277
 /// # use machines::{execution::*, fold::count, machines::{After, Folds, Machine, Pair, Stops}, vec};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
@@ -2279,14 +2451,14 @@ impl<A, B> These<A, B> {
 /// // error: this stream may end, and this consumer needs one that never ends
 /// let _ = Pair(Server, count()).fold_wrapped(vec![3u32, 0]);
 /// ```
-/// Its yields give what both parts' give together ([`Both`]): where both may be cut short, so
-/// may the pair,
+/// Its yields give what both parts give together ([`Both`]). Where both parts may be cut
+/// short, so may the pair:
 /// ```
 /// use machines::{machines::{Echo, Pair}, prelude::*, vec};
 /// let pairs = vec![3u32, 1, 4].into_iter().through(Pair(Echo, Echo));
 /// assert_eq!(pairs.take(2).count(), 2);
 /// ```
-/// and where a part is a fold, the pair's yields are read whole:
+/// Where a part is a fold, a reader must read the pair's yields whole:
 /// ```compile_fail,E0277
 /// use machines::{fold::sum, machines::{Echo, Pair}, prelude::*, vec};
 /// let mut t = vec![3u32, 1, 4].into_iter().through(Pair(sum::<u32>(), Echo));
@@ -2304,8 +2476,8 @@ where
     type State = (Stoppable<A::State>, Stoppable<B::State>);
     type Yields = These<A::Yields, B::Yields>;
     type InputContract = <A::InputContract as Stricter<B::InputContract>>::Out;
-    /// One pair per item, not keyed by the old key ([`Rekeys`]); what both parts' yields give
-    /// together ([`Both`]), and it yields while either part does ([`Longer`]).
+    /// One pair per item, not keyed by the old key ([`Rekeys`]). It gives what both parts'
+    /// yields give together ([`Both`]), and it yields while either part yields ([`Longer`]).
     type YieldContract = After<
         EndsAs<
             Both<A::YieldContract, B::YieldContract>,
@@ -2346,14 +2518,14 @@ where
         (self.0.end(a.state), self.1.end(b.state))
     }
 }
-/// What a step gave, if it went on.
+/// What a step gave, where it went on.
 fn continued<Y>(flow: ControlFlow<(), Y>) -> Option<Y> {
     match flow {
         Continue(y) => Some(y),
         Break(()) => None,
     }
 }
-/// One step of a started machine that may have stopped.
+/// One step of a started machine, which may have stopped already.
 fn step_started<T, F, M: Machine<T, F>>(
     m: &M,
     lane: &mut Stoppable<M::State>,
@@ -2392,8 +2564,8 @@ impl StableEq for Side {}
 impl StableOrd for Side {}
 
 /// One state per key, all stepped by the one machine it holds. A key whose machine stopped
-/// is skipped (`None`); the others go on. The footnote is a map of footnotes, keyed by the
-/// first of equal keys to arrive, so keys are [`StableEq`].
+/// is skipped and gives `None`, and the other keys go on. The final value is a map of final
+/// values, keyed by the first of equal keys to arrive, so keys are [`StableEq`].
 #[cfg(feature = "std")]
 pub struct EachKey<K, M>(pub M, P<fn() -> K>);
 /// One state per key.
@@ -2440,9 +2612,9 @@ impl<K: StableEq + Hash + Clone, V, F, M: Machine<V, F>>
     }
 }
 
-/// After `merge`: `left` reads the left items and `right` the right ones. A side that
-/// stopped is skipped. It needs, within each side, what both machines need; it provides
-/// only idempotence and ending. A side that saw no item has no footnote.
+/// After `merge`: `left` reads the left items, and `right` reads the right ones. It skips a
+/// side that stopped. Within each side it requires what both machines require, and it
+/// provides only idempotence and ending. A side that saw no item has no final value.
 /// ```compile_fail,E0277
 /// use machines::{fold::sum, machines::EachSide, prelude::*, vec};
 /// let sides = vec![1u32, 2, 3].into_iter().merge(vec![10u32, 20]);
@@ -2467,7 +2639,7 @@ where
     type Yields = Option<(Side, L::Yields)>;
     type InputContract = Keyed<<L::InputContract as Stricter<R::InputContract>>::Out>;
     /// What both sides' yields give together ([`Both`]), in no order across the sides
-    /// ([`Unordered`]). It never stops by itself, so its yields end as its input does
+    /// ([`Unordered`]). It never stops by itself, so its yields end as its input ends
     /// ([`KeepsEnding`]).
     type YieldContract = After<KeepsEnding<Both<L::YieldContract, R::YieldContract>>, Unordered>;
     fn first_step(&self, t: (Side, T)) -> (Self::State, ControlFlow<(), Self::Yields>) {
@@ -2494,23 +2666,26 @@ where
     }
 }
 
-/// A fold per item, the rank operator: each item is a collection, and the machine it holds
-/// folds that collection ([`Machine::fold`]). It yields the machine's answer
-/// for each item, so it is a [`Map`] whose function is that fold, and needs and provides
-/// what `Map` does. Each item must give what the machine needs, and must end:
+/// A fold per item: each item is a collection, and the machine it holds folds that
+/// collection ([`Machine::fold`]). It yields the machine's answer for each item, so it is a
+/// [`Map`] whose function is that fold. It requires and provides what `Map` does. Each item
+/// must give what the machine requires, and each item must end:
 /// ```compile_fail
 /// use machines::{collections::Vec, execution::*, fold::FoldFrom, iter::declare, machines::each, prelude::*, vec};
 /// // A `Vec` with the list contract records the order, and these rows come in none.
 /// let row = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u32, 2], "readings in no order");
 /// vec![row].into_iter().through(each(FoldFrom(Vec::<u32>::new())));
 /// ```
-/// Its machine must have an answer for no items ([`OfNothing`]); for one that starts from
-/// its first item (`Reduce`), map each item through its `fold_wrapped`: `map(|row| reduce().fold_wrapped(row))`.
+/// Its machine must have an answer for no items ([`OfNothing`]). For a machine that starts
+/// from its first item (`Reduce`), map each item through its `fold_wrapped`:
+/// `map(|row| reduce().fold_wrapped(row))`.
 ///
-/// The machine's footnote is the yield, not a field of `Each`'s value, so `Each` names it as
-/// a type parameter, which [`each`] infers.
+/// The machine's final value is the yield, not a field of `Each`'s value, so `Each` names it
+/// as a type parameter, which [`each`] infers.
+///
+/// In APL, a fold per item is the rank operator.
 pub struct Each<M, F>(M, P<fn() -> F>);
-/// A fold per item.
+/// Gives a fold per item.
 pub fn each<M, F>(m: M) -> Each<M, F> {
     Each(m, P)
 }
@@ -2532,18 +2707,22 @@ where
     fn end(&self, _: ()) {}
 }
 
-/// A state that eats updates: each item is a function, applied in turn, starting from a
-/// copy of the field, which is [`Wysiwyg`] for the reason given for [`Mealy`]. Any update is
-/// allowed, so it needs the strongest contract. Every other fold is this one after a `map`
-/// of its items to updates[^p1], and that `map` is the only one that gives
-/// the same fold[^p2]: `Endo` over a stream of updates is the Cayley
-/// view of a fold, and segments given as items of a stream become ordinary items whose
-/// order and retries the contract checks. Its answer for no updates is the seed:
+/// A state that takes updates: each item is a function, applied in turn, starting from a copy
+/// of the field. The field is [`Wysiwyg`] for the reason given for [`Mealy`]. Any update is
+/// allowed, so it requires the strongest contract. Its answer for no updates is the seed:
 /// ```
 /// use machines::{execution::*, iter::declare, machines::{Endo, Machine}};
 /// let none = declare::<Plain, _>(Vec::<fn(&mut u32)>::new(), "nothing");
 /// assert_eq!(Endo(5u32).fold(none), 5);
 /// ```
+/// Hand a stream segments as its items, and they become ordinary items, whose order and
+/// whose retries the contract checks.
+///
+/// # Laws
+/// Every other fold is this one after a `map` of its items to updates[^p1]. That `map` is the
+/// only one that gives the same fold[^p2]. `Endo` over a stream of updates is the Cayley
+/// representation of a fold: the Cayley representation embeds a monoid in the monoid of its
+/// own endomorphisms, and `Endo` is that embedding.
 ///
 /// [^p1]: Proved in `agda/`: `Cayley.endo-hom`.
 /// [^p2]: Proved in `agda/`: `Cayley.endo-unique`.
@@ -2567,23 +2746,25 @@ impl<S: Wysiwyg + Clone, F: FnOnce(&mut S)> Machine<F, S> for Endo<S> {
         s
     }
 }
-/// No updates: the seed.
+/// No updates, so the answer is the seed.
 impl<S: Wysiwyg + Clone> OfNothing<S> for Endo<S> {
     fn of_nothing(&self) -> S {
         self.0.clone()
     }
 }
 
-/// The first item that passes a test; it stops there. A later repeat cannot matter, so it
-/// needs a consistent order only, and it may stop early. Its answer is its footnote, and it
-/// stops when it finds, so its yields may end where its input never does: it searches a
-/// stream that never ends, as `filter` then `first` does, and never returns if nothing passes.
+/// The first item that passes a test. It stops at that item. A later repeat cannot matter, so
+/// it requires a consistent order only, and it may stop early. Its answer is its final value,
+/// and it stops once it finds an item, so its yields may end where its input never ends. It
+/// searches a stream that never ends, as `filter` then `first` does, and it never returns
+/// where no item passes.
 /// ```
 /// use machines::{iter::forever, machines::{Find, Machine}};
 /// let naturals = forever(0u32, |n| (n, n + 1), "the n-th item, from n alone");
 /// assert_eq!(Find(|n: &u32| *n == 3).fold_wrapped(naturals), Some(Some(3)));
 /// ```
-/// A server after it would read what ended when `Find` stopped:
+/// A server after it reads a stream that ended when `Find` stopped, so the compiler rejects
+/// the pair:
 /// ```compile_fail,E0277
 /// # use machines::{execution::*, iter::forever, machines::{After, Compose, Find, Folds, Machine, Stops}};
 /// # use core::ops::ControlFlow::{self, Break, Continue};
@@ -2628,42 +2809,44 @@ impl<T, F: Fn(&T) -> bool> Machine<T, Option<T>> for Find<F> {
 }
 
 /// A machine with two inputs that chooses which one it reads next. Its reading order comes
-/// from what it has seen, not from when items arrive, so it is consistent when both
-/// inputs are.
-/// * `start` makes the state before any item, since the tee chooses the first side;
-/// * `wants` says which side to read next;
-/// * `left(None)` or `right(None)`: that side has ended. It must not want an ended side
-///   again; when both have ended, it ends.
+/// from what it has seen, not from when items arrive, so it is consistent when both inputs
+/// are consistent.
+/// * `start` makes the state before any item, because the tee chooses the first side;
+/// * `wants` gives the side to read next;
+/// * `left(None)` or `right(None)` means that side has ended. The tee must not want an ended
+///   side again, and when both sides have ended, it ends.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a tee that reads `{L}` and `{R}`",
     label = "`through_tee` takes a machine with two inputs",
     note = "two sorted streams into one: `merge_sorted`; both sides in no promised order, each with its side: `merge`, then `through(EachSide(left, right))`"
 )]
 pub trait Tee<L, R, Footnote = ()> {
-    /// What it keeps between items.
+    /// The tee keeps one value of this type between items.
     type State;
-    /// What one step gives.
+    /// Each step gives one value of this type.
     type Yields;
-    /// What it needs of the left input.
+    /// What the tee requires of the left input.
     type Left: Clauses;
-    /// What it needs of the right input.
+    /// What the tee requires of the right input.
     type Right: Clauses;
-    /// What it gives when its two inputs together provide `G` (`execution::Interleaved`).
+    /// What its yields provide when its two inputs together provide `G`
+    /// (`execution::Interleaved`).
     type Provides<G: Clauses>: Clauses;
-    /// The state before any item.
+    /// Makes the state before any item.
     fn start(&self) -> Self::State;
-    /// The side to read next.
+    /// Gives the side to read next.
     fn wants(&self, state: &Self::State) -> Side;
-    /// One left item, or the left side ended.
+    /// Takes one left item, or the news that the left side ended.
     fn left(&self, state: &mut Self::State, l: Option<L>) -> ControlFlow<(), Self::Yields>;
-    /// One right item, or the right side ended.
+    /// Takes one right item, or the news that the right side ended.
     fn right(&self, state: &mut Self::State, r: Option<R>) -> ControlFlow<(), Self::Yields>;
-    /// Both inputs are over, or it stopped.
+    /// Ends the tee, after both inputs ran out or after it stopped.
     fn end(&self, state: Self::State) -> Footnote;
 }
 
-/// The tee behind `merge_sorted`: gives the smaller head, the left one at a tie. It holds
-/// at most one item from each side, and gives every item before both sides have ended.
+/// The tee behind `merge_sorted`: it gives the smaller head, and the left one at a tie. It
+/// holds at most one item from each side, and it gives every item before both sides have
+/// ended.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MergeSorted;
 /// The heads [`MergeSorted`] holds.
@@ -2728,11 +2911,11 @@ impl<T: StableOrd> Tee<T, T> for MergeSorted {
     fn end(&self, _: MergeHeads<T>) {}
 }
 
-// std's containers and texts as states. A std container claims nothing afterwards (it has
-// no contract), so it needs nothing; the doppelgängers in `collections` carry what they ate.
-// A set's own order must be the same in every session (`StableOrd`). A text records the
-// order and the number of its pieces, and reading it back provides `Text`, so it needs the
-// strongest contract.
+// std's containers and texts as states. A std container claims nothing afterwards, because
+// it has no contract, so it requires nothing. The replacement types in `collections` carry
+// what they took. A set's own order must be the same in every session (`StableOrd`). A text
+// records the order and the number of its pieces, and reading it back provides `Text`, so it
+// requires the strongest contract.
 impl<T> HasUnit for Vec<T> {
     fn unit() -> Self {
         Vec::new()
@@ -2751,7 +2934,7 @@ impl HasUnit for String {
         String::new()
     }
 }
-/// A text eats pieces of text: `char`s, `&char`s, `&str`s, `String`s, `Box<str>`s and
+/// A text takes pieces of text: `char`s, `&char`s, `&str`s, `String`s, `Box<str>`s and
 /// `Cow<str>`s, as std's `String: FromIterator` does.
 macro_rules! text_state {
     ($($piece:ty => |$s:ident, $p:ident| $eat:expr;)*) => { $(
@@ -2783,7 +2966,7 @@ impl HasUnit for std::ffi::OsString {
 #[cfg(feature = "std")]
 macro_rules! text_state_os {
     ($($piece:ty => |$s:ident, $p:ident| $eat:expr;)*) => { $(
-        /// An OS string eats OS strings, as std's `OsString: FromIterator` does.
+        /// An OS string takes OS strings, as std's `OsString: FromIterator` does.
         impl<'a> MutatedBy<$piece> for std::ffi::OsString {
             type Contract = Strict;
             type Error = Infallible;
@@ -2807,7 +2990,7 @@ impl HasUnit for std::path::PathBuf {
         std::path::PathBuf::new()
     }
 }
-/// A path eats its components in order, as std's `PathBuf: FromIterator` does.
+/// A path takes its components in order, as std's `PathBuf: FromIterator` does.
 #[cfg(feature = "std")]
 impl<P: AsRef<std::path::Path>> MutatedBy<P> for std::path::PathBuf {
     type Contract = Strict;
@@ -2818,9 +3001,9 @@ impl<P: AsRef<std::path::Path>> MutatedBy<P> for std::path::PathBuf {
     }
 }
 
-// std's sinks as states. A formatter is only ever lent: others wrote to it before and will
-// after, so it is folded into in place (`items.try_fold(f)`) and has no unit. Its order is
-// its content: `Strict`.
+// std's sinks as states. A formatter is only ever lent, because other code wrote to it
+// before and writes to it after. So a fold writes into it in place (`items.try_fold(f)`), and
+// it has no unit. Its order is its content, so it requires `Strict`.
 macro_rules! formatter_eats {
     ($($piece:ty => |$f:ident, $p:ident| $eat:expr;)*) => { $(
         impl<'a> MutatedBy<$piece> for core::fmt::Formatter<'_> {
@@ -2889,7 +3072,8 @@ mod tests {
     > as Clauses>::Finiteness;
     fn same<A>(_: P<A>, _: P<A>) {}
 
-    /// `Both` gives the meet of two yields and pulls a need back to the meet of the two needs.
+    /// `Both` gives the meet of two yields, and pulls a requirement back to the meet of the
+    /// two requirements.
     #[test]
     fn both_is_the_meet_of_two_morphisms() {
         fn meets<G: Satisfies<N>, N>() {}
@@ -3106,7 +3290,8 @@ mod tests {
     }
 
     /// Law: resuming at the state after `xs` and reading `ys` is reading `xs ++ ys`: its
-    /// yields are those over `xs`, then those after (the Mealy trace), and the footnote is one.
+    /// yields are those over `xs`, then those after it (the Mealy trace), and the final value
+    /// is one value.
     #[test]
     fn resume_composes() {
         let dfa = DfaMachine::tabulate(Small(0), moore, |s| s);
@@ -3213,8 +3398,8 @@ mod tests {
         assert_eq!(stopped.len(), 2);
     }
 
-    /// Eating a run is eating its items in order (`feed-++`); a run with an item that stops
-    /// the machine is refused untouched, so the state is that before the run.
+    /// A block of items is taken as its items in order (`feed-++`). A block with an item that
+    /// stops the machine is refused untouched, so the state is the state before the block.
     #[test]
     fn eating_runs_is_eating_items() {
         let a = counter();

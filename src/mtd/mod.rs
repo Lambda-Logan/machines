@@ -98,12 +98,12 @@
 //! ::std::assert_eq!(words().last(), ::std::option::Option::Some("be"));
 //! ::std::assert_eq!((1u32..4).sum::<u32>(), 6);
 //! ```
-//! std's loops by another name are not: `for_each`, `try_for_each`, `reduce`, `scan`, and the
-//! comparator forms `max_by`, `min_by`, `is_sorted_by` and `rposition`. Fold into a state, run
-//! a machine, or give a key (`max_by_key`). Nor is `next`: it is sealed, and items are read by
-//! the methods, which say what they need.
+//! std's methods that hide a loop are refused: `for_each`, `try_for_each`, `reduce`,
+//! `scan`, and the comparator forms `max_by`, `min_by`, `is_sorted_by` and `rposition`.
+//! Fold into a state, run a machine, or give a key (`max_by_key`). Nor is `next` here: it
+//! is sealed. The methods read the items instead, and each one declares what it requires.
 //! A stream that cannot give what the answer needs is refused. `fold` is std's with a state
-//! for its start, so std's closure form does not fit it. Each line below fails on its own:
+//! for its start, so std's closure form does not fit it. Each example here fails on its own:
 //! ```compile_fail,E0277
 //! #![no_implicit_prelude]
 //! use ::machines::mtd::prelude::*;
@@ -171,7 +171,7 @@ pub mod task {
     pub use core::task::*;
 }
 
-// Each path starts at `::machines`, the crate. A bare `machines::` would resolve to the
+// Each path starts at `::machines`, the crate. A bare `machines::` resolves to the
 // `machines` module imported on the next line, and then the module paths do not exist.
 pub use crate::faucet_by_pull;
 pub use crate::vec;
@@ -502,8 +502,8 @@ pub mod prelude {
     pub trait ExactSizeIterator: crate::mtd::refused::ExactSizeIterator {}
 }
 
-/// std's items the crate makes redundant. Each trait is implemented by nothing, and an item
-/// that asks for one fails to compile with a message naming what to use.
+/// std's items the crate makes redundant. Nothing implements these traits, so an item that
+/// requires one fails to compile, with a message naming what to use.
 mod refused {
     /// One trait per refused item, with the message its use fails with.
     macro_rules! refused {

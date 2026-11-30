@@ -1,8 +1,17 @@
-//! Logic about the race: ask five suppliers for a price and start a 200 ms timer; take the
-//! best price that has arrived when the timer fires (or when all have answered).
+//! Logic about a race: ask five suppliers for a price and start a 200 ms timer. Take the best
+//! price that has arrived when the timer answers, or when every supplier has answered.
 //!
-//! Which answers came before the timer is the whole point, so this cannot be put in asking
-//! order: it is run recorded, and replayed from its log.
+//! Which answers arrive before the timer is the whole answer here, so no run of this logic
+//! can be put in asking order. The loop records the run instead, and `replay` gives the same
+//! answer from the log.
+//!
+//! The answer depends on the arrival order, which no contract states. That is why `BestQuote`
+//! declares `Strict` and the loop needs a log: a recorded run's answer is a function of its
+//! log, so the log carries the arrival order that the contract cannot. The same file writes
+//! the logic twice, once as a machine and once as a `plan!`, and the tests compare them.
+//!
+//! Prerequisites: `experimental_plans.rs`, and the `nonblocking::experimental` module
+//! documentation.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.
@@ -123,8 +132,8 @@ impl Table {
             .collect();
         Table { latency, price }
     }
-    /// What the deadline should give: the best of those that answered in time; of equal
-    /// prices, the one that came first.
+    /// What the deadline gives: the best price among the suppliers that answered in time.
+    /// Of two equal prices, it gives the one that came first.
     pub fn expected(&self, deadline: u64) -> Option<(Supplier, u64)> {
         (1..=5u32)
             .filter(|&n| self.latency[n as usize] < deadline)
@@ -155,7 +164,13 @@ pub fn recorded(t: &Table, seed: u64, log: &mut Log<Req, Got>) -> (Option<(Suppl
     let clock = s.clock();
     let (logic, asks) = solo::<_, Ev, _>(Racing::start(BestQuote::new(5, Ms(200)), [Ev::Begin]));
     let best = ended::<_, (Seq, Got)>(
-        Effects::recorded(s, asks, log, "a live run's order is its log's").pump_into(logic),
+        Effects::recorded(
+            s,
+            asks,
+            log,
+            "the log keeps each answer in its arrival order, so a replay gives the same answer",
+        )
+        .pump_into(logic),
     );
     (best, clock.get())
 }
@@ -203,7 +218,13 @@ pub fn recorded_plan(
     let clock = s.clock();
     let (plans, asks) = Plans::start([((), best_quote::start(5, Ms(200)))]);
     let out = ended::<_, (Seq, Got)>(
-        Effects::recorded(s, asks, log, "a live run's order is its log's").pump_into(plans),
+        Effects::recorded(
+            s,
+            asks,
+            log,
+            "the log keeps each answer in its arrival order, so a replay gives the same answer",
+        )
+        .pump_into(plans),
     );
     (out[&()].as_ref().ok().copied().flatten(), clock.get())
 }

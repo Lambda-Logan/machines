@@ -52,7 +52,9 @@ agda --version                     # Agda version 2.6.3
 * Command per file, from `agda/` here: `agda --safe --without-K -i ../../../../agda -i . FILE.agda`.
 * Re-run everything: `agda/check.sh` (exits non-zero on a failure). It imports the crate's `agda/{Prelude,Square,Lattice,Behaviour,Meet,Keyed}.agda` directly. When this report was written they were copies, compared byte for byte with the crate's; the transcript below is that run.
 
-The final run, complete and unedited (`./check.sh > check.log 2>&1`, exit status 0):
+The final run (`./check.sh > check.log 2>&1`, exit status 0), complete except that absolute
+paths are shown as `<crate>` (the crate's root) and `<corpus>` (the directory the corpus was
+checked in):
 
 ```
 $ agda --version
@@ -60,56 +62,56 @@ Agda version 2.6.3
 $ dpkg-query -W agda-stdlib
 agda-stdlib	1.7.3-1
 # the standard library is installed but not imported: every file uses Agda builtins only
-same  crate/Prelude.agda = /home/claude/repo/src/agda/Prelude.agda
-same  crate/Square.agda = /home/claude/repo/src/agda/Square.agda
-same  crate/Lattice.agda = /home/claude/repo/src/agda/Lattice.agda
-same  crate/Behaviour.agda = /home/claude/repo/src/agda/Behaviour.agda
-same  crate/Meet.agda = /home/claude/repo/src/agda/Meet.agda
-same  crate/Keyed.agda = /home/claude/repo/src/agda/Keyed.agda
+same  crate/Prelude.agda = <crate>/agda/Prelude.agda
+same  crate/Square.agda = <crate>/agda/Square.agda
+same  crate/Lattice.agda = <crate>/agda/Lattice.agda
+same  crate/Behaviour.agda = <crate>/agda/Behaviour.agda
+same  crate/Meet.agda = <crate>/agda/Meet.agda
+same  crate/Keyed.agda = <crate>/agda/Keyed.agda
 $ agda --safe --without-K -i crate -i . crate/Prelude.agda
-Checking Prelude (/home/claude/agda-effects/crate/Prelude.agda).
+Checking Prelude (<corpus>/crate/Prelude.agda).
 exit 0: ok crate/Prelude
 $ agda --safe --without-K -i crate -i . crate/Square.agda
-Checking Square (/home/claude/agda-effects/crate/Square.agda).
+Checking Square (<corpus>/crate/Square.agda).
 exit 0: ok crate/Square
 $ agda --safe --without-K -i crate -i . crate/Lattice.agda
-Checking Lattice (/home/claude/agda-effects/crate/Lattice.agda).
+Checking Lattice (<corpus>/crate/Lattice.agda).
 exit 0: ok crate/Lattice
 $ agda --safe --without-K -i crate -i . crate/Behaviour.agda
-Checking Behaviour (/home/claude/agda-effects/crate/Behaviour.agda).
+Checking Behaviour (<corpus>/crate/Behaviour.agda).
 exit 0: ok crate/Behaviour
 $ agda --safe --without-K -i crate -i . crate/Meet.agda
-Checking Meet (/home/claude/agda-effects/crate/Meet.agda).
+Checking Meet (<corpus>/crate/Meet.agda).
 exit 0: ok crate/Meet
 $ agda --safe --without-K -i crate -i . crate/Keyed.agda
-Checking Keyed (/home/claude/agda-effects/crate/Keyed.agda).
+Checking Keyed (<corpus>/crate/Keyed.agda).
 exit 0: ok crate/Keyed
 $ agda --safe --without-K -i crate -i . Base.agda
-Checking Base (/home/claude/agda-effects/Base.agda).
+Checking Base (<corpus>/Base.agda).
 exit 0: ok Base
 $ agda --safe --without-K -i crate -i . Ordered.agda
-Checking Ordered (/home/claude/agda-effects/Ordered.agda).
+Checking Ordered (<corpus>/Ordered.agda).
 exit 0: ok Ordered
 $ agda --safe --without-K -i crate -i . Spine.agda
-Checking Spine (/home/claude/agda-effects/Spine.agda).
+Checking Spine (<corpus>/Spine.agda).
 exit 0: ok Spine
 $ agda --safe --without-K -i crate -i . Plans.agda
-Checking Plans (/home/claude/agda-effects/Plans.agda).
+Checking Plans (<corpus>/Plans.agda).
 exit 0: ok Plans
 $ agda --safe --without-K -i crate -i . Race.agda
-Checking Race (/home/claude/agda-effects/Race.agda).
+Checking Race (<corpus>/Race.agda).
 exit 0: ok Race
 $ agda --safe --without-K -i crate -i . Tuners.agda
-Checking Tuners (/home/claude/agda-effects/Tuners.agda).
+Checking Tuners (<corpus>/Tuners.agda).
 exit 0: ok Tuners
 $ agda --safe --without-K -i crate -i . Cancel.agda
-Checking Cancel (/home/claude/agda-effects/Cancel.agda).
+Checking Cancel (<corpus>/Cancel.agda).
 exit 0: ok Cancel
 $ agda --safe --without-K -i crate -i . Poly.agda
-Checking Poly (/home/claude/agda-effects/Poly.agda).
+Checking Poly (<corpus>/Poly.agda).
 exit 0: ok Poly
 $ agda --safe --without-K -i crate -i . Defun.agda
-Checking Defun (/home/claude/agda-effects/Defun.agda).
+Checking Defun (<corpus>/Defun.agda).
 exit 0: ok Defun
 $ grep -nE 'postulate|\{!|TERMINATING|NON_TERMINATING|NO_POSITIVITY|primTrustMe|type-in-type|--allow-unsolved|--cubical|--guardedness|--sized' *.agda crate/*.agda
 (no match)

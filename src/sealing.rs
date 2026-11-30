@@ -1,16 +1,20 @@
-//! The seal on [`Iterator::next`](crate::iter::Iterator::next): [`Sealed`], which only the
-//! crate makes. An impl of `Iterator` is given one with each call of `next` and passes it on
-//! to the streams it reads; code outside an impl reads items with methods that state what
-//! they need, or makes a claim with `Sealed::unchecked(lawful_reasoning)`.
+//! Limits who calls [`Iterator::next`](crate::iter::Iterator::next), so that a read of an
+//! item states what it requires of the stream.
+//!
+//! [`Sealed`] is the token that `next` requires, and only the crate makes one. An impl of
+//! `Iterator` is given a token with each call of `next`, and it passes the token on to the
+//! streams it reads. Code outside an impl reads items with methods that state what they
+//! require. It may also make a claim, with `Sealed::unchecked(lawful_reasoning)`.
 
 use core::marker::PhantomData as P;
 
-/// What an [`Iterator`](crate::iter::Iterator) impl is given with each call of `next`, and what it needs to call
-/// `next` on the stream it reads. Only the crate makes one, so `next` is called only by the
-/// crate's methods and from inside impls: elsewhere, items are read by methods that state
-/// what they need. Sealed for now; a public `next` would need an order and leave to stop.
+/// What an [`Iterator`](crate::iter::Iterator) impl is given with each call of `next`, and
+/// what it requires to call `next` on the stream it reads. Only the crate makes one, so only
+/// the crate's methods and the code inside an impl call `next`. Elsewhere, methods that
+/// state what they require read the items. `next` stays sealed for now: a public `next`
+/// requires an order and leave to stop, and nothing states those at a bare call.
 ///
-/// It lives for one call: an impl cannot keep it in a field and hand it out later.
+/// A token lives for one call: an impl cannot keep it in a field and hand it out later.
 /// ```compile_fail
 /// use machines::{execution::*, faucet_by_pull, iter::Iterator, sealing::Sealed};
 /// struct Leak<'a>(Option<Sealed<'a>>);
@@ -25,13 +29,13 @@ use core::marker::PhantomData as P;
 #[derive(Clone, Copy, Debug)]
 pub struct Sealed<'a>(P<fn(&'a ()) -> &'a ()>);
 impl Sealed<'_> {
-    /// Only the crate makes one.
+    /// Makes a token. Only the crate calls this.
     pub(crate) const fn new() -> Self {
         Sealed(P)
     }
-    /// A `Sealed` outside an impl: for an exit to code the contracts do not see, such as a
-    /// std `Iterator` impl that gives this stream to std, or a visitor that hands each item
-    /// to a closure.
+    /// Makes a `Sealed` outside an impl, for an exit to code the contracts do not see: a std
+    /// `Iterator` impl that gives this stream to std, or a visitor that hands each item to a
+    /// closure.
     /// ```
     /// use machines::{execution::*, iter::{declare, Iterator}, sealing::Sealed};
     /// let mut bag = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "a bag");
@@ -39,9 +43,11 @@ impl Sealed<'_> {
     /// assert!(matches!(any, Some(3 | 1)));
     /// ```
     ///
-    /// A claim: `lawful_reasoning` says why reading the arrivals as they come, which the
-    /// contract does not promise, is right here: what is done with them does not depend on
-    /// what the contract leaves open, or they go to code that is not checked anyway.
+    /// # Contract
+    /// This is a claim, and the compiler cannot check it. `lawful_reasoning` records why a
+    /// read of the arrivals as they come is right here, which the contract does not declare.
+    /// One of two reasons holds. What the caller does with the items does not depend on what
+    /// the contract leaves open. Or the items go to code that nothing checks anyway.
     pub fn unchecked(lawful_reasoning: &'static str) -> Self {
         crate::iter::claimed(lawful_reasoning);
         Sealed(P)

@@ -1,6 +1,13 @@
-//! The range 1..=5, one request per number, each answer mapped: a pipeline, so no machine is
-//! needed. The requests run side by side on threads that sleep a random time; `map_async`
-//! gives the answers back in the order of the range.
+//! The range 1..=5, one request per number, each answer mapped: a pipeline, so this file
+//! needs no machine. The requests run side by side on threads that sleep a random time, and
+//! `map_async` gives the answers back in the order of the range.
+//!
+//! `map_async` earns the contract the `declare` call records. Each answer arrives once, in
+//! the order of the input, so the answers form the free monoid, which is the list
+//! (`Square.list-corner`). The stream ends unless an answer never comes, which is
+//! `EndsOrStalls`.
+//!
+//! Prerequisites: the `nonblocking::experimental` module documentation.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.

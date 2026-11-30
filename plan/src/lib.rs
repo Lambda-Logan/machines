@@ -1,28 +1,67 @@
 //! `plan!`: straight-line code with waits, compiled to a state machine whose state is data.
 //!
-//! The transform is core.async's `go`, narrowed. Only the control-flow spine that contains a
-//! suspension (`ask!`, `wait!`, `race!`, `call!`) is rewritten, into blocks that end where a
-//! plan waits; every other expression is kept as written (`return` and `spawn!` aside). There
-//! are no loops: a plan that repeats calls itself (`call!`), and a called plan's state is boxed.
+//! ## What a user writes, and what the macro gives back
 //!
-//! What lives across a wait is a plan local: a `let` with a written type, or one initialized
-//! by a wait (whose type the macro knows). Such locals are fields of the generated `State`
-//! (`Option<T>`), moved into Rust locals when a block starts and back when it hands over, for
-//! exactly the locals the next blocks read (liveness over the block graph). A name bound any
-//! other way does not survive a wait, and using it after one is a compile error naming it.
+//! A user writes a function whose body is ordinary Rust. Six macros may stand in that body:
 //!
-//! The body is also emitted unchanged, as a shadow function that is type-checked and never
-//! run, so the compiler's own checks (types, moves, initialization) report at the user's code.
-//! The shadow's `Handle` is neither `Copy` nor `Clone`: the move check there is what says a
-//! handle is dead (`first!(a, b)` consumes its sides; `first!(&mut a, b)` keeps `a`).
+//! * `spawn!(Request(..))` starts a request and gives a `Handle`.
+//! * `wait!(handle)` waits for that handle's answer.
+//! * `ask!(Request(..))` starts a request and waits for its answer.
+//! * `each!(xs, |x| Request(..))` starts one request per item of a collection.
+//! * `first!(a, b)` gives the answer of whichever of two sides arrives first.
+//! * `call!(other(..))` runs another plan.
 //!
-//! And once more as `direct`: the body as written, each wait blocking while it pumps the
-//! world. It is the term the state machine must agree with; `machines::nonblocking::experimental::direct` runs it,
-//! `machines::nonblocking::experimental::traced` runs the machine, and a test compares them per plan.
+//! The macro gives back a module named after the plan. That module holds a `State` type, a
+//! `start` function, and a `run` function. Each call to `run` carries the state to the next
+//! wait, or to the plan's answer.
 //!
-//! A plan may take type parameters, with bounds (`fn tries<R: Retry>(r: R) -> .. in Req, Got`):
-//! its state is then `State<R>`, and a call names them, `call!(tries::<Hold>(..))`. Only
-//! types: a lifetime would put a borrow in the state, which is data.
+//! The state is plain data. A user can print it, clone it, keep it and resume from it. No
+//! field of it holds a closure, a borrow or a stack frame.
+//!
+//! Every value that lives across a wait is a plan local. A plan local is a `let` with a
+//! written type, or a `let` that a wait initialises. The macro keeps each plan local in a
+//! field of `State`. A name bound any other way does not survive a wait. Code that reads
+//! such a name after a wait is a compile error, and the error names it.
+//!
+//! A plan takes type parameters, with bounds: `fn tries<R: Retry>(r: R) -> .. in Req, Got`.
+//! Its state is then `State<R>`, and a call names the arguments: `call!(tries::<Hold>(..))`.
+//! A plan takes types alone. A lifetime puts a borrow in the state, and the state is data.
+//!
+//! A plan holds no loops. A plan that repeats calls itself with `call!`, and a called plan's
+//! state is boxed.
+//!
+//! ## Implementation: the transform
+//!
+//! The transform is core.async's `go`, narrowed. The macro rewrites one thing: the
+//! control-flow spine that holds a suspension. The suspensions are `ask!`, `wait!`,
+//! `first!`, `each!` and `call!`. The macro rewrites that spine into blocks, each of which
+//! ends where the plan waits. It keeps every other expression as written, with `return` and
+//! `spawn!` aside.
+//!
+//! A plan local is an `Option<T>` field of `State`. The macro moves it into a Rust local
+//! when a block starts, and back into the field when the block hands over. It moves exactly
+//! the locals that the next blocks read. Plainly, the macro copies nothing that no later
+//! block reads. Algebraically, the analysis is liveness over the block graph. The state
+//! machine is the plan term defunctionalised: the state is a pair of code and environment,
+//! and one fixed `step` is `apply`. The proof is `code-simulates` and `code-runs`, in
+//! `src/nonblocking/experimental/agda/Defun.agda` of the `machines` crate.
+//!
+//! ## Implementation: the two further copies of the body
+//!
+//! The macro emits the body a second time, unchanged, in a `__shadow` module. The compiler
+//! type-checks that copy, and nothing runs it. So the compiler reports types, moves and
+//! initialisation at the user's own code. The `Handle` of the checked copy is neither `Copy`
+//! nor `Clone`. The move check on that copy is what says a handle is dead. `first!(a, b)`
+//! consumes both of its sides, and `first!(&mut a, b)` keeps `a`.
+//!
+//! The macro emits the body a third time, as `direct`: the body as written, with each wait
+//! blocking until its answer arrives. Plainly, `direct` is the answer the state machine
+//! owes. Algebraically, `direct` is the term and the state machine is its compilation. On
+//! one deterministic runner the two agree, on the answer and on every request the world
+//! sees (`src/nonblocking/experimental/agda/Defun.agda`, `code-runs`).
+//! `machines::nonblocking::experimental::direct` runs the term,
+//! `machines::nonblocking::experimental::traced` runs the machine, and a test compares them
+//! for each plan.
 // A proc macro over syn's trees, read with std's iterators and kept in std's collections, as
 // `machines-lint` is; its few loops are marked.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -243,17 +282,17 @@ struct Local {
     field: String,
     ty: TokenStream,
 }
-/// What is in scope where code is being emitted.
+/// What is in scope at the block the macro emits.
 #[derive(Clone)]
 struct Env {
     block: usize,
-    /// Plan locals set when this block began.
+    /// The plan locals that are set when this block starts.
     init: BTreeMap<String, Local>,
     /// Plan locals declared in this block, so far.
     here: BTreeMap<String, Local>,
     /// Names bound in this block that do not survive a wait.
     transient: BTreeSet<String>,
-    /// Names bound before a wait, still in scope, that did not survive it.
+    /// Names bound before a wait, still in scope, that do not survive it.
     lost: BTreeSet<String>,
 }
 impl Env {
@@ -300,7 +339,7 @@ struct Lw<'a> {
     races: bool,
     errors: Vec<syn::Error>,
     n: usize,
-    /// The name being bound by the wait about to be lowered.
+    /// The name that the wait the macro now lowers binds.
     hint: Option<String>,
     /// What each generated handle stands for.
     desc: BTreeMap<String, String>,
@@ -1043,10 +1082,12 @@ fn idents(ts: TokenStream, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Independence is the default. `let`s that follow one another, each bound to an `ask!` or
-/// an `each!`, and that do not use each other's answers, are started together and then
-/// waited for in the order written: a product, which cannot see the order of arrival.
-/// Written as a rewrite into `spawn!` and `wait!` before the lowering.
+/// Independence is the default. Take the `let`s that follow one another, each bound to an
+/// `ask!` or an `each!`, and that do not read each other's answers. The macro starts them
+/// together, then waits for them in the order written. Plainly, the group cannot see which
+/// answer arrived first. Algebraically, the group is a product, and a product has no
+/// arrival order. The macro rewrites each group into `spawn!` and `wait!` before the
+/// lowering.
 struct Grouper {
     n: usize,
     errors: Vec<syn::Error>,
@@ -1265,7 +1306,7 @@ impl Raw {
             }
         }
     }
-    /// A macro's tokens: names it may read, and waits it would hide.
+    /// A macro's tokens: the names it may read, and the waits it hides.
     fn scan(&mut self, ts: TokenStream, within: &str) {
         let toks: Vec<TokenTree> = ts.into_iter().collect();
         // allow(loop): scan a macro's tokens for names and hidden waits.
@@ -1390,7 +1431,8 @@ impl VisitMut for Raw {
 
 // ═══════════════════════════════════════════════════════════════ the shadow
 
-/// The body as written, with each wait replaced by a value of its type: type-checked, never run.
+/// The body as written, with a value of its own type in place of each wait. The compiler
+/// checks this copy, and nothing runs it.
 struct Shadow<'a>(&'a Type);
 impl VisitMut for Shadow<'_> {
     fn visit_expr_mut(&mut self, e: &mut Expr) {
@@ -1411,7 +1453,8 @@ impl VisitMut for Shadow<'_> {
         syn::visit_mut::visit_stmt_mut(self, s);
     }
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
-    /// `machines::nonblocking::experimental::Handle`, as the grouping writes it: the shadow's handle.
+    /// `machines::nonblocking::experimental::Handle`, as the grouper writes it: the handle of
+    /// the checked copy.
     fn visit_path_mut(&mut self, p: &mut syn::Path) {
         let names: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
         let at = names
@@ -1474,9 +1517,9 @@ impl Shadow<'_> {
 
 // ═══════════════════════════════════════════════════════════════ the term
 
-/// The body as written, run in direct style: each wait blocks, pumping the world until its
-/// answer is filed. No splitting, no state, no gotos: Rust's own control flow. The state
-/// machine must agree with it under every schedule; a test checks that per plan.
+/// The body as written, run in direct style: each wait blocks and drives the world until
+/// its answer is filed. No split, no state, no gotos: Rust's own control flow. The state
+/// machine must agree with it under every schedule, and a test checks that for each plan.
 struct Direct;
 impl VisitMut for Direct {
     fn visit_expr_mut(&mut self, e: &mut Expr) {
@@ -1596,7 +1639,8 @@ fn generate(pf: &PlanFn) -> TokenStream {
         let (req, got, out) = (&pf.req, &pf.got, &pf.out);
         let params: Vec<_> = pf.params.iter().map(|(p, t)| quote!(mut #p: #t)).collect();
         quote!(
-            /// The plan as written, type-checked against handles that cannot be copied; never run.
+            /// The plan as written. The compiler checks it against handles that cannot be
+            /// copied, and nothing runs it.
             #[doc(hidden)]
             pub mod __shadow {
                 #![allow(unused, unused_mut, unreachable_code, clippy::all)]
@@ -1613,8 +1657,8 @@ fn generate(pf: &PlanFn) -> TokenStream {
         let (req, got, out) = (&pf.req, &pf.got, &pf.out);
         let params = pf.params.iter().map(|(p, t)| quote!(mut #p: #t));
         quote!(
-            /// The plan as written, run in direct style: every wait blocks and pumps the world
-            /// ([`machines::nonblocking::experimental::direct`]). The term that `run` must agree with.
+            /// The plan as written, run in direct style: every wait blocks and drives the world
+            /// (`machines::nonblocking::experimental::direct`). The term that `run` must agree with.
             #[allow(unused, unused_mut, unreachable_code, clippy::all)]
             pub fn direct #impl_g (
                 __cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>,

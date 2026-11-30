@@ -1,23 +1,31 @@
 //! # `nonblocking` — two-part I/O handlers
 //!
-//! A [`Handler`] answers a request in two parts, as a machine steps: its behaviour is
-//! `&self` and its state is a separate value. [`Handler::send`] begins the I/O and may
-//! borrow the handler; [`Handler::receive`] turns what the I/O gave into the response,
-//! with the state in hand. The state is [`Wysiwyg`], so nothing outside it, such as a cell
-//! it shares, can change it between the two parts; state kept behind `&self` is outside
-//! these laws.
+//! A [`Handler`] answers a request in two parts, as a machine steps. Its behaviour is
+//! `&self`, and its state is a separate value. [`Handler::send`] begins the I/O, and it may
+//! borrow the handler. [`Handler::receive`] turns what the I/O gave into the response, with
+//! the state in hand. The state is [`Wysiwyg`], so nothing outside it, such as a cell it
+//! shares, changes it between the two parts. State kept behind `&self` is outside these
+//! laws.
 //!
-//! Why two parts (`agda/Events.agda`): with a single-part handler, a read taken when the
-//! I/O begins and written back when it ends loses an update if two requests overlap
-//! (`Events.StaleCounter.lost-update`).
+//! ## The limit of this module
+//! This module holds one trait, [`Handler`], and nothing that runs it. It has no runner, no
+//! scheduler and no way to hold two requests in flight. Write the loop that calls `send`
+//! and `receive` yourself. The `experimental` module has a loop of its own.
 //!
-//! Plans (a computation as data that asks the handler questions) are commented out at the
-//! end of this file: not yet used, and not fully explored.
+//! Plans are a computation as data that asks the handler questions. The plan types sit in
+//! this file as comments, so no plan type compiles and none is public. They are not yet
+//! used, and the design is not fully explored. The comment block beside `Handler` states
+//! what a reader must restore to bring them back.
 //!
 //! Behind the `experimental` feature, `experimental` is a different design, built and
 //! tested: a protocol per app, worlds that answer it, bins where they run, one loop, and
 //! `plan!`, with many requests in flight. Its design notes, proofs and prior work are in
 //! `src/nonblocking/experimental/docs/`.
+//!
+//! ## Laws
+//! Why two parts, and not one (`agda/Events.agda`): a single-part handler takes a read when
+//! the I/O begins and writes it back when the I/O ends. Two requests that overlap then lose
+//! an update (`Events.StaleCounter.lost-update`).
 
 use crate::base::Wysiwyg;
 use core::future::Future;
@@ -26,20 +34,20 @@ use core::future::Future;
 #[cfg_attr(docsrs, doc(cfg(feature = "experimental")))]
 pub mod experimental;
 
-/// Answers requests with I/O, in two parts. `&self` is behaviour only; state lives in
-/// `State`.
+/// Answers requests with I/O, in two parts. `&self` is behaviour only, and the state lives
+/// in `State`.
 pub trait Handler<Req> {
-    /// What the handler changes; nothing else can see it.
+    /// What the handler changes. Nothing else sees it.
     type State: Wysiwyg;
-    /// The I/O. It may borrow the handler, not the state.
+    /// The I/O. It may borrow the handler, and not the state.
     type Fut<'a>: Future
     where
         Self: 'a;
     /// The response.
     type Resp;
-    /// Begin the I/O for `req`.
+    /// Begins the I/O for `req`.
     fn send<'a>(&'a self, env: &mut Self::State, req: Req) -> Self::Fut<'a>;
-    /// Turn what the I/O gave into the response.
+    /// Turns what the I/O gave into the response.
     fn receive(
         &self,
         env: &mut Self::State,
@@ -47,24 +55,25 @@ pub trait Handler<Req> {
     ) -> Self::Resp;
 }
 
-// Plans: commented out, not yet used or fully explored. To restore, uncomment, put
-// `use core::marker::PhantomData as P;` back, and restore the module docs below.
+// Plans: commented out, not yet used or fully explored. To restore them, uncomment the code
+// in this block, put `use core::marker::PhantomData as P;` back, and move the following
+// paragraphs into the module documentation.
 //
-// Module docs that went with them:
-//   A `Plan` is a computation as data: it asks questions and is resumed with each answer.
-//   `Product` is two plans as one, run in turn: all of the left, then all of the right.
-//   `run_in_turn` runs any plan with one request in flight.
+// The module documentation that went with them:
+//   A `Plan` is a computation as data: it asks questions, and the caller resumes it with
+//   each answer. `Product` is two plans as one, run in turn: all of the left, then all of
+//   the right. `run_in_turn` runs any plan with one request in flight.
 //
-//   Deferred: running both sides of a product with a request in flight on each. It would
-//   be a second schedule, `Together`, beside the in-turn one, built only by an
-//   `unsafe fn apart(a, b, why)` whose caller claims that every request of one side is
-//   independent of every request of the other: for two such requests, each part's result
-//   and its effect on the state are the same in either order
-//   (`Outstanding.PerRequest.per-request`). Under that claim, running them together equals
-//   running them in turn (`Concurrent.Independent.apart⇒in-turn`,
+//   Deferred: a product that runs both sides, with a request in flight on each. That is a
+//   second schedule, `Together`, beside the in-turn one, and an
+//   `unsafe fn apart(a, b, why)` is the only way to build it. Its caller claims that every
+//   request of one side is independent of every request of the other: for two such
+//   requests, each part's answer and its effect on the state are the same in either order
+//   (`Outstanding.PerRequest.per-request`). Under that claim, a run of the two together
+//   equals a run of the two in turn (`Concurrent.Independent.apart⇒in-turn`,
 //   `Events.Overlap.events≡in-turn`). Order independence, safety under overlap and safety
-//   under replay are three separate claims; `apart` would make the second. It waits for a
-//   runner with two requests in flight, which is not built.
+//   under replay are three separate claims, and `apart` makes the second. It waits for a
+//   runner with two requests in flight, which nobody has built.
 
 // /// What a plan does next.
 // #[derive(Clone, Copy, PartialEq, Eq, Debug)]

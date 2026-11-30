@@ -44,6 +44,6 @@ remake4: adler2 21, semver 45, strsim 120, shlex 21, humantime 51, csv-core 111)
 - Awaitable/Process (variable-rate push/pull machines): designed, ON HOLD.
 - Names: `Seq`, crate rename "loopless", `Plain` vs `List`.
 
-## Design docs (delivered as files; sources in /root/wt on the work machine)
+## Design docs written alongside this work, not kept in this repository
 dfa-design-v2, bounds-audit, hack-audit, lattice-prior-work, dfa-runtime (verdict: good as a
 sans-IO pattern, not as an executor), agda-report, awaitable-design.

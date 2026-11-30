@@ -183,7 +183,10 @@ fn a_cache_keeps_a_resource_across_another_resources_command() {
         }
     }
     let shop = Shop::typing(&[4]);
-    let cached = Cached::new(sim(&shop, 0), "the table changes only by `Save`");
+    let cached = Cached::new(
+        sim(&shop, 0),
+        "the table changes only by `Save`, so a query of it may be shared",
+    );
     let ios = cached.ios();
     assert_eq!(run(load_read_load::start(), cached), (None, 4, None));
     assert_eq!(
@@ -193,7 +196,10 @@ fn a_cache_keeps_a_resource_across_another_resources_command() {
     );
 
     let shop = Shop::default();
-    let cached = Cached::new(sim(&shop, 0), "the table changes only by `Save`");
+    let cached = Cached::new(
+        sim(&shop, 0),
+        "the table changes only by `Save`, so a query of it may be shared",
+    );
     let ios = cached.ios();
     assert_eq!(run(load_save_load::start(), cached), (None, Some(9)));
     assert_eq!(

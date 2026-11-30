@@ -7,11 +7,12 @@
 //! ```
 //!
 //! The summaries are states, as in Haskell's `Data.Monoid`: [`Max`], [`Min`], [`First`],
-//! [`Last`], [`Sum`], [`Product`]. Each eats its own kind, to merge partial results, and all
-//! but `First` eat items too; each needs only what its answer depends on: `Sum` ignores
-//! order, `Max` ignores order and repeats. Each is made from one item with `From`. Only
-//! `Sum` and `Product` have a unit; any summary gains one as an `Option` (`None` is the
-//! summary of nothing).
+//! [`Last`], [`Sum`], [`Product`]. Each one takes its own kind, to merge partial answers.
+//! Every summary but `First` takes items too. Each one requires only what its answer
+//! depends on: `Sum` ignores the order, and `Max` ignores the order and the repeats.
+//!
+//! `From` makes a summary from one item. Only `Sum` and `Product` have a unit. Any summary
+//! gains a unit as an `Option`, where `None` is the summary of nothing.
 //!
 //! Two machines run a state over items, one for each way a fold can start:
 //! * [`Reduce`] starts from the first item (`From<T>`): a fold over a non-empty stream, the
@@ -19,39 +20,39 @@
 //!   `None`, and there is no `fold`.
 //! * [`FoldFrom`] starts from a state you give (`foldl`'s `Fold`: a step, a start, and the
 //!   answer at the end). An empty stream's answer is the start, so `fold` is available.
-//!   No unit is needed. A state with a unit starts from a fresh one on each run with
-//!   [`FoldFrom::unit`], which needs neither `Clone` nor `Wysiwyg`. The collections are run
+//!   It requires no unit. A state with a unit starts from a fresh one on each run with
+//!   [`FoldFrom::unit`], which requires neither `Clone` nor `Wysiwyg`. The collections run
 //!   with it, since `Vec` has no `From<T>`.
 //!
-//! A state with a unit, such as `Sum`, runs with either; the two agree because the unit
-//! eating an item is that item (`reduce_and_collect_agree`).
+//! A state with a unit, such as `Sum`, runs with either machine. The two agree, because the
+//! unit that takes an item is that item (`reduce_and_collect_agree`).
 //!
-//! [`Count`] and [`TakeFirst`] are machines of their own. Every fold's answer is its
-//! footnote, so what follows it may not stop early (`machines::Folds`); `TakeFirst` is the
-//! exception, since its answer is right on any prefix, and it stops at its first item (the
-//! machine behind `xs.first()`). [`crate::scan`] reads a fold after every item.
+//! [`Count`] and [`TakeFirst`] are machines of their own. Every fold's answer is its final
+//! value, so what follows a fold may not stop early (`machines::Folds`). `TakeFirst` is the
+//! exception: its answer is right on any prefix, and it stops at its first item. It is the
+//! machine behind `xs.first()`. [`crate::scan`] reads a fold after every item.
 //!
 //! ## Laws
-//! Each summary is a semigroup that says which equations it keeps:
+//! Each summary is a semigroup, and each one declares which equations it keeps. The first
+//! column gives in plain words what a summary ignores. The second names the structure that
+//! makes the first true, and the third cites its proof.
 //!
-//! | summary | structure | ignores |
-//! |---|---|---|
-//! | `Sum`, `Product` | commutative monoid | order |
-//! | `Max`, `Min` | semilattice (commutative, idempotent) | order and repeats |
-//! | `First` | left-zero semigroup (`x · y = x`) | what comes after |
-//! | `Last` | right-zero semigroup (`x · y = y`) | nothing |
+//! | summary | what it ignores | the structure | proved in |
+//! |---|---|---|---|
+//! | `Sum` | the order | a commutative monoid, with zero as its unit | `Summaries.saturating-ignores-order`, `Summaries.checked-ignores-order` |
+//! | `Product` | the order | a commutative monoid, with one as its unit | tested: `products_ignore_order` |
+//! | `Max`, `Min` | the order and the repeats | a semilattice: a commutative, idempotent semigroup | `Summaries.max-ignores-order-and-repeats` |
+//! | `First` | what comes after the first item | a left-zero semigroup, which keeps its left item: `x · y = x` | `Summaries.first-ignores-late` |
+//! | `Last` | nothing | a right-zero semigroup, which keeps its right item: `x · y = y` | `Summaries.last-sees-order`, `Summaries.last-sees-repeat` |
+//!
+//! The proofs are over ℕ, in `agda/Summaries.agda`. The wrapping total is addition modulo
+//! 2ⁿ; that it ignores the order is not proved here. Nothing about [`Product`] is proved
+//! either: [`Times`] argues that each of its products ignores the order, and
+//! `products_ignore_order` tests it.
 //!
 //! [`Reduce`] is the free semigroup's algebra; [`FoldFrom`] is a monoid action from a start.
 //! In Haskell: `foldMap` for a summary, `sconcat` for `Reduce`, `foldl'` from a start for
 //! `FoldFrom`, and a tuple of summaries is `Control.Foldl`'s applicative.
-//!
-//! Proved over ℕ in `agda/Summaries.agda`: the saturating and the checked total ignore
-//! order (`saturating-ignores-order`, `checked-ignores-order`); the largest ignores order
-//! and repeats (`max-ignores-order-and-repeats`); the last sees both (`last-sees-order`,
-//! `last-sees-repeat`); the first ignores what comes after it (`first-ignores-late`).
-//! The wrapping total is addition modulo 2ⁿ; that it ignores order is not proved here.
-//! Nor is anything about [`Product`]: that each of its products ignores order is argued at
-//! [`Times`] and tested (`products_ignore_order`).
 //!
 //! ```
 //! use machines::{execution::*, fold::{sum, Sum}, iter::declare, machines::Machine};
@@ -70,31 +71,43 @@ use core::convert::Infallible;
 use core::marker::PhantomData as P;
 use core::ops::ControlFlow::{self, Break, Continue};
 
-/// The largest item. Any order, repeats allowed[^p1]. Of two equal items
-/// it keeps the first, so equal must mean "cannot be told apart" ([`StableOrd`]).
+/// The largest item. It takes items in any order, and a repeat does not change it. Of two
+/// equal items it keeps the first, so equal must mean "cannot be told apart"
+/// ([`StableOrd`]).
+///
+/// # Laws
+/// `Max` is a semilattice: a commutative, idempotent semigroup. A semilattice ignores both
+/// the order and the repeats[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Summaries.max-ignores-order-and-repeats`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Max<T>(pub T);
-/// The smallest item. As [`Max`].
+/// The smallest item. It is [`Max`] with the order reversed, and it is a semilattice too.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Min<T>(pub T);
-/// The last item: Haskell's `Data.Semigroup.Last` (`x <> y = y`), beside [`First`]. Needs a
-/// consistent order. A retry in place cannot change it (its step is
-/// idempotent)[^p1]; a late repeat, which only a change of order allows, would win[^p2].
+/// The last item, in stream order. It requires a consistent order. A retry in place cannot
+/// change it, since its step is idempotent[^p1]. A late repeat takes its place, and only a
+/// change of order lets a late repeat arrive[^p2].
+///
+/// # Laws
+/// `Last` is a right-zero semigroup, which keeps its right item: `x · y = y`. It is
+/// Haskell's `Data.Semigroup.Last`, beside [`First`].
 ///
 /// [^p1]: Proved in `agda/`: `Square.exact`.
 /// [^p2]: Proved in `agda/`: `Summaries.last-sees-repeat`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Last<T>(pub T);
-/// The first item, in stream order: Haskell's `Data.Semigroup.First` (`x <> y = x`), beside
-/// [`Last`]. It eats only its own kind, to merge partial results, such as the first value per
-/// key. In a map of summaries its contract is per key: once a key's `First` is set, it is a
-/// left zero, and later items for that key cannot change it, so that key is done. The fold
-/// still reads on, since any key may come next; stopping the whole stream would need a
-/// contract saying keys arrive grouped, which none says yet. To read a stream's first item,
-/// stopping there, use `xs.first()` (as a machine, [`TakeFirst`]); `First` eats no items, so
-/// `items.fold(First(x))` (which would be `x`, having read everything) does not compile.
+/// The first item, in stream order. It takes only its own kind, to merge partial answers,
+/// such as the first value per key. In a map of summaries its contract is per key: once a
+/// key's `First` is set, later items for that key cannot change it, so that key is done.
+/// The fold still reads on, since any key may come next. To stop the whole stream, a
+/// contract must declare that keys arrive grouped, and no contract declares that yet.
+///
+/// To read a stream's first item and stop there, use `xs.first()`, or [`TakeFirst`] where a
+/// machine is wanted. `First` takes no items, so `items.fold(First(x))` does not compile:
+/// such a fold reads every item and answers `x`.
+///
+/// # Examples
 /// ```
 /// use machines::{collections::BTreeMap, fold::{First, FoldFrom, Last}, prelude::*, vec};
 /// let seen = || vec![('a', 1u32), ('b', 2), ('a', 3)].into_iter();
@@ -104,23 +117,38 @@ pub struct Last<T>(pub T);
 /// ```
 /// ```compile_fail
 /// use machines::{fold::First, prelude::*, vec};
+// ste-exception(9): the next line quotes the message `MutatedBy` prints, which says "eats";
+// a paraphrase is not the compiler's own words.
 /// // error: `First<u32>` is not a state that eats `u32`. The first item is `xs.first()`.
 /// let _ = vec![3u32, 4].into_iter().fold(First(0));
 /// ```
+///
+/// # Laws
+/// `First` is a left-zero semigroup, which keeps its left item: `x · y = x`. It is Haskell's
+/// `Data.Semigroup.First`, beside [`Last`]. A `First` that is set is a left zero, so a later
+/// item for its key cannot change it (`Summaries.first-ignores-late`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct First<T>(pub T);
-/// The total. Any order, no retries.
+/// The total. It takes items in any order. It counts every arrival, so a retry changes it.
+///
+/// # Laws
+/// `Sum` is a commutative monoid, with zero as its unit. A commutative monoid ignores the
+/// order (`agda/Summaries.agda`: `saturating-ignores-order`, `checked-ignores-order`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Sum<N>(pub N);
-/// The product. Any order, no retries. Its unit is one, so it has no `Default`, which would
-/// be zero.
+/// The product. It takes items in any order. It counts every arrival, so a retry changes
+/// it. Its unit is one, so it has no `Default`; std's `Default` for a number is zero.
+///
+/// # Laws
+/// `Product` is a commutative monoid, with one as its unit. [`Times`] argues that each of
+/// its products ignores the order, and `products_ignore_order` tests it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Product<N>(pub N);
 /// A summary shows only what it holds.
 macro_rules! shows_what_it_holds { ($($s:ident)*) => { $(impl<T: Wysiwyg> Wysiwyg for $s<T> {})* } }
 shows_what_it_holds!(Max Min Last First Sum Product);
 
-/// A summary eats items, and its own kind.
+/// A summary takes items, and its own kind.
 macro_rules! summary {
     ($($s:ident<$t:ident $(: $bound:path)?>, $need:ty, |$state:ident, $x:ident| $merge:expr;)*) => { $(
         impl<$t> From<$t> for $s<$t> {
@@ -152,7 +180,7 @@ summary! {
     Min<T: StableOrd>, Any, |s, t| if t.0 < s.0 { *s = t };
     Last<T>, InOrder, |s, t| *s = t;
 }
-/// A summary with no unit is started by one item: a key's first in a map of summaries.
+/// One item starts a summary that has no unit: a key's first item in a map of summaries.
 macro_rules! starts_from {
     ($([$($g:tt)*] $s:ty => $what:ty;)*) => { $(
         impl<$($g)*> StartsFrom<$what> for $s {
@@ -235,8 +263,8 @@ impl<N: Times> HasUnit for Product<N> {
         Product(N::one())
     }
 }
-/// A total or product of `Copy` numbers eats references to them too, so a collection can be
-/// read by `iter()` as well as `into_iter()`. `Max`, `Min` and `Last` need no such impl: a
+/// A total or product of `Copy` numbers takes references to them too, so `iter()` reads a
+/// collection as well as `into_iter()` does. `Max`, `Min` and `Last` require no such impl: a
 /// reference is a summary item in its own right (`Max<&T>`), with no copy.
 macro_rules! eats_references {
     ($($s:ident<$t:ident: $($bound:path),+>;)*) => { $(
@@ -268,10 +296,17 @@ macro_rules! opposite { ($($n:ty)*) => { $(
 )* } }
 opposite!(i8 i16 i32 i64 i128 isize);
 
-/// A fold from the first item: see the module docs.
+/// A fold that starts from the first item. The first item becomes the state, through
+/// `From<T>`, and every later item goes into that state. An empty stream has no answer, so
+/// `fold_wrapped` gives `None`, and there is no `fold`. The module documentation sets it
+/// beside [`FoldFrom`].
+///
+/// # Laws
+/// `Reduce` is the free semigroup's algebra: it folds a non-empty stream with the state's
+/// own merge, and with nothing else. [`FoldFrom`] is the monoid action from a start.
 pub struct Reduce<S>(P<fn() -> S>);
 impl<S> Reduce<S> {
-    /// A fold into `S`.
+    /// Returns the fold into `S`.
     pub fn new() -> Self {
         Reduce(P)
     }
@@ -298,12 +333,16 @@ impl<T, S: From<T> + InfalliblyMutatedBy<T>> Machine<T, S> for Reduce<S> {
     }
 }
 
-/// A fold from a start you give: see the module docs. The start is copied for each run, so
-/// it is [`Wysiwyg`]: one run cannot see what another did to a shared part of it. No unit is
-/// needed; [`FoldFrom::unit`] starts from a state's unit, copying nothing. A state merges what it
-/// eats (a map of summaries gives each key's items to that key's summary, a summary in an
-/// `Option` ignores `None`), where std's `collect` keeps the last value for a key and stops
-/// at the first `None`.
+/// A fold from a start you give. The module documentation sets it beside [`Reduce`]. It
+/// copies the start for each run, so the start is [`Wysiwyg`]: one run cannot see what
+/// another did to a shared part of it. It requires no unit, and [`FoldFrom::unit`] starts
+/// from a state's unit and copies nothing.
+///
+/// A state merges what it takes. A map of summaries gives each key's items to that key's
+/// summary, and a summary in an `Option` ignores `None`. std's `collect` keeps the last
+/// value for a key, and it stops at the first `None`.
+///
+/// # Examples
 /// ```
 /// use machines::{collections::BTreeMap, fold::{FoldFrom, Last, Sum}, machines::Machine, vec};
 /// let sales = vec![("fig", 3u32), ("kale", 1), ("fig", 4)];
@@ -312,17 +351,24 @@ impl<T, S: From<T> + InfalliblyMutatedBy<T>> Machine<T, S> for Reduce<S> {
 /// assert_eq!(FoldFrom(Sum(10u32)).fold(vec![0u32; 0]), Sum(10)); // no items: the start
 /// assert_eq!(FoldFrom(Last(0u32)).fold(vec![3u32, 4]), Last(4)); // `Last` has no unit
 /// ```
+///
+/// # Laws
+/// A state is a monoid action, and `FoldFrom` is that action from a start: folding two
+/// streams in turn equals folding their chain (`agda/`: `Action.feed-++`).
 #[derive(Clone, Copy, Debug)]
 pub struct FoldFrom<S>(pub S);
 impl<S> FoldFrom<S> {
-    /// The fold from the unit of `S`: a fresh unit for each run, so `S` need not be `Clone`
-    /// or `Wysiwyg`. `FoldFrom::<S>::unit().fold(items)` is `items.fold(S::unit())`.
+    /// Returns the fold from the unit of `S`: a fresh unit for each run, so `S` requires
+    /// neither `Clone` nor `Wysiwyg`. `FoldFrom::<S>::unit().fold(items)` is
+    /// `items.fold(S::unit())`.
+    ///
+    /// # Examples
     /// ```
     /// use machines::{collections::BTreeMap, fold::{FoldFrom, Sum}, machines::Machine, vec};
     /// let totals = FoldFrom::<BTreeMap<&str, Sum<u32>>>::unit().fold(vec![("a", 1u32), ("a", 2)]);
     /// assert_eq!(totals[&"a"], Sum(3));
     /// ```
-    /// A summary with no unit is refused here:
+    /// It refuses a summary that has no unit:
     /// ```compile_fail,E0277
     /// use machines::fold::{FoldFrom, Max};
     /// // error: `Max<u32>` has no unit: no value of it stands for no items
@@ -335,7 +381,7 @@ impl<S> FoldFrom<S> {
         FromUnit(P)
     }
 }
-/// [`FoldFrom::unit`]: the fold from a fresh unit of `S` on each run.
+/// The fold from a fresh unit of `S` on each run: what [`FoldFrom::unit`] returns.
 pub struct FromUnit<S>(P<fn() -> S>);
 impl<S> Clone for FromUnit<S> {
     fn clone(&self) -> Self {
@@ -405,42 +451,50 @@ impl<T, S: Clone + Wysiwyg + InfalliblyMutatedBy<T>> Machine<T, S> for FoldFrom<
     }
 }
 
-/// The fold from the first item into the state `S`: [`Reduce`]. An empty stream has no
-/// answer, so `fold_wrapped` gives `None`.
+/// Returns the fold from the first item into the state `S`: [`Reduce`]. An empty stream has
+/// no answer, so `fold_wrapped` gives `None`.
 pub fn reduce<S>() -> Reduce<S> {
     Reduce::new()
 }
-/// The total: [`Sum`], from zero.
+/// Returns the fold that totals the items: [`Sum`], from zero.
 pub fn sum<N>() -> FromUnit<Sum<N>> {
     FromUnit(P)
 }
-/// The product: [`Product`], from one.
+/// Returns the fold that multiplies the items: [`Product`], from one.
 pub fn product<N>() -> FromUnit<Product<N>> {
     FromUnit(P)
 }
-/// The largest item: [`Max`]; a stream with no items has none.
+/// Returns the fold for the largest item: [`Max`]. A stream with no items has none.
 pub fn max<T>() -> Reduce<Max<T>> {
     Reduce::new()
 }
-/// The smallest item: [`Min`]; a stream with no items has none.
+/// Returns the fold for the smallest item: [`Min`]. A stream with no items has none.
 pub fn min<T>() -> Reduce<Min<T>> {
     Reduce::new()
 }
-/// The last item: [`Last`]; a stream with no items has none.
+/// Returns the fold for the last item: [`Last`]. A stream with no items has none.
 pub fn last<T>() -> Reduce<Last<T>> {
     Reduce::new()
 }
-/// The first item, stopping there: [`TakeFirst`].
+/// Returns the machine for the first item, which stops there: [`TakeFirst`].
 pub fn take_first() -> TakeFirst {
     TakeFirst
 }
-/// The number of items: [`Count`].
+/// Returns the fold that counts the items: [`Count`].
 pub fn count() -> Count {
     Count
 }
 
-/// The number of items: a total of ones, so counts merge as totals do. Any order, no
-/// retries. [`crate::machines::Enumerate`] is the same count read after every item.
+/// The number of items. It is a total of ones, so two counts merge as two totals do. It
+/// takes items in any order, and it counts every arrival, so a retry changes it.
+/// [`crate::machines::Enumerate`] is the same count, read after every item.
+///
+/// Why a machine and not a summary: its state is a `Sum<usize>` and its answer is a
+/// `usize`, so the state and the answer are different types. A summary is its own answer.
+///
+/// # Laws
+/// `Count` is the commutative monoid `Sum<usize>` over one per item, so it ignores the order
+/// and two counts add (`counts_merge_as_totals`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Count;
 impl OfNothing<usize> for Count {
@@ -473,29 +527,31 @@ impl<T> Machine<T, usize> for Count {
     }
 }
 
-/// The first item, stopping there: the machine behind `xs.first()`, for where a machine is
-/// wanted (`through`, `then`, a sink). It stops at the first item, so it may stop early, and its answer is right on any non-empty prefix: a later item
-/// cannot change it (`first-prefix-exact`). A later repeat cannot matter, so it needs a
-/// consistent order only.
+/// The first item, and it stops there. It is the machine behind `xs.first()`, for where a
+/// machine is wanted (`through`, `then`, a sink). It stops at the first item, so it may stop
+/// early. Its answer is right on any non-empty prefix, since a later item cannot change it
+/// (`first-prefix-exact`). A later repeat cannot matter either, so it requires a consistent
+/// order and nothing more.
+///
+/// # Examples
 /// ```
 /// use machines::{fold::{last, take_first, Last}, machines::Machine, vec};
 /// assert_eq!(take_first().fold_wrapped(vec![3u32, 4]), Some(3));
 /// assert_eq!(last().fold_wrapped(vec![3u32, 4]), Some(Last(4)));
 /// ```
-/// It stops as `take(1)` does, so through it a stream that never ends ends
-/// (`machines::Takes`), and `fold_wrapped` reads one:
+/// It stops as `take(1)` does. A stream that never ends therefore ends through it
+/// (`machines::Takes`), and `fold_wrapped` reads one item:
 /// ```
 /// use machines::{fold::take_first, iter::forever, machines::Machine};
 /// assert_eq!(take_first().fold_wrapped(forever(7u32, |n| (n, n + 1), "from n alone")), Some(7));
 /// ```
-/// Its state is the summary [`First`], which a later item does
-/// not change; only an item can make it, so it has no answer for no items and `fold` is not
-/// offered.
+/// Its state is the summary [`First`], which a later item does not change. Only an item
+/// makes a `First`, so `TakeFirst` has no answer for no items, and it offers no `fold`.
 ///
-/// Why a machine and not a summary, as `Last` is: a state's step cannot say "nothing after
-/// this can change me", and a fold of a summary reads to the end, its yields claiming what
-/// the input claimed about ending (`machines::Folds`). `TakeFirst` says both: it stops, and
-/// what it yields ends.
+/// Why a machine and not a summary, as `Last` is: a state's step cannot declare that
+/// nothing after it changes the answer. A fold of a summary reads to the end, and its
+/// yields claim what the input claimed about ending (`machines::Folds`). `TakeFirst`
+/// declares both: it stops, and what it yields ends.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TakeFirst;
 impl<T> Machine<T, T> for TakeFirst {
@@ -520,9 +576,9 @@ impl<T> Machine<T, T> for TakeFirst {
 /// * `Result<unsigned, Overflow>` is exact, or `Err(Overflow)`; a too-large total stays too
 ///   large, so the order cannot matter. This is the total that can fail, so its failure is
 ///   in the answer.
-/// * Signed integers wrap: an overflow report would depend on the order (127 + 1 - 1 in
-///   `i8`), so they have none.
-/// * `Wrapping` integers wrap, as their type says: addition modulo 2ⁿ.
+/// * Signed integers wrap: an overflow report depends on the order (127 + 1 - 1 in `i8`),
+///   so they have none.
+/// * `Wrapping` integers wrap, as their type declares: addition modulo 2ⁿ.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no total that is the same in every order",
     label = "`fold::Sum` adds with `Plus`",
@@ -530,12 +586,12 @@ impl<T> Machine<T, T> for TakeFirst {
     note = "a float total depends on the order of the items, so floats are not included"
 )]
 pub trait Plus: Sized {
-    /// The total of nothing.
+    /// Returns the total of nothing.
     fn zero() -> Self;
-    /// Add `other` in place.
+    /// Adds `other` in place.
     fn plus(&mut self, other: Self);
 }
-/// The total did not fit.
+/// The total does not fit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Overflow;
 macro_rules! unsigned { ($($n:ty)*) => { $(
@@ -587,14 +643,14 @@ wrapping!(u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
 /// * `Result<unsigned, Overflow>` is exact, or `Err(Overflow)`. A zero makes the product
 ///   zero even after an overflow, since the exact product is then zero and fits; otherwise
 ///   a too-large product stays too large. So the order cannot matter.
-/// * Signed integers wrap: multiplication modulo 2ⁿ. An overflow report would depend on the
+/// * Signed integers wrap: multiplication modulo 2ⁿ. An overflow report depends on the
 ///   order, since the range is lopsided: in `i8`, 2 × 64 overflows, while -1 × 2 × 64 is
 ///   -128, which fits. So they have none.
-/// * `Wrapping` integers wrap, as their type says.
+/// * `Wrapping` integers wrap, as their type declares.
 pub trait Times: Sized {
-    /// The product of nothing.
+    /// Returns the product of nothing.
     fn one() -> Self;
-    /// Multiply by `other` in place.
+    /// Multiplies by `other` in place.
     fn times(&mut self, other: Self);
 }
 macro_rules! unsigned_times { ($($n:ty)*) => { $(

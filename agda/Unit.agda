@@ -515,7 +515,8 @@ seed-is-not-a-unit ()
 -- 4. A seeded machine is an action at a point, not a homomorphism: its answers do not
 --    merge, whatever the merge.  Horner's rule from the seed 1 (a `Mealy(1, |s, x| 2s + x)`):
 --    [2] and [0, 0] give the same answer, 4, yet after [0] they give 6 and 8.
---    (`/tmp/partial/agda/ThirdHom.agda`, `positional-has-no-merge`, is the same bound from
+--    (`ThirdHom.agda`, `positional-has-no-merge`, in a neighbouring investigation that is not
+--    in this repository, is the same bound from
 --    the unit.)  So a seeded machine is not a `Reduce<S>` for any merge of its answers.
 horner : List ℕ → ℕ
 horner = feed (λ s x → 2 * s + x) 1

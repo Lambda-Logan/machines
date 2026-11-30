@@ -9,17 +9,21 @@
 //! assert_eq!(*x, *y);
 //! ```
 //!
-//! ## Laws
-//! Rust's values may be dropped, not copied: the category is affine. [`Comonoid`] is a
-//! commutative comonoid on a type: `dup` with `drop` as its counit. The counit laws
-//! force the diagonal, so a type has at most one (`agda/Comonoid.agda`: `dup-unique`).
+//! A [`Comonoid`] type can copy a value on purpose: [`Comonoid::dup`] turns one value into
+//! two. A [`Wysiwyg`] type shows no change through a shared reference. With both, the two
+//! copies are independent. [`Arc`] and [`Rc`] share a `Wysiwyg` value, so a copy of one is a
+//! count bump.
 //!
-//! Dropping a value is free; copying is a capability. [`Comonoid`] names it and
-//! [`Wysiwyg`] says nothing seen through a shared reference changes; with both, copies are
-//! independent. [`Arc`] and [`Rc`] share a `Wysiwyg` value, so copying one is a count
-//! bump. [`RoundTripApprox`] and [`RoundTripExact`] state the laws of two-way maps, and
-//! [`lens`] composes `&mut` projections. The pure arrows that lived here (`Piece` and its
+//! [`RoundTripApprox`] and [`RoundTripExact`] state the laws of two-way maps, and [`lens`]
+//! composes `&mut` projections. The pure arrows that lived here (`Piece` and its
 //! combinators) are machines: see [`crate::machines`]' arrow vocabulary.
+//!
+//! ## Laws
+//! Rust may drop a value, and it may not copy one for free: the category is affine. A copy
+//! is therefore a capability, and [`Comonoid`] names it. [`Comonoid`] is a commutative
+//! comonoid on a type, the dual of a commutative monoid: `dup` with `drop` as its counit.
+//! The counit laws force the diagonal, so a type has at most one (`agda/Comonoid.agda`:
+//! `dup-unique`).
 
 extern crate alloc;
 use alloc::boxed::Box;
@@ -31,12 +35,11 @@ use alloc::vec::Vec;
 
 // ============================== Comonoid ==============================
 
-/// Copying: the diagonal `A -> (A, A)`. A bound `A: Comonoid` says "this needs to copy",
-/// not "this type is cheap". Every `Clone` type is one; the counit laws force any lawful
-/// copy to be the plain diagonal (`agda/Comonoid.agda`, `dup-unique`), so there is no
-/// other choice to make.
+/// Copies a value on purpose: the diagonal `A -> (A, A)`. A bound `A: Comonoid` declares
+/// that the code copies the value. It does not declare that the type is cheap. Every
+/// `Clone` type is a `Comonoid`.
 ///
-/// # Laws
+/// # Examples
 /// ```
 /// use machines::base::Comonoid;
 /// let x = String::from("witness");
@@ -45,15 +48,21 @@ use alloc::vec::Vec;
 /// assert_eq!(b, x); // dropping either copy leaves the original
 /// ```
 ///
-/// std's `Rc` and `Arc`, and raw pointers, are `Comonoid`, but their copies share state; see
-/// [`Wysiwyg`].
+/// std's `Rc` and `Arc`, and raw pointers, are `Comonoid`, but their copies share state.
+/// [`Wysiwyg`] is the trait that rules that sharing out.
+///
+/// # Laws
+/// The counit laws force any lawful copy to be the plain diagonal (`agda/Comonoid.agda`:
+/// `dup-unique`). A type therefore has at most one lawful `dup`, and there is no other
+/// choice to make.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be copied for a second reader",
     label = "each reader gets its own copy (`Pair`, a pair of states, `FirstSeen`)",
     note = "a copy is `Clone`: derive or implement `Clone` for it, or `map` each item to a part that is (a key, a number, a reference) first"
 )]
 pub trait Comonoid: Sized {
-    /// Comultiplication. The counit is implicit: dropping is free (affine).
+    /// Returns two values where there was one: the comultiplication. The counit is implicit,
+    /// since Rust drops a value for free (affine).
     fn dup(self) -> (Self, Self);
 }
 
@@ -66,20 +75,22 @@ impl<T: Clone> Comonoid for T {
 
 // ================================ Wysiwyg ================================
 
-/// What you see is what you get: while a `&Self` exists, nothing observable through it
-/// changes. The law is deep: it covers everything reachable from the value, through any
-/// number of pointers, not only the bytes of `Self` (std's `Freeze` is shallow).
+/// Shows no change through a shared reference: while a `&Self` exists, nothing observable
+/// through it changes. The name stands for "what you see is what you get".
 ///
-/// It rules out interior mutability anywhere a shared reference can reach: `Cell`,
-/// `RefCell`, `Mutex`, atomics, and std's `Rc` and `Arc`, whose count can be read through
-/// `&`. A type that holds a `Cell` and copies it on `clone` is not `Wysiwyg`, though its
-/// copies are independent: its cell changes through a shared reference.
+/// The law is deep. It covers everything reachable from the value, through any number of
+/// pointers, and not only the bytes of `Self` (std's `Freeze` is shallow).
+///
+/// It rules out interior mutability anywhere a shared reference reaches: `Cell`, `RefCell`,
+/// `Mutex`, atomics, and std's `Rc` and `Arc`, whose count a `&` reads. A type that holds a
+/// `Cell` and copies it on `clone` is not `Wysiwyg`, though its copies are independent: its
+/// cell changes through a shared reference.
 ///
 /// It is separate from [`Comonoid`]: a value may be `Wysiwyg` and not copyable, such as an
-/// error to be handled once. Together they give independent copies: after
+/// error to be handled once. Together the two give independent copies. After
 /// `let (a, b) = x.dup()`, nothing done to `a` changes what `b` shows, since a change to
-/// shared state would change what a `&b` shows. Combinators that copy for two consumers
-/// ask for both.
+/// shared state changes what a `&b` shows. A combinator that copies for two consumers
+/// requires both traits.
 ///
 /// `Copy` does not imply it: a `&Cell<_>` is `Copy`, and its copies share the cell (test
 /// `copy_diagonal_on_shared_cell_breaks_the_independence_law`):
@@ -87,14 +98,14 @@ impl<T: Clone> Comonoid for T {
 /// fn wysiwyg<T: machines::base::Wysiwyg>(_: T) {}
 /// wysiwyg(&core::cell::Cell::new(1u32));
 /// ```
-/// Breaking the law is a logic error, not undefined behaviour, so the trait is not
-/// `unsafe`. Nothing checks it but the structure: the leaf impls below hold no interior
-/// mutability, the structural ones pass it through what they own or point to, and
-/// `#[derive(Wysiwyg)]` (in `machines-derive`) checks every field.
+/// A break of the law is a logic error, not undefined behaviour, so the trait is not
+/// `unsafe`. Nothing checks it but the structure. The leaf impls in this module hold no
+/// interior mutability, and the structural ones pass the law through what they own or point
+/// to. `#[derive(Wysiwyg)]` (in `machines-derive`) checks every field.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` must show only what it holds: nothing seen through `&` may change",
     label = "needs `Wysiwyg`",
-    note = "it is copied (for two machines, or for each run), and a copy that shares a `Cell`, `RefCell` or `Rc` would let one see the other's changes",
+    note = "it is copied (for two machines, or for each run), and a copy that shares a `Cell`, `RefCell` or `Rc` lets one see the other's changes",
     note = "for a type of your own with no interior mutability: `#[derive(Wysiwyg)]` (`machines-derive`), which checks every field"
 )]
 pub trait Wysiwyg {}
@@ -188,9 +199,11 @@ wysiwyg_tuples! {
 
 // ============================== Finite ==============================
 
-/// A type with finitely many values, numbered `0..N`: what a table is indexed by
+/// A type with finitely many values, numbered `0..N`: a table's index
 /// ([`crate::machines::DfaMachine`]). `#[derive(Finite)]` numbers a fieldless enum's variants
 /// in declaration order; `u8`, `bool`, `()`, pairs and `Option` of finite types are finite.
+///
+/// # Examples
 /// ```
 /// use machines::base::Finite;
 /// use machines_derive::Finite;
@@ -201,18 +214,23 @@ wysiwyg_tuples! {
 /// assert_eq!(<(Mode, Option<bool>)>::N, 9);
 /// assert_eq!(<(Mode, Option<bool>)>::from_index((Mode::InField, Some(true)).index()), (Mode::InField, Some(true)));
 /// ```
-/// Laws: `index(x) < N`, and `from_index(index(x)) == x`, so no two values share an index.
-/// `from_index(i)` is asked only for `i < N`. The derive counts fieldless variants only:
+/// The derive counts fieldless variants only:
 /// ```compile_fail
 /// use machines_derive::Finite;
 /// // error: #[derive(Finite)] counts fieldless variants only
 /// #[derive(Clone, Copy, PartialEq, Eq, Finite)]
 /// enum Token { Byte(u8), End }
 /// ```
-/// A hand-written impl is a seam (`HAZARDS.md`):
-/// test the round trip on every value. A table built from a broken impl panics on its first
-/// out-of-range index, or at construction ([`crate::machines::DfaMachine::tabulate`] checks
-/// the round trip once).
+///
+/// # Laws
+/// `index(x) < N`, and `from_index(index(x)) == x`, so no two values share an index. The
+/// crate asks `from_index(i)` only for `i < N`.
+///
+/// # Hazard
+/// A hand-written impl is an unchecked boundary (`HAZARDS.md`). A broken impl reads the
+/// wrong row of a table, or an index past its end. Test the round trip on every value. A
+/// table built from a broken impl panics on its first out-of-range index, or at
+/// construction, since [`crate::machines::DfaMachine::tabulate`] checks the round trip once.
 pub trait Finite: Copy + Eq {
     /// How many values: the indices are `0..N`.
     const N: usize;
@@ -324,19 +342,20 @@ macro_rules! shared {
                 &self.0
             }
         }
-        /// [`Wysiwyg`]: the value is, and the count, the one thing the copies share, is not
-        /// shown.
+        /// [`Wysiwyg`]: the value is one, and the wrapper never shows the count, the one
+        /// thing the copies share.
         $(#[cfg($cfg)])?
         impl<T: Wysiwyg> Wysiwyg for $name<T> {}
     };
 }
 shared!(
-    /// A [`Wysiwyg`] value shared across threads by reference count: duplicating it is a
+    /// A [`Wysiwyg`] value shared across threads by reference count. A copy of it is a
     /// count bump, not a copy of the value. It is [`Comonoid`] (it has `clone`) only when
-    /// the value is: a value that may not be copied is not copied this way either. It has no methods of its own, so every method
-    /// call reaches the value, and the count is never shown. It is `Send` and `Sync` when
-    /// std's `Arc` of the value is.
+    /// the value is: a value that may not be copied is not copied this way either. It has no
+    /// methods of its own, so every method call reaches the value, and nothing shows the
+    /// count. It is `Send` and `Sync` when std's `Arc` of the value is.
     ///
+    /// # Examples
     /// ```
     /// use machines::base::{Arc, Comonoid};
     /// let (a, b) = Arc::from(vec![1, 2, 3]).dup(); // no vector is copied
@@ -357,29 +376,32 @@ shared!(
 
 // ============================ RoundTripApprox connections ============================
 
-/// An adjunction between posets — the fragment of adjointness whose
-/// triangle identities collapse to a decidable biconditional, so the crate
-/// can *test* it rather than assert it.
+/// Two maps that round-trip approximately: `lower` goes one way, and `upper` comes back.
+/// Neither round trip is the identity. A round trip returns a value that is close in the
+/// order, not the same value: `a <= upper(lower(a))`, and `lower(upper(b)) <= b`. `align_up`
+/// and `align_down` are one such pair, and `ceil` and `floor` are another.
 ///
-/// **Why *approx*:** neither round-trip is the identity — you return to
-/// something *ordered-close*, not equal (`a <= upper(lower(a))` and
-/// `lower(upper(b)) <= b`), bounded by `<=` on each side. Contrast
-/// [`RoundTripExact`], whose forward leg recovers the value exactly. This is
-/// the abstraction/concretization pair of abstract interpretation.
+/// [`RoundTripExact`] is the pair whose forward leg recovers the value exactly. This pair is
+/// the abstraction and concretisation pair of abstract interpretation.
 ///
-/// # Law
-/// `lower(a) <= b`  ⟺  `a <= upper(b)` (for all `a`, `b`).
-/// Corollaries (the triangle identities in poset form):
-/// `a <= upper(lower(a))`, `lower(upper(b)) <= b`, and both round-trips
-/// are idempotent.
+/// # Laws
+/// The two maps are an adjunction between posets. An adjunction is a pair of maps where each
+/// one determines the other. The law is one biconditional: `lower(a) <= b` exactly when
+/// `a <= upper(b)`, for all `a` and `b`.
+///
+/// This is the fragment of adjointness whose triangle identities collapse to a decidable
+/// biconditional, so [`round_trip_approx_law`] tests the law rather than claiming it. The
+/// triangle identities in poset form are `a <= upper(lower(a))` and `lower(upper(b)) <= b`,
+/// and both round trips are idempotent.
 pub trait RoundTripApprox<A: PartialOrd, B: PartialOrd> {
-    /// Left adjoint (e.g. `align_up`, `ceil`).
+    /// The left adjoint, such as `align_up` or `ceil`.
     fn lower(&self, a: A) -> B;
-    /// Right adjoint (e.g. `align_down`, `floor`).
+    /// The right adjoint, such as `align_down` or `floor`.
     fn upper(&self, b: B) -> A;
 }
 
-/// Check the adjunction law at a point — enumerate over a domain in tests.
+/// Checks the adjunction law at one point. A test enumerates a domain and checks every
+/// point in it.
 pub fn round_trip_approx_law<A, B, G>(g: &G, a: A, b: B) -> bool
 where
     A: PartialOrd + Comonoid + Wysiwyg,
@@ -392,40 +414,44 @@ where
 
 // ============================ RoundTripExact (roundtrip) ============================
 
-/// A RoundTripApprox insertion / split idempotent: the serde-shaped contract.
-/// `de ∘ ser = id` on values; `ser ∘ de` is a *canonicalization* on
-/// representations. The round-trip laws are the triangle identities of a
-/// (thin) adjunction, which is why every proptest round-trip suite is
-/// adjointness verification without the name.
+/// Two maps that round-trip exactly: `ser` writes a value out, and `de` reads it back. The
+/// read of a write gives the value again. This is the serde-shaped contract, and every
+/// round-trip test checks this pair.
 ///
 /// # Laws
+/// `de ∘ ser = id` on values, so `ser` is a section and `de` is a retraction: a Galois
+/// insertion, and a split idempotent. On representations `ser ∘ de` is a canonicalisation.
+/// The round-trip laws are the triangle identities of a thin adjunction, so every proptest
+/// round-trip suite checks adjointness without the name.
 /// * `de(ser(t)) == Some(t)`
-/// * `ser(de(r)?) ; de` agrees with `de(r)` — canonicalization is
-///   invisible to decoding (idempotence on the image).
+/// * `ser(de(r)?) ; de` agrees with `de(r)`: a canonicalisation is invisible to decoding
+///   (idempotence on the image).
 pub trait RoundTripExact<T> {
-    /// The serialized representation.
+    /// The written representation.
     type Repr;
-    /// Serialize (total).
+    /// Writes the value out. It is total.
     fn ser(&self, t: &T) -> Self::Repr;
-    /// Deserialize (partial: not every representation is valid).
+    /// Reads the value back. It is partial, since not every representation is valid.
     fn de(&self, r: Self::Repr) -> Option<T>;
 }
 
 // ============================ Lenses by reborrow ============================
 
-/// Compose two mutable projections. A `&mut S -> &mut A` projection **is**
-/// a lens: `&*p(s)` is get, `*p(s) = v` is put, and the get-put / put-get /
-/// put-put laws are theorems of the borrow system — reads and writes
-/// through a unique place trivially satisfy them.
+/// Composes two mutable projections into one: `lens(p, q)` is `|s| q(p(s))`. Use it to
+/// reach a field of a field, for a step that reads and writes through the whole path.
 ///
-/// This is not folklore only: the verification line RustHorn →
-/// RustHornBelt → Creusot models `&mut T` as the pair (current value,
-/// final/prophesied value) — the lens presentation — and on it translates
-/// Rust programs to pure functional programs. The crate's mutation story
-/// rides on the same fact.
+/// `A: 'static` is a wart of closure lifetime inference on the returned `for<'r> Fn`
+/// signature, not of the construction.
 ///
-/// (`A: 'static` is a wart of closure lifetime inference on the returned
-/// `for<'r> Fn` signature, not of the construction.)
+/// # Laws
+/// A `&mut S -> &mut A` projection is a lens: `&*p(s)` is get, and `*p(s) = v` is put. The
+/// get-put, put-get and put-put laws are theorems of the borrow system, since a read and a
+/// write through a unique place keep them.
+///
+/// This is not folklore. The verification line RustHorn, RustHornBelt and Creusot models
+/// `&mut T` as the pair of the current value and the final, prophesied value. That pair is
+/// the lens presentation, and on it the line translates Rust programs to pure functional
+/// programs. This library's mutation story rests on the same fact.
 pub fn lens<S, A: 'static, B>(
     p: impl Fn(&mut S) -> &mut A,
     q: impl Fn(&mut A) -> &mut B,
@@ -451,18 +477,18 @@ mod tests {
     // A witness about Rust: a shared `Cell` is what `Wysiwyg` excludes.
     #[allow(clippy::disallowed_types)]
     fn copy_diagonal_on_shared_cell_breaks_the_independence_law() {
-        // `&Cell<i32>` is `Copy`, so the diagonal exists *syntactically*:
+        // `&Cell<i32>` is `Copy`, so the diagonal exists in the syntax:
         use core::cell::Cell;
         let cell = Cell::new(0);
         let x: &Cell<i32> = &cell;
         let (a, b) = (x, x); // the bitwise Δ that `Copy` licenses
                              // ...but the halves are not independent: a mutation through `a`
-                             // is observed through `b`. This is the independence law failing
-                             // operationally — the exact content `Wysiwyg` excludes and a
-                             // `Copy` bound would readmit. (The complementary direction — a
-                             // lawful copy can only be the diagonal — is `dup-unique` in
-                             // `Comonoid.agda`; this half is a fact about Rust's semantics
-                             // and so is witnessed in Rust.)
+                             // shows through `b`. The independence law fails here, in the
+                             // run — the exact content `Wysiwyg` excludes and a `Copy`
+                             // bound readmits. (The other direction — a lawful copy can
+                             // only be the diagonal — is `dup-unique` in `Comonoid.agda`;
+                             // this half is a fact about Rust's semantics, so Rust
+                             // witnesses it.)
         a.set(41);
         assert_eq!(b.get(), 41); // both names refer to one cell
                                  // and the entanglement is symmetric:
@@ -497,10 +523,10 @@ mod tests {
         let s = alloc::string::String::from("seen");
         let (a, b) = (&s).dup();
         assert_eq!((a, b), (&s, &s));
-        // Negative instances (*mut T, std Rc, Cell, &mut T) are verified by
-        // their ABSENCE from any impl, and `&Cell` by the `compile_fail` on
-        // the trait. This test pins the positive direction so a regression
-        // that dropped a leaf would fail.
+        // No impl covers the negative instances (*mut T, std Rc, Cell,
+        // &mut T), and that absence is the check; the `compile_fail` on the
+        // trait checks `&Cell`. This test pins the positive direction, so a
+        // regression that drops a leaf fails here.
     }
 
     #[test]
@@ -535,7 +561,7 @@ mod tests {
         use crate::iter::{IntoIterator as Source, Iterator as Stream};
         let samples = Source::into_iter(crate::vec![-5i32, 0, 42, i32::MAX]);
         assert!(Stream::all(samples, |t| Dec.de(Dec.ser(&t)) == Some(t)));
-        // canonicalization: "+42" decodes, re-serializes canonically
+        // canonicalisation: "+42" is read back, then written out canonically
         let canon = Dec.ser(&Dec.de("+42".into()).unwrap());
         assert_eq!(Dec.de(canon), Dec.de("+42".into()));
     }

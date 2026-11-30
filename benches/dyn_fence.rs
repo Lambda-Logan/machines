@@ -1,3 +1,35 @@
+//! The question: does the `dyn Fn` in the `Holes` family cost anything, or does it pay for
+//! itself? `Holes::map_ref` can take `&dyn Fn` or a generic `F`, and this file folds the
+//! same tree through both.
+//!
+//! It folds one binary tree of depth 21, which holds 2^22 - 1 nodes, with two algebras:
+//! `Count`, which counts the nodes, and `Mix`, which hashes them. The `dyn` rows use
+//! `HolesDyn`, whose `map_ref` takes `&dyn Fn`. The `gen` rows use `HolesGen`, whose
+//! `map_ref` takes a generic `F`. The `gen / dyn-Alg Count` row prices an erased algebra
+//! sent through the generic holes, which is what a caller holds after a trait object erases
+//! the algebra's type.
+//!
+//! One fold over a whole tree is a catamorphism: each node's value comes from its children's
+//! values and from nothing else (`Hylo.banana`). Both rows of each pair run the same
+//! catamorphism, so a difference between them is a difference in code generation.
+//!
+//! Each row prints two numbers: nanoseconds per node, and the whole fold in milliseconds.
+//! Each row is the best of seven timed runs, after three warmup runs. The best run carries
+//! the least interference from the rest of the machine.
+//!
+//! The `fence / Count` and `fence / Mix` rows test one explanation of a gap between `dyn`
+//! and `gen`. They use the generic holes, and they put each recursive call behind an
+//! `#[inline(never)]` fence. A virtual call is also a call the compiler cannot inline, so
+//! the fence keeps that one property of `dyn` and drops the dispatch. Where the `fence` rows
+//! meet the `dyn` rows, the call fence is the mechanism, and the virtual dispatch is not.
+//!
+//! A number taken from somebody else's run misstates your own build. Re-run this benchmark
+//! on your own toolchain, with `cargo bench --bench dyn_fence`. Compare the `dyn`, `gen` and
+//! `fence` rows of your own output, because the gap between them depends on the compiler
+//! version.
+//!
+//! Prerequisites: `cata`'s module documentation, for `Holes` and for the algebra a tree
+//! fold takes.
 use machines::fold::{min, Min};
 use machines::iter::from_std;
 use machines::machines::Machine;
@@ -116,7 +148,7 @@ fn main() {
     time("gen / Count", nodes, || fold_gen(t, &Count));
     time("dyn / Mix", nodes, || fold_dyn(t, &Mix));
     time("gen / Mix", nodes, || fold_gen(t, &Mix));
-    // erased algebra through generic holes (the compat face, priced)
+    // An erased algebra sent through the generic holes: what a trait object costs here.
     let e: &dyn Alg = &Count;
     struct W<'a>(&'a dyn Alg);
     impl Alg for W<'_> {
@@ -134,7 +166,7 @@ fn main() {
     time("fence / Mix", nodes, || fold_fence(t, &Mix));
 }
 
-// appended: fence hypothesis — generic holes, but recursion behind a call fence
+// The call-fence explanation: generic holes, with each recursive call behind a fence.
 #[inline(never)]
 fn fence_call<A: Alg>(t: &Tree, alg: &A) -> i64 {
     fold_fence(t, alg)

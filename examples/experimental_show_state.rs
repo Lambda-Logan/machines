@@ -1,4 +1,11 @@
 //! Where a suspended checkout plan is: its state, printed.
+//!
+//! A plan's state is data, so a reader can print it. This file runs the checkout plan of
+//! `experimental_checkout.rs` against a mock whose charge answers slowly. It answers every
+//! request for three turns, runs the plan once more, and prints the step the plan sits at
+//! and the requests it waits on.
+//!
+//! Prerequisites: `experimental_checkout.rs`, and `experimental_plans.rs`.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.

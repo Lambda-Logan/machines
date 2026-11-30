@@ -1,6 +1,6 @@
 [package]
 name = "machines-derive"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MPL-2.0"
 description = "Derive macros for machines: #[derive(Recursive)] and friends."
@@ -19,4 +19,4 @@ proc-macro2 = "1"
 # registry if each requires the other's new version. The range lets this
 # crate publish first against an machines already in the registry. Tighten
 # it if a release changes the `Recursor` surface.
-machines = { path = "..", version = ">=0.1, <0.4" }
+machines = { path = "..", version = ">=0.1, <0.5" }

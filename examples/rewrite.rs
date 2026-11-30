@@ -1,6 +1,17 @@
-//! The transformation family: a constant-folding REWRITE via into_fold.
-//! Payloads are MOVED (the non-Clone Tag proves zero duplication), and
-//! the identity rewrite doubles as an embed check.
+//! The transformation family: constant folding as a rewrite, through
+//! `into_fold`.
+//!
+//! The rewrite moves each payload, and `Tag` implements no `Clone`, so the
+//! compiler proves that no payload is duplicated. The identity rewrite
+//! `Rebuild` gives the input tree back, which is the reflection law
+//! (`Hylo.reflection`).
+//!
+//! A rewrite is a catamorphism into the tree type itself: each node's
+//! answer is a new node, built from its children's answers and from
+//! nothing else (`Hylo.banana`). `pair_owned(Rebuild, g)` therefore equals
+//! a copy beside the analysis `g` (`Hylo.copy-and-analyze`).
+//!
+//! Prerequisites: `calc2.rs`, and `hylo.rs` for the consuming fold.
 use machines::cata::{pair, pair_owned, FoldAlg, IntoFoldAlg, Rebuild};
 use machines_derive::Recursive;
 
@@ -25,12 +36,12 @@ fn add(a: Expr, b: Expr) -> Expr {
 struct ConstFold;
 impl IntoFoldAlg<Expr, ()> for ConstFold {
     type Out = Expr;
-    fn reduce(&self, _: &(), l: ExprLayerOwned<Expr>) -> Expr {
-        match l {
+    fn reduce(&self, _: &(), layer: ExprLayerOwned<Expr>) -> Expr {
+        match layer {
             ExprLayerOwned::Lit(n) => Expr::Lit(n),
             ExprLayerOwned::Add(Expr::Lit(a), Expr::Lit(b)) => Expr::Lit(a + b),
             ExprLayerOwned::Add(a, b) => add(a, b),
-            ExprLayerOwned::Note(t, e) => Expr::Note(t, Box::new(e)), // Tag MOVED
+            ExprLayerOwned::Note(t, e) => Expr::Note(t, Box::new(e)), // the `Tag` moves
         }
     }
 }
@@ -38,8 +49,8 @@ impl IntoFoldAlg<Expr, ()> for ConstFold {
 struct Render;
 impl IntoFoldAlg<Expr, ()> for Render {
     type Out = String;
-    fn reduce(&self, _: &(), l: ExprLayerOwned<String>) -> String {
-        match l {
+    fn reduce(&self, _: &(), layer: ExprLayerOwned<String>) -> String {
+        match layer {
             ExprLayerOwned::Lit(n) => n.to_string(),
             ExprLayerOwned::Add(a, b) => format!("({a} + {b})"),
             ExprLayerOwned::Note(Tag(t), e) => format!("{t}:{e}"),
@@ -54,15 +65,15 @@ fn expr() -> Expr {
     )
 }
 
-/// borrowed analysis: node count (reads the INPUT tree)
+/// A borrowed analysis: the node count of the input tree.
 struct Size;
 impl FoldAlg<Expr, ()> for Size {
     type Out = usize;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, usize>) -> usize
+    fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, usize>) -> usize
     where
         Expr: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(_) => 1,
             ExprLayer::Add(a, b) => 1 + a + b,
             ExprLayer::Note(_, e) => 1 + e,
@@ -71,31 +82,33 @@ impl FoldAlg<Expr, ()> for Size {
 }
 
 fn main() {
-    // reflection law: the identity rewrite really is the identity
+    // The reflection law: the identity rewrite is the identity (`Hylo.reflection`).
     let same = expr().into_fold(&(), &Rebuild);
     assert_eq!(same.into_fold(&(), &Render), expr().into_fold(&(), &Render));
 
-    // MIXED PAIR: rewrite + analysis, ONE consuming traversal, zero dup.
-    // The analysis sees the input (size 8 pre-fold), the rewrite consumes.
+    // A mixed pair: a rewrite and an analysis in one consuming traversal,
+    // with no duplication. The analysis reads the input tree, which holds
+    // 8 nodes, and the rewrite consumes it.
     let (folded2, input_size) = expr().into_fold(&(), &pair_owned(ConstFold, Size));
     assert_eq!(input_size, 8);
     assert_eq!(folded2.into_fold(&(), &Render), "k:10");
 
-    // copy-and-analyze law at runtime: PairOwned(Rebuild, g) = (copy, analysis)
-    // nested composition across the owned/borrowed boundary: one pass,
-    // one rewrite, two analyses
+    // A nested pair across the owned and borrowed boundary: one pass, one
+    // rewrite, and two analyses.
     let (folded3, (n1, n2)) = expr().into_fold(&(), &pair_owned(ConstFold, pair(Size, Size)));
     assert_eq!((n1, n2), (8, 8));
     assert_eq!(folded3.into_fold(&(), &Render), "k:10");
 
+    // The copy-and-analyse law at run time: `pair_owned(Rebuild, g)` gives a
+    // copy of the tree beside `g`'s answer (`Hylo.copy-and-analyze`).
     let (copy, n) = expr().into_fold(&(), &pair_owned(Rebuild, Size));
     assert_eq!(
         (copy.into_fold(&(), &Render), n),
         (expr().into_fold(&(), &Render), 8)
     );
 
-    let folded = expr().into_fold(&(), &ConstFold); // tree consumed, Tag moved
-    let shown = folded.into_fold(&(), &Render); // consumed again
-    assert_eq!(shown, "k:10"); // cascades: (1+2)->3, (3+4)->7, 3+7->10
+    let folded = expr().into_fold(&(), &ConstFold); // the tree is consumed, the `Tag` moves
+    let shown = folded.into_fold(&(), &Render); // consumed a second time
+    assert_eq!(shown, "k:10"); // one pass folds (1+2) to 3, (3+4) to 7, 3+7 to 10
     println!("rewrite: {shown}");
 }

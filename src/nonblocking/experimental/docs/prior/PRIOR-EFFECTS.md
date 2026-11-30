@@ -1,7 +1,7 @@
 # Prior work on effects, read in depth: what the sources state and prove
 
 Written 2026-11-20. Follows `PRIOR-WORK.md` (a first survey, used here only as a list of leads).
-Design read from `/home/claude/effects-design.md`, `effects-ports-report.md`, `plan-macro-report.md`;
+Design read from `effects-design.md`, `effects-ports-report.md`, `plan-macro-report.md`;
 Agda effort read from the headers of `Plans.agda`, `Race.agda`, `Cancel.agda`, `Ordered.agda`.
 
 ## 0. How to read this file, and its limits
@@ -9,18 +9,18 @@ Agda effort read from the headers of `Plans.agda`, `Race.agda`, `Cancel.agda`, `
 Marks on every claim:
 
 * **[read]** I had the text itself in front of me today (a repo file, or PDF text extracted locally).
-* **[fetch]** obtained today through the web-fetch tool. That tool returns a small model's extraction
-  of the page (first 100,000 characters), not the page. Formulas marked [fetch] are that model's
-  transcription. I did not see these papers page by page. **This is weaker than "read in full".**
+* **[fetch]** not read from the source text, but through a retrieval step that returns a summary
+  of a page (its first 100,000 characters) rather than the page. Formulas marked [fetch] are that
+  summary's transcription, not a reading of the paper itself. **This is weaker than "read in
+  full".**
 * **[ran]** I executed it today.
 * **[mine]** my inference. **[recall]** memory, unchecked.
 
-**Update, same day.** The allowlist was widened and most papers were then downloaded with `curl`,
-converted with `pdftotext` and read directly. Marks below were changed to [read] only for the parts
-listed as read in the ledger; section 14 lists what changed. Original note: the session proxy at first refused direct downloads from arxiv.org, bahr.io, hal.science,
-homepages.inf.ed.ac.uk, dl.acm.org and most other hosts (HTTP 403 on CONNECT). Only GitHub clones and
-`raw.githubusercontent.com` work. So papers whose PDF or source sits in a GitHub repo were read
-directly; the rest went through the fetch tool.
+**Update, same day.** Most papers were subsequently downloaded, converted with `pdftotext` and
+read directly. Marks below were changed to [read] only for the parts listed as read in the
+ledger; section 14 lists what changed. Where a paper was not reachable at the time of writing
+it is still marked [fetch], and what rests on it should be treated as probably right rather
+than certain.
 
 ### Reading ledger
 

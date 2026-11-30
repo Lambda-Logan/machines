@@ -1,31 +1,52 @@
-//! # lint — the loops in a crate
+//! # `lint` — the loops in a crate
 //!
-//! Application code written against `mtd` runs machines over streams with contracts, and has
-//! no loops: a loop is control flow that no contract sees. Clippy refuses std's iterator
-//! methods and interior mutability with the settings in `clippy.toml`, but it has no lint
-//! for a loop, so this finds them: every `for`, `while`, `while let` and `loop`, in code,
-//! inside macro invocations and `macro_rules!` bodies, and in the Rust examples of doc
-//! comments and Markdown files.
+//! Application code written against [`crate::mtd`] runs machines over streams with
+//! contracts. Such code holds no loops. A loop is control flow that no contract sees.
+//! Clippy refuses std's iterator methods and interior mutability, with the settings in
+//! `clippy.toml` at the repository root. Clippy carries no lint for a loop, so this module
+//! finds them.
 //!
-//! A Rust example is what rustdoc compiles. In a doc comment, and in a Markdown file that a
-//! `.rs` file includes as docs (`#[doc = include_str!("README.md")]`), a fence with no
-//! language is Rust. In any other Markdown file it is not: there only a fence tagged `rust`,
-//! or with rustdoc's words alone (`ignore`, `no_run`, `compile_fail`, `should_panic`,
-//! `edition2021`, ...), is Rust.
+//! The module finds every `for`, `while`, `while let` and `loop`. It reads code, macro
+//! invocations, `macro_rules!` bodies, and the Rust examples of doc comments and Markdown
+//! files.
 //!
-//! A loop that is necessary (library code that drives a stream, say) is marked on its own
-//! line or in the comment directly above it, with its reason:
+//! The `machines-lint` binary runs this module. One path per crate goes on the command
+//! line:
+//!
+//! ```text
+//! cargo run --features lint --bin machines-lint -- <path>
+//! ```
+//!
+//! ## What counts as a Rust example
+//!
+//! A Rust example is what rustdoc compiles. A fence with no language is Rust in a doc
+//! comment. It is Rust as well in a Markdown file that a `.rs` file includes as docs
+//! (`#[doc = include_str!("README.md")]`). In any other Markdown file a fence with no
+//! language is not Rust. There, a fence is Rust when it carries the tag `rust`, or
+//! rustdoc's own words alone: `ignore`, `no_run`, `compile_fail`, `should_panic`,
+//! `edition2021`, and so on.
+//!
+//! ## Marking a loop as allowed
+//!
+//! Some loops are necessary. Library code that drives a stream holds one. Mark such a loop
+//! on its own line, or in the comment directly above it. Give the reason in the marker.
+//!
 //! ```text
 //! // allow(loop): the one driver; every fold reads through it.
 //! while let Some(t) = it.next() {
 //! ```
+//!
 //! A marker without a reason is not a marker.
 //!
-//! What it cannot see: a loop in code that a macro builds from pieces (a `macro_rules!` body
-//! is read as tokens, so a `for` whose `in` is passed in as an argument is missed), a loop in
-//! a proc-macro's output (it reads the source, not the expansion), and a loop in a dependency.
-//! Inside macro tokens, a `for` counts as a loop when an `in` follows it before the next
-//! block: that tells `for x in xs {}` from `impl Trait for T {}` and `for<'a>`.
+//! ## Limits
+//!
+//! Three kinds of loop stay hidden from the module. The first is a loop that a macro builds
+//! from pieces. The module reads a `macro_rules!` body as tokens, so it misses a `for`
+//! whose `in` arrives as an argument. The second is a loop in a proc-macro's output. The
+//! module reads the source and not the expansion. The third is a loop in a dependency.
+//!
+//! Inside macro tokens a `for` counts as a loop when an `in` follows it before the next
+//! block. That test tells `for x in xs {}` from `impl Trait for T {}` and from `for<'a>`.
 
 // A tool over syn's trees and the file system, read with std's iterators and kept in std's
 // collections (syn's and std::fs's own types); it has no loops.
@@ -53,15 +74,15 @@ pub struct Loop {
     pub allowed: Option<String>,
 }
 
-/// What reading one file found: its loops, and what could not be read, which is not
-/// checked and so counts as a failure.
+/// What one file holds: its loops, and the parts the tool cannot read. The tool checks
+/// nothing it cannot read, so an unread part counts as a failure.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// Every loop, allowed or not, in the order of the file.
     pub loops: Vec<Loop>,
-    /// The line and the error, if the file or its code could not be read.
+    /// The line and the error, for a file or a piece of code the tool cannot read.
     pub unread: Vec<(usize, String)>,
-    /// The first line and the parse error of each Rust example that could not be read.
+    /// The first line and the parse error of each Rust example the tool cannot read.
     pub unread_examples: Vec<(usize, String)>,
 }
 
@@ -118,8 +139,8 @@ pub fn check_markdown(text: &str) -> Report {
     markdown(text, Untagged::NotRust)
 }
 
-/// Check a Markdown file that a `.rs` file includes as docs ([`doc_includes`]): its Rust
-/// examples, which are those of a doc comment, a fence with no language among them.
+/// Check a Markdown file that a `.rs` file includes as docs ([`doc_includes`]). Its Rust
+/// examples are those of a doc comment. A fence with no language is one of them.
 pub fn check_included_markdown(text: &str) -> Report {
     markdown(text, Untagged::Rust)
 }
@@ -415,8 +436,8 @@ impl<'a> Finder<'a> {
             allowed,
         });
     }
-    /// The loops in a macro's tokens: `while` and `loop` are loops wherever they are, and
-    /// `for` is one when an `in` follows it before the next block.
+    /// The loops in a macro's tokens. A `while` and a `loop` are loops wherever they are.
+    /// A `for` is one when an `in` follows it before the next block.
     fn scan(&mut self, tokens: TokenStream) {
         let trees: Vec<TokenTree> = tokens.into_iter().collect();
         trees.iter().enumerate().for_each(|(i, tree)| match tree {

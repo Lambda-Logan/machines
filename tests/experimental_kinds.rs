@@ -116,7 +116,10 @@ fn a_cache_keeps_a_query_across_a_command_no_more() {
         let want = run(vec![(0, peek_next_peek::start(0))], sim(&direct, seed));
         assert_eq!(want[&0], (0, 0, 1));
         let shop = Shop::default();
-        let cached = Cached::new(sim(&shop, seed), "the counter changes only by `Next`");
+        let cached = Cached::new(
+            sim(&shop, seed),
+            "the counter changes only by `Next`, so a query of it may be shared",
+        );
         assert_eq!(
             run(vec![(0, peek_next_peek::start(0))], cached),
             want,
@@ -129,7 +132,10 @@ fn a_cache_keeps_a_query_across_a_command_no_more() {
 fn across_instances_no_answer_from_before_a_command_is_given_after_it() {
     (0..300).for_each(|seed| {
         let shop = Shop::default();
-        let cached = Cached::new(sim(&shop, seed), "the counter changes only by `Next`");
+        let cached = Cached::new(
+            sim(&shop, seed),
+            "the counter changes only by `Next`, so a query of it may be shared",
+        );
         let got = run(
             (0..4).map(|k| (k, peek_next_peek::start(0))).collect(),
             cached,
@@ -151,7 +157,10 @@ fn across_instances_no_answer_from_before_a_command_is_given_after_it() {
 #[test]
 fn queries_are_shared_and_commutes_are_not() {
     let shop = Shop::default();
-    let cached = Cached::new(sim(&shop, 1), "the counter changes only by `Next`");
+    let cached = Cached::new(
+        sim(&shop, 1),
+        "the counter changes only by `Next`, so a query of it may be shared",
+    );
     let ios = cached.ios();
     run(vec![(0, two_peeks::start(0))], cached);
     assert_eq!(
@@ -161,7 +170,10 @@ fn queries_are_shared_and_commutes_are_not() {
     );
 
     let shop = Shop::default();
-    let cached = Cached::new(sim(&shop, 1), "the counter changes only by `Next`");
+    let cached = Cached::new(
+        sim(&shop, 1),
+        "the counter changes only by `Next`, so a query of it may be shared",
+    );
     let ios = cached.ios();
     let mut cx = Cx::<Req, Got>::default();
     let mut st = two_hits::start(0);
@@ -216,7 +228,7 @@ fn through_a_cache_and_a_cap_an_orphaned_query_is_still_cancelled() {
         let shop = Shop::default();
         let bin = Cached::new(
             Capped::new(sim(&shop, seed), 2),
-            "the counter changes only by `Next`",
+            "the counter changes only by `Next`, so a query of it may be shared",
         );
         let got = run(
             vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
@@ -306,7 +318,13 @@ where
     let mut log = Vec::new();
     let (plans, asks) = Plans::start([(0u32, p)]);
     let out = ended::<_, (Seq, Got)>(
-        Effects::recorded(s, asks, &mut log, "one instance, one log").pump_into(plans),
+        Effects::recorded(
+            s,
+            asks,
+            &mut log,
+            "this run has one instance, so its log holds that instance's arrivals alone",
+        )
+        .pump_into(plans),
     );
     (
         out[&0].as_ref().ok().cloned().expect("finished"),

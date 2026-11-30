@@ -15,7 +15,10 @@ fn snippet_pieces() {
     let classify = status_class.then(is_server_error);
     assert_eq!(core::mem::size_of_val(&classify), 0);
 
-    let statuses = declare::<machines::execution::Plain, _>([503u16, 404], "responses");
+    let statuses = declare::<machines::execution::Plain, _>(
+        [503u16, 404],
+        "each response is read once, in the order the server sends them",
+    );
     let flags: Vec<bool> = statuses.through(classify).collect();
     assert_eq!(flags, [true, false]);
 }
@@ -27,7 +30,10 @@ fn snippet_duplicate_to() {
 
     // Both read every item, each its own copy.
     let p = Pair(Map(|s: String| s.len()), Map(|s: String| s.to_uppercase()));
-    let words = declare::<machines::execution::Plain, _>(["dia".to_string()], "one word");
+    let words = declare::<machines::execution::Plain, _>(
+        ["dia".to_string()],
+        "the array holds one word, and an array gives each item once, in its written order",
+    );
     let both: Vec<These<usize, String>> = words.through(p).collect();
     assert_eq!(both, [These::Both(3, "DIA".to_string())]);
 }
@@ -47,12 +53,20 @@ fn snippet_result_pipelines() {
         (Ok(42), Err("not positive"), Err("not a number"))
     );
 
-    let lines = || declare::<machines::execution::Plain, _>(["4", "2", "x", "-1"], "lines");
+    let lines = || {
+        declare::<machines::execution::Plain, _>(
+            ["4", "2", "x", "-1"],
+            "the reader gives each line once, in the order of the file, and the file ends",
+        )
+    };
     assert_eq!(
         sum().until_err().fold_wrapped(lines().map(checked)),
         Some(Err("not a number"))
     );
-    let fine = declare::<machines::execution::Plain, _>(["4", "2"], "lines");
+    let fine = declare::<machines::execution::Plain, _>(
+        ["4", "2"],
+        "the reader gives each line once, in the order of the file, and the file ends",
+    );
     assert_eq!(
         sum().until_err().fold_wrapped(fine.map(checked)),
         Some(Ok(machines::fold::Sum(6)))
@@ -78,8 +92,8 @@ fn snippet_your_own_state() {
         }
     }
 
-    // A count of "ss" needs no order, but it needs each window once, which a std
-    // iterator does not promise: the claim says why.
+    // A count of "ss" requires no order, and it requires each window once. A std
+    // iterator declares nothing, so the claim records why each window arrives once.
     let windows = machines::iter::declare::<
         machines::execution::Provides<
             RepeatsMatter,
@@ -88,7 +102,10 @@ fn snippet_your_own_state() {
             machines::execution::CanExitEarly,
         >,
         _,
-    >(b"mississippi".windows(2), "each window once");
+    >(
+        b"mississippi".windows(2),
+        "`windows` gives each two-byte window of the slice once, and the slice ends",
+    );
     assert_eq!(windows.fold(CountSs(0)), CountSs(2));
 }
 
@@ -99,7 +116,7 @@ fn snippet_your_own_machine() {
     use machines::machines::{Keeps, Machine};
     use core::ops::ControlFlow::{self, Break, Continue};
 
-    /// Yields items until their total would pass the budget; its footnote is the total.
+    /// Yields each item while the total stays inside the budget. Its footnote is the total.
     struct Budget(u32);
     impl Machine<u32, u32> for Budget {
         type State = u32;
@@ -123,7 +140,10 @@ fn snippet_your_own_machine() {
         }
     }
 
-    let costs = declare::<machines::execution::Plain, _>([4u32, 3, 5, 1], "in order");
+    let costs = declare::<machines::execution::Plain, _>(
+        [4u32, 3, 5, 1],
+        "the array lists each cost once, in the order the budget spends them",
+    );
     assert_eq!(Budget(9).fold_wrapped(costs), Some(7));
 }
 
@@ -219,12 +239,18 @@ fn readme_block_contracts() {
             machines::execution::CanExitEarly,
         >,
         _,
-    >([3u32, 1, 4], "one reading per sensor");
+    >(
+        [3u32, 1, 4],
+        "each sensor reports once per sweep, and the sensors report in no fixed order",
+    );
     assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
     // A running total depends on the order, so `Running` rejects these readings.
 
     // These ticks arrive in a fixed order, so a running total is correct.
-    let ticks = declare::<machines::execution::Plain, _>([3u32, 1, 4], "in arrival order");
+    let ticks = declare::<machines::execution::Plain, _>(
+        [3u32, 1, 4],
+        "the clock sends each tick once, and a tick arrives after the tick before it",
+    );
     let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
     assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
 }
@@ -248,7 +274,10 @@ fn snippet_classify() {
 
     let classify = Map(|status: u16| status / 100).then(Map(|class: u16| matches!(class, 4 | 5)));
     assert_eq!(core::mem::size_of_val(&classify), 0); // fused away
-    let statuses = declare::<machines::execution::Plain, _>([200u16, 404], "responses");
+    let statuses = declare::<machines::execution::Plain, _>(
+        [200u16, 404],
+        "each response is read once, in the order the server sends them",
+    );
     let flags: Vec<bool> = statuses.through(classify).collect();
     assert_eq!(flags, [false, true]);
 }
@@ -267,11 +296,11 @@ fn snippet_cata() {
     struct Eval;
     impl FoldAlg<Expr, ()> for Eval {
         type Out = i64;
-        fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, i64>) -> i64
+        fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, i64>) -> i64
         where
             Expr: 'a,
         {
-            match l {
+            match layer {
                 ExprLayer::Lit(n) => *n,
                 ExprLayer::Add(a, b) => a + b,
             }
@@ -281,11 +310,11 @@ fn snippet_cata() {
     struct Depth;
     impl FoldAlg<Expr, ()> for Depth {
         type Out = usize;
-        fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, usize>) -> usize
+        fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, usize>) -> usize
         where
             Expr: 'a,
         {
-            match l {
+            match layer {
                 ExprLayer::Lit(_) => 0,
                 ExprLayer::Add(a, b) => a.max(b) + 1,
             }

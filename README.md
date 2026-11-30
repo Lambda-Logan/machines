@@ -3,32 +3,32 @@
 A Rust library that replaces loops with folds, and checks at compile time that a
 fold's requirements match what its input promises.
 
-The failure it prevents is a wrong answer that looks right: an answer that
-quietly depended on the arrival order, on an item that was sent twice, or on a
-stream that ended early. Each stream declares four properties of its items. Each
-consumer declares what it requires. The compiler compares the two and rejects the
-pair that does not match.
+It prevents a wrong answer that looks right. Such an answer depends on the
+arrival order, on an item that arrived twice, or on a stream that ended early.
+Each stream declares four properties of its items. Each consumer declares what
+it requires. The compiler compares the two, and rejects a pair that does not
+match.
 
-Version 0.3.0. Pre-release: expect breaking changes in every minor release.
+Version 0.4.0. Pre-release: expect breaking changes in every minor release.
 
 ## Install
 
-Version 0.3.0 is not released yet. Until it is, clone this repository and
-depend on it by path:
-
 ```toml
 [dependencies]
-machines = { path = "../machines" }
+machines = "0.4"
 
 # Only for `#[derive(Recursive)]` and `#[derive(Wysiwyg)]`:
-machines-derive = { path = "../machines/derive" }
+machines-derive = "0.4"
 ```
 
-After the release, the same two lines read `machines = "0.3"` and
-`machines-derive = "0.3"`.
+This crate starts at 0.4.0, and it has no 0.1, 0.2 or 0.3. Those versions were
+published under the crate's earlier name, `affine-cat`. The numbering continues
+that sequence rather than restarting it, so a reader comparing the two can see
+which came first. `CHANGELOG.md` records the rename.
 
-To rewrite an existing application, use `machines::mtd` instead. `machines::mtd` gives this library's
-types at std's own module paths. Read [`docs/rewriting.md`](docs/rewriting.md)
+To convert an existing application, do not import these modules directly. Use the
+`mtd` module, which gives this library's types at std's own module paths, so you
+convert one module at a time. Read [`docs/rewriting.md`](docs/rewriting.md)
 before you start.
 
 ## The problem
@@ -59,12 +59,12 @@ use machines::machines::Machine;
 use machines::scan::Running;
 
 // Each sensor reports once. The order is not fixed. A total needs no order.
-let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading per sensor");
+let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "each sensor reports once per sweep, and the sensors report in no fixed order");
 assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
 // A running total depends on the order, so `Running` rejects these readings.
 
 // These ticks arrive in a fixed order, so a running total is correct.
-let ticks = declare::<Plain, _>([3u32, 1, 4], "in arrival order");
+let ticks = declare::<Plain, _>([3u32, 1, 4], "the clock sends each tick once, and a tick arrives after the tick before it");
 let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
 assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
 ```
@@ -138,7 +138,7 @@ The other modules are `base`, `std_iters`, `push_based`, `cata`, `data`, `slots`
 
 ## When not to use this library
 
-- You need a stable API. This is version 0.3.0 and it is pre-release.
+- You need a stable API. This is version 0.4.0 and it is pre-release.
 - You need `async` or `tokio` interoperation. The effects module is experimental.
 - Your code must keep using `for` loops. Adopting this library means folding instead.
 - You rely on `Wysiwyg` being checked. Nothing checks it but the type's structure.
@@ -149,6 +149,41 @@ The compiler cannot check a claim. It accepts the reason string as written, so a
 false claim compiles and gives a wrong answer. [`HAZARDS.md`](HAZARDS.md) lists
 every place a claim is unchecked, and what to test at each one.
 
+## The algebra
+
+A contract is not a convention. It is a set of equations on sequences, and each
+clause names a known structure. That is what makes a refusal sound rather than a
+matter of taste. The compiler rejects a pair exactly when the consumer's step
+does not keep the stream's equations.
+
+| In plain words | The structure | Proved in |
+|---|---|---|
+| Order and repeats both count. | The free monoid: the list. | `Square.list-corner` |
+| Order does not count; repeats do. | The free commutative monoid: the bag. | `Square.bag-corner` |
+| Neither counts. | The free semilattice: the set. | `Square.set-corner` |
+| Order counts; a run of equal items counts once. | Words with each run cut to one. This is not a band. | `Square.stutter-exact`, `not-a-band` |
+
+Four more statements hold the rest together.
+
+- **Rust is affine**: a value may be dropped, and it may not be copied for free.
+  Copying is therefore a capability, named by `base::Comonoid`, and it is unique
+  when it exists (`Comonoid.dup-unique`).
+- **A state is a monoid action.** Folding two streams in turn equals folding
+  their chain (`Action.feed-++`). A state may claim a contract exactly when its
+  step keeps that contract's equations (`Square.exact`).
+- **A machine is a Mealy machine**: it takes one item, changes its state, and
+  gives one output. A fold is a machine (`Machine.machine≡fold`).
+- **An adapter's two sides determine each other.** What it provides and what it
+  requires form a Galois connection, so the compiler can compute one from the
+  other instead of being told both.
+
+Finiteness is the powerset of {ends, stalls, never} under inclusion, and the exit
+clause is two bits. A tree fold is a catamorphism (`Hylo.banana`), and a running
+fold is the Moore comonad's extend (`MooreComonad.scan-last`).
+
+The crate documentation states each of these beside the type it governs, and
+`agda/README.md` maps every theorem to the API it supports.
+
 ## Evidence
 
 The `agda/` directory proves the laws the contracts rely on. Agda checks every
@@ -157,10 +192,10 @@ checking on. `agda/check.sh` reproduces the result, and `agda/README.md` maps ea
 theorem to the API it supports. Four kinds of claim are outside the proofs, and
 `agda/README.md` names them.
 
-Six crates from crates.io were rebuilt on this library, and their ported test
-suites pass: adler2 21 tests, semver 45, strsim 120, shlex 21, humantime 51,
-csv-core 111. That is 369 tests over 9,364 lines of ported source, with no loops.
-Measured on 2026-11-30. The ports are not in this repository.
+Six crates from crates.io were rebuilt on this library. Their converted test
+suites pass: adler2 21 tests, semver 45, strsim 120, shlex 21, humantime 51, and
+csv-core 111. That is 369 tests over 9,364 lines of converted source, with no
+loops. Measured on 2026-11-30. The six conversions are not in this repository.
 
 `examples/walls.rs` runs the limits of `cata`, and the `reports/` directory holds
 the project's development reports as a historical record.

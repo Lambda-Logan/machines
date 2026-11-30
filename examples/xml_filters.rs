@@ -1,26 +1,35 @@
 //! A small port of HXT (the Haskell XML Toolbox) — its arrow-based XML filters — over
 //! [`machines::push_based`].
 //!
-//! HXT's core is the *list arrow* `newtype LA a b = LA (a -> [b])`: one input, many outputs,
+//! HXT's core is the list arrow `newtype LA a b = LA (a -> [b])`: one input, many outputs,
 //! composed by `concatMap`. Every XML filter (`getChildren`, `deep`, `hasName`, `getText`)
-//! is an instance, and a query reads left-to-right:
+//! is an instance, and a query reads from left to right:
 //! `getChildren >>> hasName "p" >>> getChildren >>> getText`.
 //!
+// ste-exception(10): "faucet" and "pumps" name the `Faucet` trait and its `pump_into` method; a paraphrase hides the API.
 //! Here a filter applied to a node is a [`Faucet`] of borrowed nodes: it pumps what it
-//! selects into whatever sink it is handed, and stops when the sink does. Composition
+//! selects into whatever sink it is handed, and it stops where the sink stops. Composition
 //! (`>>>`) pumps the second filter's selection of each node the first selects into the same
-//! sink. Compared to the naive port — `Fn(A) -> Vec<B>` clones every node — the push form is
-//! borrowed (no node is cloned), single-pass and short-circuiting: a sink that stops
-//! (`TakeFirst`, the first item) ends every faucet above it.
+//! sink. The naive port is `Fn(A) -> Vec<B>`, and it clones every node. The push form
+//! borrows instead, so it clones no node, it reads the document once, and a sink that stops
+//! (`TakeFirst`, which takes the first item) ends every faucet above it.
 //!
-//! The filters say what they promise: a node's children come once each, in document order,
-//! and end, so every filter here is a faucet with the contract [`Plain`], and a sink that
-//! needs the document order (`TakeFirst`, a list) takes them.
+//! Every filter declares its contract. A node's children arrive once each, in document
+//! order, and they end, so every filter here is a faucet with the contract [`Plain`]. A sink
+//! that requires the document order (`TakeFirst`, a list) therefore takes them.
 //!
-//! What push cannot do: predicates over the *materialized* result list — `[last()]`,
-//! `[position()=n]`, sorting, counts — must buffer. Borrowed nodes buffer without a clone
-//! here (the sink keeps `&Node`), which a callback that lends each node for one call could
-//! not do.
+//! A filter's answer is a list of nodes, where the order counts and a repeat counts: that is
+//! the free monoid on nodes (`Square.list-corner`). `Plain` is the contract of exactly that
+//! structure, and `concatMap` is the monoid's own multiplication, which is why composing two
+//! filters needs no new law. Pushing into a sink gives the same answer as reading the same
+//! items by pull (`PushFeed.through-is-pull`).
+//!
+//! What push cannot do: a predicate over the whole answer list, such as `[last()]`,
+//! `[position()=n]`, a sort or a count, must buffer the list. Borrowed nodes buffer with no
+//! clone here, because the sink keeps `&Node`. A callback that lends each node for one call
+//! cannot buffer them.
+//!
+//! Prerequisites: the `push_based` module documentation, for `Faucet` and `Sink`.
 
 // A document is std's `Vec` of nodes, and filters give std's `Vec`s of borrows: the
 // example is written with std's prelude, and its contracts end at those `Vec`s.

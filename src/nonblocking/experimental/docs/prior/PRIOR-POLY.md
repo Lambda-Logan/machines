@@ -8,12 +8,12 @@ the Agda effort read from the headers and signatures of `Base`, `Poly`, `Defun`,
 Marks:
 
 * **[read]** fetched today and read in context. For cloned repos this means the file text itself.
-* **[read-f]** read today, but only through the web fetch tool, which answers questions about a page
-  with a small model instead of returning the page. In the first version of this file every arXiv
-  paper carried this mark. After the allowlist was widened I downloaded the PDFs or TeX sources and
-  read the text; those are now **[read]**. The fetch tool had made real errors (section 0.4). Eight
-  sources are still **[read-f]** because their hosts are still refused; they are named in section 8.
-  Treat what rests on them as probably right, not certain.
+* **[read-f]** not read from the source text, but through a retrieval step that returns a
+  summary of a page rather than the page itself. In the first version of this file every arXiv
+  paper carried this mark; the PDFs and TeX sources were later downloaded and read, and those
+  are now **[read]**. That retrieval step had introduced real errors, corrected in section 0.4.
+  Eight sources remain **[read-f]** because they were not reachable at the time of writing;
+  they are named in section 8. Treat what rests on them as probably right, not certain.
 * **[mine]** my inference. No source states it.
 * **[recall]** memory, not checked today.
 
@@ -112,7 +112,7 @@ The two programs start with different constructors, so they are different terms.
 
 ### 0.4 What changed on direct reading
 
-After the allowlist was widened I downloaded and read the text of: Aberlé (TeX source tarball and
+Downloaded and read as text: Aberlé (TeX source tarball and
 PDF, all 28 pages), Libkind–Spivak (TeX source: introduction, sections 2 and 3, and the first two
 applications in full; appendices by statement), Spivak 2020, "Learners' Languages", Spivak 2026
 (numbered statements and the passages used), Hancock–Hyvernat (definitions 4–13, propositions 3–9,

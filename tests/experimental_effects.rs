@@ -1,3 +1,6 @@
+//! This suite tests the effect loops of `nonblocking::experimental`: that logic requiring
+//! an order reads one order on every schedule, that logic taking answers as they arrive
+//! reads many, and that a repeat, a cap, a stall and real threads change no answer.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.
@@ -191,7 +194,7 @@ fn an_app_of_two_machines_gives_one_answer_on_every_schedule() {
         );
         let tuned = Cached::new(
             Capped::new(inline(app::Mock, Pick::Seeded(seed)), 2),
-            "the mock is a pure function",
+            "the mock is a pure function, so two equal queries give one answer",
         );
         assert_eq!(app::run(&order, tuned), want, "tuned, seed {seed}");
     });

@@ -1,4 +1,4 @@
-//! # `slots` — positions as names
+//! # `slots` — a fixed-length table addressed by index
 //!
 //! ```
 //! use machines::{prelude::*, slots::Slots, vec};
@@ -7,62 +7,78 @@
 //! assert_eq!(s[1], 'B');
 //! ```
 //!
-//! std's `Vec` is two containers under one name.
-//!
-//! * A **sequence** holds a stream as it arrived: its order is its content. That is
-//!   [`crate::collections::Vec`]: it carries the contract of what filled it, and is written
-//!   by hand only when it claims nothing ([`crate::execution::ByHand`]).
-//! * **Slots** are a map from the positions `0..len` to values: a position is a *name*, as a
-//!   key is in a map. That is [`Slots`]. Its claims are about its positions, which no write
-//!   to a value can make false, so it is open to writes exactly as a
-//!   [`crate::collections::BTreeMap`] is (`get_mut`, `values_mut`, `insert`).
+//! std's `Vec` is two containers under one name. This table separates them, and the rest of
+//! this page follows it.
 //!
 //! | | sequence (`Vec<T, G>`) | slots (`Slots<T>`) |
 //! |---|---|---|
-//! | what a position is | where an item arrived | a name |
+//! | what a position is | where an item arrived | a key of the table |
 //! | reading gives | `G`: what filled it | each position once, in index order |
-//! | `len`, `get`, `[i]` | where `G` counts and orders | always: facts about positions |
+//! | `len`, `get`, `[i]` | what `G` counts and orders | always: each states a fact about positions |
 //! | `[i] = x`, `get_mut`, `swap`, `split_at_mut` | only if it claims nothing | always: no claim is about a value |
-//! | `push`, `pop`, `truncate` | only if it claims nothing | not offered: how slots grow is not settled (see below) |
-//! | `insert(i, x)`, `remove(i)`, `retain`, `dedup`, `drain(range)` | only if it claims nothing | never: they rename every later position |
+//! | `push`, `pop`, `truncate` | only if it claims nothing | not offered: growth is the limit this module states |
+//! | `insert(i, x)`, `remove(i)`, `retain`, `dedup`, `drain(range)` | only if it claims nothing | never: each renumbers every later position |
+//!
+//! * A **sequence** holds a stream as it arrived: its order is its content. That is
+//!   [`crate::collections::Vec`]: it carries the contract of what filled it, and a hand
+//!   writes into it only where it claims nothing ([`crate::execution::ByHand`]).
+//! * **Slots** are a map from the positions `0..len` to values, and a position is a key of
+//!   that map. That is [`Slots`]. Its claims are about its positions, and no write to a
+//!   value makes one of them false. So it is open to the writes a
+//!   [`crate::collections::BTreeMap`] is open to (`get_mut`, `values_mut`, `insert`).
 //!
 //! ## What reading provides, and what a write keeps
-//! Reading slots gives each position once, in index order[^p1]: [`Plain`]. That is true whatever was written
-//! and in whatever order, because the order read is the order of the *names*. A write keeps
-//! the length and every other position[^p2]; it destroys whatever was true of the
-//! values as a whole (that they were sorted, all different, a heap, the keys of an array
-//! map)[^p5]. So slots claim nothing of the kind, and
-//! `Slots` is not turned into a sorted or deduplicated `Vec` without sorting or deduplicating.
+//! Reading slots gives each position once, in index order: [`Plain`]. That holds whatever
+//! was written, and in whatever order, because the order read is the order of the positions.
+//! A write keeps the length, and it keeps every other position. It destroys whatever was
+//! true of the values as a whole: that they were sorted, that they were all different, that
+//! they were a heap, or that they were the keys of an array map. So slots claim nothing of
+//! that kind, and `Slots` does not turn into a sorted or a deduplicated `Vec` without
+//! sorting or deduplicating.
 //!
-//! ## Where the names come from
-//! Naming an item by its position is `enumerate`, which needs every item once, in order
-//! ([`crate::machines::Enumerate`]). So slots are built where that holds: a literal
-//! ([`Slots::from`] an array is not offered, as for [`crate::collections::Vec`]; use
-//! [`Slots::tabulate`], [`Slots::filled`], `collect`, or a `Vec` that has positions). A `Vec`
-//! that claims no order has no positions to name, and a std `Vec` comes in only with a claim
-//! ([`Slots::declare`]), as it does into a `Vec`.
+//! ## Where the positions come from
+//! Pairing an item with its position is `enumerate`, which needs every item once, in order
+//! ([`crate::machines::Enumerate`]). So slots are built where that holds: from a literal
+//! ([`Slots::from`] of an array is not offered, as for [`crate::collections::Vec`]; use
+//! [`Slots::tabulate`], [`Slots::filled`], `collect`, or a `Vec` that has positions). A
+//! `Vec` that claims no order has no positions to pair, and a std `Vec` comes in only with a
+//! claim ([`Slots::declare`]), as it does into a `Vec`.
 //!
-//! ## Growth is not settled
-//! A slot array of fixed length is what is offered. Adding or dropping the last position
-//! renames no other, but the structures that grow by position (a slab's free list, a
-//! priority queue's index, a regex's thread sets) want a law on the positions written,
-//! something like a map whose new key is at most one past the last, and whether that is a
-//! clause of the contract or a type of its own is not yet decided. Until it is, a structure
-//! that grows holds its slots at the largest size it will need, or rebuilds them.
+//! ## The limit: growth is not settled
+//! What this module offers is a slot array of fixed length. That is a limit, and this is
+//! what it costs. Adding or dropping the last position renumbers no other position. The
+//! structures that grow by position (a slab's free list, a priority queue's index, a regex's
+//! thread sets) need a law on the positions written: something like a map whose new key is
+//! at most one past the last. Whether that law is a clause of the contract or a type of its
+//! own is not decided. Until it is decided, a structure that grows holds its slots at the
+//! largest size it needs, or rebuilds them.
 //!
 //! ## Writing as folding
-//! * `(position, value)` pairs overwrite (`pairs.fold(slots.overwrites())`): at one position the last
-//!   wins, across positions the order does not matter[^p3]: the need std's maps state.
+//! * `(position, value)` pairs overwrite (`pairs.fold(slots.overwrites())`). At one position
+//!   the last write wins. Across positions the order does not matter. That is the need std's
+//!   maps state.
 //! * `(position, item)` pairs are folded into the state held at that position
-//!   (`items.fold(slots.slots_mut())`, [`MutatedBy`]): a slot is a small state, as a map's
-//!   value is.
+//!   (`items.fold(slots.slots_mut())`, [`MutatedBy`]). Each position holds a state, as each
+//!   value of a map of summaries does.
 //! * [`Swap`]s act in turn. Transpositions do not commute, so they need an order, and each
 //!   undoes itself, so they need no retries. The transpositions of one involution are
-//!   disjoint and do commute: [`SlotsMut::apply_involution`] takes the involution
-//!   itself[^p4].
+//!   disjoint, and they do commute: [`SlotsMut::apply_involution`] takes the involution
+//!   itself.
+//!
+//! ## Laws
+//! Each statement above rests on a proof in `agda/`, in the module `Slots`.
+//!
+//! * Reading gives each position once, in index order: `Slots.read-in-index-order`.
+//! * A write keeps the length and every other position: `Slots.frame`.
+//! * Writes at different positions commute, and at one position the last write wins:
+//!   `Slots.write-commute`, `Slots.write-last-wins`.
+//! * A write destroys what was true of the values as a whole: `Slots.write-breaks-sorted`,
+//!   `Slots.write-breaks-distinct`.
+//! * The transpositions of one involution commute, and applying an involution twice gives
+//!   back the value: `Slots.act-involution`, `Slots.act-commute`.
 //!
 //! ## Refusals
-//! No position is renamed, and none is added by hand:
+//! No position is renumbered, and no hand adds one:
 //! ```compile_fail
 //! use machines::slots::Slots;
 //! let mut s = Slots::filled(0u8, 3);
@@ -78,7 +94,7 @@
 //! let mut s = Slots::filled(0u8, 3);
 //! s.remove(0);
 //! ```
-//! A `Vec` that claims no order has no positions to name:
+//! A `Vec` that claims no order has no positions to pair:
 //! ```compile_fail
 //! use machines::{collections::Vec, execution::ByHand, slots::Slots};
 //! let mut v: Vec<u8, ByHand> = Vec::new();
@@ -95,7 +111,7 @@
 //! use machines::slots::Slots;
 //! let s = Slots::from(std::vec![1u8, 2]);
 //! ```
-//! Transpositions in no promised order are refused:
+//! The compiler rejects transpositions in no promised order:
 //! ```compile_fail
 //! use machines::{execution::*, iter::{declare, Iterator}, slots::{Slots, Swap}};
 //! let mut s = Slots::tabulate(4, |i| i);
@@ -108,12 +124,6 @@
 //! let mut s = Slots::filled(0u8, 2);
 //! from_std([(0usize, 1u8), (0, 2)]).fold(s.overwrites());
 //! ```
-//!
-//! [^p1]: Proved in `agda/`: `Slots.read-in-index-order`.
-//! [^p2]: Proved in `agda/`: `Slots.frame`.
-//! [^p3]: Proved in `agda/`: `Slots.write-commute`, `Slots.write-last-wins`.
-//! [^p4]: Proved in `agda/`: `Slots.act-involution`, `Slots.act-commute`.
-//! [^p5]: Proved in `agda/`: `Slots.write-breaks-sorted`, `Slots.write-breaks-distinct`.
 
 use crate::execution::*;
 use crate::iter::{drain, IntoIterator, Iter, Iterator};
@@ -126,8 +136,8 @@ use core::ops::{Index, IndexMut};
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Slots<T>(alloc::vec::Vec<T>);
 
-/// The slots of a slice someone else holds, as a state: positions that can be read and
-/// written, with no stream read from them, so adopting a slice claims nothing.
+/// The slots of a slice someone else holds, as a state: positions to read and to write. No
+/// stream is read from them, so adopting a slice claims nothing.
 pub struct SlotsMut<'a, T>(&'a mut [T]);
 
 /// The transposition of two positions.
@@ -147,16 +157,19 @@ impl<T> Slots<T> {
     {
         Slots(alloc::vec![x; n])
     }
-    /// `n` positions, position `i` holding `f(i)`: slots are functions from positions[^p1].
+    /// `n` positions, position `i` holding `f(i)`.
     ///
-    /// [^p1]: Proved in `agda/`: `Slots.naperian-1`, `Slots.naperian-2`.
+    /// # Laws
+    /// Slots are functions from positions: `tabulate` and reading by position undo each
+    /// other. Proved in `agda/`: `Slots.naperian-1`, `Slots.naperian-2`.
     pub fn tabulate(n: usize, f: impl Fn(usize) -> T) -> Self {
         Slots(Iterator::map(0..n, f).collect())
     }
-    /// A std `Vec`, with the claim that its positions are names.
+    /// A std `Vec`, with the claim that its positions are the keys of the slots.
     ///
-    /// A claim: `lawful_reasoning` says why the order of `items` is content, not an
-    /// arrival order from something that promised none. As for [`crate::iter::declare`].
+    /// A claim: `lawful_reasoning` records why the order of `items` is content, and not an
+    /// arrival order from something that declared no order. As for
+    /// [`crate::iter::declare`].
     pub fn declare(items: alloc::vec::Vec<T>, lawful_reasoning: &'static str) -> Self {
         crate::iter::claimed(lawful_reasoning);
         Slots(items)
@@ -173,9 +186,13 @@ impl<T> Slots<T> {
     pub fn get(&self, i: usize) -> Option<&T> {
         self.0.get(i)
     }
-    /// The value at a position, to write: the lens at `i`[^p1].
+    /// The value at a position, to write.
     ///
-    /// [^p1]: Proved in `agda/`: `Slots.get-put`, `Slots.put-get`, `Slots.put-put`.
+    /// # Laws
+    /// Position `i` is a lens: a reader and a writer of one part that fit together. Reading
+    /// a value after writing it gives that value back. Writing back a value that was read
+    /// changes nothing. Of two writes at one position, the last one wins. Proved in `agda/`:
+    /// `Slots.get-put`, `Slots.put-get`, `Slots.put-put`.
     pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
         self.0.get_mut(i)
     }
@@ -195,10 +212,12 @@ impl<T> Slots<T> {
     pub fn slots_mut(&mut self) -> SlotsMut<'_, T> {
         SlotsMut(&mut self.0)
     }
-    /// The positions before `mid` and those from `mid`, apart: writes to one half are not
-    /// seen in the other[^p1]. The second half's positions are renumbered from 0.
+    /// The positions before `mid` and those from `mid`, apart: a write to one half does not
+    /// change the other. The second half's positions are numbered from 0 again.
     ///
-    /// [^p1]: Proved in `agda/`: `Slots.frame`.
+    /// # Laws
+    /// A write keeps the length and every other position, so the two halves are independent.
+    /// Proved in `agda/`: `Slots.frame`.
     pub fn split_at_mut(&mut self, mid: usize) -> (SlotsMut<'_, T>, SlotsMut<'_, T>) {
         let (a, b) = self.0.split_at_mut(mid);
         (SlotsMut(a), SlotsMut(b))
@@ -231,7 +250,8 @@ impl<T: core::fmt::Debug> core::fmt::Debug for Slots<T> {
 }
 impl<T: crate::base::Wysiwyg> crate::base::Wysiwyg for Slots<T> {}
 
-/// A `Vec` whose positions mean something (each item once, in order) names its items by them.
+/// A `Vec` whose positions mean something (each item once, in order): its positions become
+/// the keys of the slots.
 impl<T, G: Clauses + Satisfies<MayStop<RepeatsMatter, ConsistentOrder>>>
     From<crate::collections::Vec<T, G>> for Slots<T>
 {
@@ -290,10 +310,11 @@ impl<T> crate::iter::FromIterator<T> for Slots<T> {
         }
     }
 }
-/// Slots as a state that `(position, value)` pairs overwrite ([`Slots::overwrites`]), as a map
-/// built from pairs does, the last at a position winning. It panics past the end, as `[i] = x` does. Its need
-/// is a [`Last`](crate::fold::Last) per position: each position's writes in a consistent
-/// order, a write retried in place changing nothing, the positions in any order.
+/// Slots as a state that `(position, value)` pairs overwrite ([`Slots::overwrites`]): the
+/// last write at a position wins, as in a map built from pairs. It panics past the end, as
+/// `[i] = x` does. Its need is a [`Last`](crate::fold::Last) per position: each position's
+/// writes in a consistent order, a retried write in place changing nothing, and the
+/// positions in no promised order.
 pub struct Overwrites<'a, T>(&'a mut [T]);
 impl<T> MutatedBy<(usize, T)> for Overwrites<'_, T> {
     type Contract = Keyed<<crate::fold::Last<()> as MutatedBy<()>>::Contract>;
@@ -318,7 +339,7 @@ impl<T> Slots<T> {
 }
 
 impl<'a, T> SlotsMut<'a, T> {
-    /// The slots of a slice. No stream is read from them, so nothing is claimed.
+    /// The slots of a slice. No stream is read from them, so this claims nothing.
     pub fn new(slice: &'a mut [T]) -> Self {
         SlotsMut(slice)
     }
@@ -353,9 +374,12 @@ impl<'a, T> SlotsMut<'a, T> {
     }
     /// Apply an involution of the positions (`sigma(sigma(i)) == i`): position `i` and
     /// position `sigma(i)` exchange values. Its transpositions are disjoint, so their order
-    /// does not matter, and applying it twice changes nothing[^p1]. In debug builds it checks that `sigma` is one.
+    /// does not matter, and applying it twice changes nothing. In debug builds it checks
+    /// that `sigma` is an involution.
     ///
-    /// [^p1]: Proved in `agda/`: `Slots.act-involution`, `Slots.act-commute`.
+    /// # Laws
+    /// The transpositions of one involution commute, and applying the involution twice gives
+    /// back the value. Proved in `agda/`: `Slots.act-involution`, `Slots.act-commute`.
     pub fn apply_involution(&mut self, sigma: impl Fn(usize) -> usize) {
         let slots = &mut *self.0;
         let _ = drain(&mut IntoIterator::into_iter(0..slots.len()), |i| {
@@ -380,8 +404,8 @@ impl<T> IndexMut<usize> for SlotsMut<'_, T> {
     }
 }
 
-/// Transpositions act in turn: they do not commute, and each undoes itself, so every one
-/// once, in order.
+/// Transpositions act in turn: they do not commute, and each undoes itself, so a stream of
+/// them needs every item once, in order.
 impl<T> MutatedBy<Swap> for SlotsMut<'_, T> {
     type Contract = Strict;
     type Error = Infallible;
@@ -390,9 +414,9 @@ impl<T> MutatedBy<Swap> for SlotsMut<'_, T> {
         Ok(())
     }
 }
-/// A slot is a small state: the state at position `i` eats the items paired with `i`. Within
-/// a position it needs what one state needs; across positions, nothing. As a map of
-/// summaries does. It panics past the end, as `[i]` does.
+/// Each position holds a state: the state at position `i` takes the items paired with `i`.
+/// Within a position it needs what one state needs. Across positions it needs nothing. A map
+/// of summaries works the same way. It panics past the end, as `[i]` does.
 impl<X, S: MutatedBy<X>> MutatedBy<(usize, X)> for SlotsMut<'_, S> {
     type Contract = Keyed<S::Contract>;
     type Error = S::Error;
@@ -479,7 +503,7 @@ mod tests {
     }
 
     /// `Slots<T>` is a `BTreeMap<usize, T>` whose keys are `0..len`: every write is a map's.
-    /// So it can claim nothing a map of positions could not.
+    /// So it claims nothing that a map of positions cannot claim.
     struct Both {
         slots: Slots<u32>,
         model: Model<usize, u32>,
@@ -526,8 +550,8 @@ mod tests {
 
     /// slab: a partial map `usize ⇀ T` in slots, the free list threaded through the vacant
     /// ones (`ports/remake3/c/slab`: `entries: StdVec<Entry<T>>` and a `declare` of
-    /// "a slab's slots, in key order"). Its capacity is fixed here: how slots grow is not
-    /// settled.
+    /// "a slab's slots, in key order"). Its capacity is fixed here, since growth is the
+    /// limit this module states.
     enum Entry<T> {
         Vacant(usize),
         Occupied(T),
@@ -624,7 +648,7 @@ mod tests {
 
     /// fastrand: Fisher–Yates, a stream of transpositions acting on a slice the caller holds
     /// (`lib.rs:547`: `feed::<Strict, _>(transpositions, |(i, j)| slice.swap(i, j))`, the need
-    /// pinned by hand at the call). Here the state says what it needs.
+    /// pinned by hand at the call). Here the state declares what it needs.
     /// The generator's state is part of the seed, since a step is `Fn`.
     fn shuffle<T, R>(slice: &mut [T], rng: R, draw: impl Fn(R, usize) -> (usize, R)) {
         let n = slice.len();
@@ -654,8 +678,8 @@ mod tests {
     }
 
     /// strsim: a row of the edit-distance table, rewritten in place for each character of
-    /// `a` (`lib.rs:688`: `::std::vec![..; size]` rows). The row is slots; it eats the
-    /// characters of `a` in order, and for each, a cell cursor eats the characters of `b`.
+    /// `a` (`lib.rs:688`: `::std::vec![..; size]` rows). The row is slots; it takes the
+    /// characters of `a` in order, and for each, a cell cursor takes the characters of `b`.
     struct Row<'b> {
         row: Slots<usize>,
         b: &'b str,
@@ -666,7 +690,7 @@ mod tests {
         ca: char,
     }
     impl MutatedBy<(usize, char)> for Cells<'_> {
-        /// Cell `j + 1` reads cell `j`, just written: once each, in order.
+        /// Cell `j + 1` reads cell `j`, written in the step before: once each, in order.
         type Contract = Strict;
         type Error = Infallible;
         fn try_eat(&mut self, (j, cb): (usize, char)) -> Result<(), Infallible> {

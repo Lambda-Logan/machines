@@ -1,7 +1,7 @@
 {-# OPTIONS --without-K --safe #-}
 
--- SEGMENTS AS FUNCTIONS: the Cayley form of a fold. `Prelude`, `Action` and `Segments` are
--- the neighbouring investigation's files (/tmp/partial/agda), copied here unchanged.
+-- SEGMENTS AS FUNCTIONS: the Cayley form of a fold. `Prelude`, `Action` and `Segments` come
+-- from a neighbouring investigation, copied here unchanged.
 --
 -- `machines::Endo` eats updates `S → S`, applied in turn. Its doc cites `Fold.endo-hom`
 -- ("every other fold is this one after a `map`"), a lemma that is not in the repository's

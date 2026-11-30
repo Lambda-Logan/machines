@@ -1,3 +1,7 @@
+//! This suite tests the checkout of `examples/experimental_checkout.rs`: that every fault
+//! plan keeps the shop's books, that the three versions agree on every schedule, that a lost
+//! answer leaves one order stuck and no other, and that a checkout stopped or copied at any
+//! step resumes from there.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.

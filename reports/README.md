@@ -6,7 +6,7 @@ was written, and no report is updated afterwards.
 
 **Do not read these reports to learn the library.** They name an earlier API,
 and some of their conclusions are now wrong. To learn the library, read
-`README.md`, then `ztd/REWRITING.md`, then `HAZARDS.md`.
+`README.md`, then `docs/rewriting.md`, then `HAZARDS.md`.
 
 Every report predates the rename from `affine-cat` to `machines`, so each one
 names the crate `affine-cat` and the module path `affine_cat::`. The reports

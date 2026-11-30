@@ -1,17 +1,18 @@
 //! # `collections` — std's collections, read as streams with contracts
 //!
 //! Each collection here is std's, read as a stream with a contract ([`crate::execution`]).
-//! What it can promise depends on where its order comes from.
+//! What it can claim depends on where its order comes from.
 //!
 //! * [`Vec`], [`VecDeque`] and [`LinkedList`] hold a stream as it arrived. Their order is
-//!   the arrival, so they carry the stream's contract as a type parameter `G`, and iterating
-//!   one provides `G` again. Each method is offered only where its answer is true under `G`
-//!   (the table below). The default, [`Plain`], is what a literal provides, so `Vec<T>` reads
-//!   as std's.
-//! * [`BinaryHeap`] forgets the arrival and keeps the count: a bag. It eats a stream in any
-//!   order, keeps whether it may repeat and whether a part is an answer, reads back every
-//!   item in no promised order, and gives its items by size (`pop`, `into_sorted_vec`),
-//!   which needs [`StableOrd`] items so that equal items cannot be told apart.
+//!   the arrival, so they carry the stream's contract as a type parameter `G`, and reading
+//!   one provides `G` again. The crate gives each method only where its answer is true under
+//!   `G`, and the method table on this page states which. The default, [`Plain`], is what a
+//!   literal provides, so `Vec<T>` reads as std's.
+//! * [`BinaryHeap`] forgets the arrival and keeps the count: a bag. It takes a stream in no
+//!   promised order, and keeps two clauses of that stream: whether the stream may retry a
+//!   step, and whether a part is an answer. Reading it in place gives every item in no
+//!   promised order. `pop` and `into_sorted_vec` give its items by size, which needs
+//!   [`StableOrd`] items, so that nothing tells two equal items apart.
 //! * [`BTreeMap`] and [`BTreeSet`] forget the arrival. Their order comes from their keys,
 //!   which are [`StableOrd`], so equal maps give their entries in the same order: every
 //!   entry once, the same order on every run.
@@ -19,117 +20,141 @@
 //!   order that varies from map to map: every entry once, in no promised order. Their docs
 //!   show a `Vec` built from one.
 //!
-//! A set takes items that may repeat, in any order, and gives each once: a retry adds
-//! nothing to it. So a total of a set is sound even when the stream it was built from
-//! repeated items:
+//! A set takes items in no promised order, and it allows a retry: it holds each item once,
+//! so a retried item changes nothing in it. A total of a set is therefore sound even where
+//! the stream that filled it retried a step:
 //! ```
 //! use machines::{collections::BTreeSet, fold::{sum, Sum}, iter::from_std, prelude::*};
 //! let seen: BTreeSet<u32> = from_std([3u32, 1, 3, 2]).collect();
 //! assert_eq!(sum().fold_wrapped(&seen), Some(Sum(6)));
 //! ```
+//! The algebra: a set is the free semilattice, so it counts neither the order nor the
+//! retries (`agda/Square.agda`: `set-corner`). The free monoid is the list, the free
+//! commutative monoid is the bag, and the free semilattice is the set.
 //!
 //! ## Ways in
 //! * `vec![a, b, c]`: the order written. `vec![x; n]`: `n` copies, so `x` is `Clone` and
 //!   [`Wysiwyg`], as for any copy made for several readers.
 //! * `stream.collect::<Vec<T>>()` ([`crate::iter::Iterator::collect`]): the
 //!   collection named, built as std builds it, which needs what that collection claims. A
-//!   `Vec<T>` claims [`Plain`], so a stream in no promised order is refused. A map keeps the
-//!   last value for a key, as std's does.
+//!   `Vec<T>` claims [`Plain`], so the compiler rejects a stream in no promised order. A map
+//!   keeps the last value for a key, as std's does.
 //! * Into one you hold: `c.eat(x)` (an item, or a run: a `Vec`, a [`Seq`], an array), or a
 //!   fold into it, `stream.fold(&mut c)`, which needs what `collect` needs; for a map, the
 //!   last value per key winning, `stream.fold(map.overwrites())`. There is no `extend`:
-//!   these are it, with their needs said.
+//!   these two are it, and each declares what it needs.
 //! * [`Vec::from_stream`]: keeps whatever the stream provides, so a `Vec` built from a
-//!   stream in no promised order is a `Vec` in no promised order, and offers only what is
-//!   true of one.
-//! * By hand: a container that claims nothing about the arrival (`Vec<T, ByHand>`, or any `G` that
-//!   claims neither an order nor that items do not repeat) has std's writing methods
-//!   (`push`, `insert`, `remove`, `retain`, `sort`, ...), and is a state that eats by hand. A
-//!   container that claims more is written only by the routes above, so writing by hand never
-//!   reaches a stronger contract. `sorted` gives any container an order from its items
-//!   ([`StableOrd`]).
+//!   stream in no promised order is a `Vec` in no promised order, and has only the methods
+//!   that are true of one.
+//! * By hand: a container that claims nothing about the arrival (`Vec<T, ByHand>`, or any
+//!   `G` that claims no order and allows retries) has std's writing methods
+//!   (`push`, `insert`, `remove`, `retain`, `sort`, ...), and is a state that takes items by
+//!   hand. A container that claims more is written only by the routes in this list, so a
+//!   write by hand never reaches a stronger contract. `sorted` gives any container an order
+//!   from its items ([`StableOrd`]).
 //! * A std map or set, with `From`: its order is a function of its value, so the contract is
 //!   true of every one. A std `Vec` holds whatever order it was given, so it comes in as a
 //!   container that claims nothing (`From` into `Vec<T, ByHand>`), or, with a claim, only through
 //!   [`crate::iter::declare`] with its `lawful_reasoning`, and then [`Vec::from_stream`]. A std heap
 //!   comes in as a heap filled by hand (`BinaryHeap<T, Idempotent>`).
 //! * [`fold::FoldFrom`](crate::fold::FoldFrom) folds pairs into a map of summaries: each
-//!   key's value eats that key's items ([`BTreeMap`]'s `MutatedBy` impl). That merging is the
-//!   crate's meaning, so it is not `collect`.
+//!   key's value takes that key's items ([`BTreeMap`]'s `MutatedBy` impl). That merge is the
+//!   crate's own meaning, so it is not `collect`.
 //!
 //! Every way out to std (`into_std`) leaves the contract behind.
 //!
-//! ## What a `Vec<T, G>` offers
-//! For each method, what a retry in place, a change of order, the end and stopping early
-//! could do to its answer. A `Vec` has ended, so no method needs anything of finiteness.
+//! ## Which methods a `Vec<T, G>` has
+//! The table below states, for each method, what a retry in place, a change of order, the
+//! end and an early stop do to its answer.
+//!
+//! Its four middle columns are the four clauses of a contract, which [`crate::execution`]
+//! defines. Each clause gets one line here.
+//!
+//! * **Idempotence** covers whether every item arrives once. [`RepeatsMatter`] counts every
+//!   arrival; [`Idempotent`] reads a retried step as one item.
+//! * **Consistency** covers whether the order is the same on every run. [`ConsistentOrder`]
+//!   gives one order; [`AnyOrder`] gives no promised order.
+//! * **Finiteness** covers whether the stream ends, stalls, or goes on for ever. A container
+//!   has ended, so no method here needs anything of this clause.
+//! * **Exit policy** covers whether a part is an answer. [`CanExitEarly`] makes every part
+//!   an answer; [`MustFinish`] makes only the whole one.
 //!
 //! | method | idempotence | consistency | finiteness | exit policy |
 //! |---|---|---|---|---|
-//! | `is_empty`, `contains` | any: a retry copies an item that is there | any: moving items keeps them | — | any: answers of the whole |
-//! | `len` | no retries: a retry adds an item | any | — | any: counts the whole |
-//! | `first`, `last` | any: a retry in place keeps the first and the last | consistent: a change of order changes them | — | early exit: reads one item as an answer |
-//! | `get`, `[i]`, `position`, `drain(range)` | no retries: a retry shifts every later index | consistent | — | early exit: reads a part as an answer |
-//! | `==`, `<`, `Hash` | no retries | consistent | — | any: compares the whole |
+//! | `is_empty`, `contains` | any: a retry copies an item that is already there | any: a change of order keeps every item | — | any: each reads the whole |
+//! | `len` | no retries: a retry adds one to the count | any: a change of order keeps the count | — | any: it counts the whole |
+//! | `first`, `last` | any: a retry in place keeps the first item and the last | consistent: a change of order changes which item is first | — | early exit: each reads one item as an answer |
+//! | `get`, `[i]`, `position`, `drain(range)` | no retries: a retry shifts every later position | consistent: a change of order moves the item at a position | — | early exit: each reads a part as an answer |
+//! | `==`, `<`, `Hash` | no retries: a retry adds a position | consistent: a change of order changes the comparison | — | any: each compares the whole |
 //! | `iter`, `iter_mut`, `into_iter` | provides `G` | provides `G` | ends | provides `G` |
-//! | `push`, `pop`, `insert`, `remove`, `retain`, `sort`, `clear`, `truncate`, `reserve`, `with_capacity`; `iter_mut`, `&mut`; `eat` of a bare slice | may repeat: a write by hand is not a stream's step | any order: nor its arrival | — | any |
+//! | `push`, `pop`, `insert`, `remove`, `retain`, `sort`, `clear`, `truncate`, `reserve`, `with_capacity`; `iter_mut`, `&mut`; `eat` of a bare slice | retries allowed: a write by hand is not a stream's step | no promised order: a write by hand is not an arrival | — | any: a write by hand is not a part of a stream |
 //! | `sorted` | keeps `G`'s | gives consistent: the order comes from the items | ends | keeps `G`'s |
 //! | `eat` of an item, an array, a `Vec<T, H>` or a `Seq<T, H>` (`H` gives `G`) | keeps `G`'s: one stream, then another (`chain`) | keeps `G`'s | ends | keeps `G`'s |
-//! | `split_off` | no retries: a retry shifts the cut | consistent: else the sides change | ends | early exit: each side is an answer |
-//! | `split_off` by hand (`Writable`) | may repeat | any order | ends | any |
-//! | `join` | no retries | consistent: the text is read in order | — | any |
+//! | `split_off` | no retries: a retry shifts the cut | consistent: a change of order moves items across the cut | ends | early exit: each side is an answer |
+//! | `split_off` by hand ([`Writable`]) | retries allowed: the cut claims nothing, as `truncate` | no promised order: the cut claims nothing | ends | any: the cut claims nothing |
+//! | `join` | no retries: a retry repeats a piece | consistent: the reader reads the text in order | — | any: it reads the whole |
 //!
-//! ## The doors of a claiming container
-//! A container that claims an order or no repeats is written only where the crate sees one stream:
-//! `vec!`, `collect`, `from_stream`, and, for a `Vec`, `eat` at its end: an item, an array
-//! (list-like), or a `Vec` or [`Seq`] whose contract gives what the `Vec` claims, so that
-//! what it holds is one stream after another (`chain`), which keeps the contract
-//! (`Meet.chained-idem`). A fold into a `Vec` is checked as `collect` is. Every other way to
-//! change one is closed by its type, not by an argument: the writing methods, eating
-//! a bare slice (it does not say what filled it), `iter_mut` and `&mut` (a value written into
-//! a slot is a write by hand) all need [`Writable`], which only a contract that claims nothing
-//! about the arrival is. A [`VecDeque`] and a [`LinkedList`] eat only under one. `new` and `default` make an empty container, which is true
-//! of any contract and stays empty. `drain(range)` takes items out and leaves the rest in
-//! their order, each once, so what stays is still true. A heap that claims each item once
-//! has no `push`; `pop` takes out. A map's or a set's claims are about its
-//! keys, which no `insert`, `remove`, `entry` or `values_mut` can make false, so they are
-//! open.
+//! ## The ways into a claiming container
+//! A container that claims an order or no retries is written only where the crate sees one
+//! stream. There are four such ways in: `vec!`, `collect`, `from_stream`, and, for a `Vec`,
+//! `eat` at its end. `eat` takes an item, an array (list-like), or a `Vec` or [`Seq`] whose
+//! contract gives what the `Vec` claims. What the `Vec` then holds is one stream after
+//! another (`chain`), and a chain keeps the contract. A fold into a `Vec` is checked as
+//! `collect` is.
+//!
+//! Its type closes every other way to change such a container, and no argument reopens one.
+//! The writing methods need [`Writable`]. So does `eat` of a bare slice, which does not
+//! declare what filled it. So do `iter_mut` and `&mut`, because a value written into a
+//! position is a write by hand. Only a contract that claims nothing about the arrival is
+//! [`Writable`]. A [`VecDeque`] and a [`LinkedList`] take items only under such a contract.
+//!
+//! `new` and `default` make an empty container, which is true of any contract and stays
+//! empty. `drain(range)` takes items out and leaves the rest in their order, each once, so
+//! what stays is still true. A heap that claims each item once has no `push`; `pop` takes an
+//! item out. A map's claims and a set's claims are about its keys. No `insert`, `remove`,
+//! `entry` or `values_mut` makes one of them false, so all four stay open.
+//!
+//! The algebra: one `G` stream after another is a `G` stream again, so `eat` of a run keeps
+//! `G` (`agda/Meet.agda`: `chained-idem`).
 //!
 //! `first` and `last` are named `front` and `back` on a [`VecDeque`] and a [`LinkedList`],
 //! as in std. A [`LinkedList`] has no positions, so it has no `get`, `[i]`, `position` or
 //! `drain`. `drain(range)` gives the items it takes with what `G` provides; to take every
 //! item whatever `G` is, read the container with `into_iter`.
 //!
-//! A refused method gives the crate's usual message. A fold over the items is
-//! `v.iter()` or `v.into_iter()` read by the fold, which needs what its state says.
+//! A method call the compiler rejects gives the crate's usual message. A fold over the items
+//! is `v.iter()` or `v.into_iter()` read by the fold, which needs what its state requires.
 //!
 //! The maps and sets forgot the arrival when they were built, and their own order is not
-//! the arrival, so their methods (`len`, `get`, `contains`, `insert`, `remove`) need
+//! the arrival. So their methods (`len`, `get`, `contains`, `insert`, `remove`) need
 //! nothing. A retry in place repeats a pair whose key is already there, so it adds no key.
 //! Every way to read one (`iter`, `iter_mut`, `keys`, `values`, `values_mut`, `into_keys`,
 //! `into_values`, `drain`, `range`, `union`, `intersection`, `difference`,
 //! `symmetric_difference`) gives each entry once: sorted for the B-tree ones, in no promised
 //! order for the hashed ones. `entry` gives std's `Entry`.
 //!
-//! A [`BinaryHeap<T, U, E>`](BinaryHeap) records the idempotence `U` and the exit policy `E`
-//! of what filled it, and is gated as a container is: `len` needs no retries, and `peek`, `pop`
-//! and the first item of `into_sorted_vec` are one item read as an answer, so they need `E`
-//! to say a part is one. Only a heap that claims items may repeat (`U = Idempotent`) is
-//! pushed to by hand.
+//! A [`BinaryHeap<T, U, E>`](BinaryHeap) records two clauses of what filled it: the
+//! idempotence `U` and the exit policy `E`. The crate gates its methods as it gates a
+//! container's. `len` needs no retries. `peek`, `pop` and the first item of
+//! `into_sorted_vec` each read one item as an answer, so each needs `E` to make a part an
+//! answer. Only a heap whose contract allows retries (`U = Idempotent`) takes a `push` by
+//! hand.
 //!
 //! A stored container keeps its exit policy when read from either end ([`crate::execution`]'s
 //! exit-policy clause), so `rev` on its iterators keeps its contract.
 //!
-//! What no type here can stop (a container laundered into a value, a closure that reads
-//! one, a loop the crate does not see) is listed in one place, the boundary of the safety
-//! case in [`crate::std_iters`].
+//! No type here can stop three things: a container laundered into a value, a closure that
+//! reads a container, and a loop the crate does not see. [`crate::std_iters`] lists all
+//! three in one place, in its section on the boundary of the safety case, with what to test
+//! at each.
 //!
 //! ## Paths
 //! The modules [`vec`], [`vec_deque`], [`linked_list`], [`binary_heap`], [`btree_map`],
 //! [`btree_set`], `hash_map` and `hash_set` mirror std's: each holds its collection and the
 //! iterators that read it (`btree_map::Keys`, `hash_map::Drain`, ...), each an [`Iter`] with
-//! its contract. Neither arrays nor boxed or shared slices have a doppelgänger: each has
-//! several slots filled by whatever wrote them, and a [`Vec`] already records what a container
-//! needs to (`vec![..]` for a literal).
+//! its contract. Neither arrays nor boxed or shared slices have a replacement type here.
+//! Each has several positions, filled by whatever wrote them, and a [`Vec`] already records
+//! what a container must record (`vec![..]` for a literal).
 //!
 //! ## Examples
 //! Row sums, a fold per row ([`crate::machines::each`]):
@@ -196,7 +221,8 @@
 //! let mut v = vec![1u32];
 //! v.push(2);
 //! ```
-//! It eats at its end, as one stream after another; not a bare slice, which claims nothing:
+//! A `Vec` takes items at its end, as one stream after another. It does not take a bare
+//! slice, which claims nothing:
 //! ```compile_fail
 //! use machines::{machines::InfalliblyMutatedBy, vec};
 //! let mut v = vec![1u32];
@@ -229,7 +255,7 @@ use core::marker::PhantomData as P;
 use core::ops::ControlFlow::Continue;
 use core::ops::{Index, RangeBounds};
 
-/// A contract that claims nothing a write by hand could break: items may repeat, in any
+/// A contract that claims nothing a write by hand breaks: a retry is allowed, in no promised
 /// order. Only a container under such a contract is written by hand.
 #[diagnostic::on_unimplemented(
     message = "this container claims an order or that repeats matter, more than a container written by hand can show",
@@ -248,6 +274,8 @@ impl<F: Ending, E: Exits> Writable for Execution<Idempotent, AnyOrder, F, E> {}
 #[diagnostic::on_unimplemented(
     message = "a container whose items may repeat has no length",
     label = "counted here",
+    // ste-exception(5): the counterfactual is the claim. The reader has not counted twice
+    // yet, so the present tense ("is counted twice") states something false.
     note = "this container claims `{Self}`: an item retried, or written twice by hand, would be \
             counted twice",
     note = "for the number of distinct items, collect a set (`BTreeSet`; `HashSet` of `StableEq` items): it also merges equal items that were not retries"
@@ -274,7 +302,7 @@ impl<F: Ending, E: Exits> Splits for Execution<Idempotent, AnyOrder, F, E> {}
 /// clauses splits too.
 impl<G: Clauses + Satisfies<MayStop<RepeatsMatter, ConsistentOrder>>> Splits for G {}
 
-/// The builder of a container that will claim `G`: it eats what meets `G`, and is sealed into
+/// The builder of a container that claims `G`: it takes what meets `G`, and is sealed into
 /// the container once, so no hand reaches it ([`crate::iter::FromIterator`]).
 pub struct ListBuilder<C, G>(C, P<fn() -> G>);
 
@@ -348,8 +376,9 @@ macro_rules! sequence {
             pub fn iter<'a>(&'a self) -> Iter<$iter, WithEnd<G, AlwaysEnds>> {
                 Iter::new(self.0.iter())
             }
-            /// Change the items in place, read as `iter` reads them. Writing a value into a
-            /// slot is writing by hand, so only a container that claims nothing offers it.
+            /// Change the items in place, read as `iter` reads them. A value written into a
+            /// position is a write by hand, so only a container that claims nothing has this
+            /// method.
             pub fn iter_mut<'a>(&'a mut self) -> Iter<$iter_mut, WithEnd<G, AlwaysEnds>>
             where
                 G: Writable,
@@ -388,8 +417,8 @@ macro_rules! sequence {
             }
         }
 
-        // A container records the arrival, so it is built from one stream that meets what it will
-        // claim: `G`, by a builder no hand reaches.
+        // A container records the arrival, so it is built from one stream that meets what it
+        // claims: `G`, by a builder no hand reaches.
         impl<T, G> HasUnit for ListBuilder<$std, G> {
             fn unit() -> Self {
                 ListBuilder(<$std>::new(), P)
@@ -471,11 +500,11 @@ macro_rules! sequence {
     };
 }
 
-/// A container that eats: what it eats, it holds at its end, and what it eats is a stream
-/// that provides `$g` (an item read alone is one: a one-item stream is list-like). A
-/// [`VecDeque`] and a [`LinkedList`] eat only by hand (`$g` is `Writable`); a [`Vec`] eats
-/// under any contract, and eats runs ([`Vec`]'s `MutatedBy` impls). A container that eats
-/// has a unit, the empty one, so it can be a summary in a map
+/// A container that takes items: what it takes, it holds at its end, and what it takes is a
+/// stream that provides `$g` (an item read alone is one: a one-item stream is list-like). A
+/// [`VecDeque`] and a [`LinkedList`] take items only by hand (`$g` is `Writable`). A [`Vec`]
+/// takes items under any contract, and it takes runs ([`Vec`]'s `MutatedBy` impls). A
+/// container that takes items has a unit, the empty one, so it can be a summary in a map
 /// ([`fold::FoldFrom`](crate::fold::FoldFrom)).
 macro_rules! eats_at_end {
     ($name:ident, $push:ident, $g:ident: $bound:path) => {
@@ -533,11 +562,11 @@ impl<U, K, V> RetriedRuns<U> for Per<K, V> {
     type Idempotence = RepeatsMatter;
 }
 
-/// A `Vec` eats a run at its end: another `Vec`, a [`Seq`], an array. The run's contract
+/// A `Vec` takes a run at its end: another `Vec`, a [`Seq`], an array. The run's contract
 /// `H` must give what `G` claims (`H: Satisfies<G>`); then the run is a `G` stream, and one
 /// `G` stream after another is `G` again[^p1], so the `Vec` still claims `G`. An array is
-/// list-like, and list-like gives every contract, so any `Vec` eats one. A bare `&[T]` says
-/// nothing of what filled it, so only a `Vec` that claims nothing eats one.
+/// list-like, and list-like gives every contract, so any `Vec` takes one. A bare `&[T]`
+/// declares nothing of what filled it, so only a `Vec` that claims nothing takes one.
 /// ```
 /// use machines::{collections::{Seq, Vec}, execution::ByHand, prelude::*, vec};
 /// let mut line: Vec<u8> = Vec::from(b"GET");
@@ -551,13 +580,13 @@ impl<U, K, V> RetriedRuns<U> for Per<K, V> {
 /// scratch.eat(&b"xy"[..]);        // a bare slice, by hand
 /// assert!(scratch.contains(&b'y'));
 /// ```
-/// Laws: `a.eat(b)` makes `a` what `a.into_iter().chain(b).collect()` would (Haskell: `++`),
-/// so `Vec<T, G>` is a monoid, `Vec::new()` its unit. Eating a run is eating its items in
+/// Laws: `a.eat(b)` makes `a` what `a.into_iter().chain(b).collect()` gives (Haskell: `++`),
+/// so `Vec<T, G>` is a monoid, `Vec::new()` its unit. Taking a run is taking its items in
 /// order (`feed (xs ++ ys) = feed ys . feed xs`, `agda/Action.agda`: `feed-++`). Folded, a
-/// stream of runs needs what [`RunsInto`] says.
+/// stream of runs needs what [`RunsInto`] states.
 ///
-/// A run that claims less than the `Vec` is refused: a bag eaten by a list-contract `Vec`
-/// would give it an order it has not.
+/// The compiler rejects a run that claims less than the `Vec`: a bag does not give the order
+/// a list-contract `Vec` claims.
 /// ```compile_fail,E0277
 /// use machines::{collections::{HashSet, Vec}, prelude::*, vec};
 /// let mut ordered = vec![1u8];
@@ -570,7 +599,7 @@ impl<U, K, V> RetriedRuns<U> for Per<K, V> {
 /// ordered.eat(&[2u8][..]); // this container claims an order or that repeats matter, ...
 /// ```
 /// A stored run has ended, whatever its source's ending, so only its other clauses are
-/// compared: a `Vec` read from a source that may stall is eaten by one with the list contract.
+/// compared: a `Vec` with the list contract takes a `Vec` read from a source that may stall.
 /// ```
 /// use machines::{collections::Vec, execution::*, iter::unfold, prelude::*, vec};
 /// type Lines = Provides<RepeatsMatter, ConsistentOrder, EndsOrStalls, CanExitEarly>;
@@ -637,7 +666,7 @@ where
         Ok(())
     }
 }
-/// A bare slice, copied: it claims nothing, so only a `Vec` that claims nothing eats it.
+/// A bare slice, copied: it claims nothing, so only a `Vec` that claims nothing takes it.
 impl<'a, T: Clone, G: Writable> MutatedBy<&'a [T]> for Vec<T, G>
 where
     G::Consistency: RetriedRuns<G::Idempotence>,
@@ -757,7 +786,7 @@ writable!(Vec {
     fn insert(&mut self, i: usize, t: T);
     /// Take out the item at a position.
     fn remove(&mut self, i: usize) -> T;
-    /// Keep the items `f` says yes to.
+    /// Keep the items for which `f` is true.
     fn retain(&mut self, f: impl Fn(&T) -> bool);
     /// Sort in place; the container still claims nothing (see `sorted`).
     fn sort(&mut self) where [T: Ord];
@@ -781,7 +810,7 @@ writable!(VecDeque {
     fn insert(&mut self, i: usize, t: T);
     /// Take out the item at a position.
     fn remove(&mut self, i: usize) -> Option<T>;
-    /// Keep the items `f` says yes to.
+    /// Keep the items for which `f` is true.
     fn retain(&mut self, f: impl Fn(&T) -> bool);
     /// Take out every item.
     fn clear(&mut self);
@@ -807,7 +836,7 @@ impl<T, G> Vec<T, G> {
     pub(crate) fn filled_by(v: alloc::vec::Vec<T>) -> Self {
         Vec(v, P)
     }
-    /// The same positions, each item mapped: a map keeps every guarantee
+    /// The same positions, each item mapped: a map keeps every clause of the contract
     /// (`machines::Keeps`), so the result claims `G` as this one did. For `cata`'s holes and
     /// `data::MapFn`, which map each child once, in order.
     pub(crate) fn remapped<U>(v: alloc::vec::Vec<U>) -> Vec<U, G> {
@@ -824,7 +853,7 @@ impl<T, G> Vec<T, G> {
 }
 impl<T, G: Writable> Vec<T, G> {
     /// The std `Vec` inside, for a scope stack (`cata::ScopedEnv`): written by hand, as the
-    /// contract says.
+    /// contract declares.
     pub(crate) fn by_hand(&mut self) -> &mut alloc::vec::Vec<T> {
         &mut self.0
     }
@@ -896,7 +925,7 @@ impl From<alloc::string::String> for Vec<u8, Text> {
 /// assert!(v.contains(&b'b'));
 /// assert_eq!(v.sorted().first(), Some(&b'a'));
 /// ```
-/// It does not come in as the list contract: a slice does not say what filled it.
+/// It does not come in as the list contract: a slice does not declare what filled it.
 /// ```compile_fail,E0308
 /// use machines::collections::Vec;
 /// let bytes: &[u8] = b"ab";
@@ -930,8 +959,8 @@ where
     }
 }
 
-/// A borrowed slice that keeps the contract of what filled it: `&[T]` plus `G`. Take one where
-/// a function would take `&[T]`, so the caller's contract reaches you.
+/// A borrowed slice that keeps the contract of what filled it: `&[T]` plus `G`. Take one in
+/// place of a `&[T]` parameter, so that the caller's contract reaches you.
 ///
 /// ```
 /// use machines::{collections::{Seq, Vec}, execution::Plain, fold::Last, iter::Iterator, vec};
@@ -974,7 +1003,7 @@ impl<'a, T, const N: usize> From<&'a [T; N]> for Seq<'a, T, Plain> {
 }
 
 impl<'a, T, G: Clauses> Seq<'a, T, G> {
-    /// A slice, with a claim about what filled it. `lawful_reasoning` says why: for a
+    /// A slice, with a claim about what filled it. `lawful_reasoning` records why: for a
     /// message's bytes, "its order is its content".
     pub fn declare(items: &'a [T], lawful_reasoning: &'static str) -> Self
     where
@@ -989,7 +1018,8 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
     /// assert_eq!(vec![7u8, 7, 9].as_seq().len(), 3);
     /// assert_eq!(Vec::from_stream(HashSet::from([7u8, 9])).as_seq().len(), 2); // a bag counts
     /// ```
-    /// Under `Idempotent`, `[7, 7, 9]` is `[7, 9]`: a length would be 3 or 2.
+    /// Under `Idempotent`, `[7, 7, 9]` is `[7, 9]`: two lengths, 3 and 2, are true of one
+    /// value, so the value has no length.
     /// ```compile_fail,E0277
     /// use machines::{collections::Vec, execution::*, iter::declare};
     /// let a = Vec::from_stream(declare::<Stutters, _>([7u8, 7, 9], "a retried step"));
@@ -1047,9 +1077,10 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
         Iter::new(self.0.windows(n))
     }
     /// The items in runs of `n`, in order, the last maybe shorter, each run a `Seq` with this
-    /// contract. A run is an item: a state may eat a run at a time where eating it equals
-    /// eating its items in order (`agda/Action.agda`: `feed-++`). That is the lawful fast path:
-    /// a step that eats a run may use a whole-slice routine (`memchr`, `copy_from_slice`).
+    /// contract. A run is an item: a state may take one run at a time where taking the run
+    /// equals taking its items in order (`agda/Action.agda`: `feed-++`). That is the lawful
+    /// fast path: a step that takes a run may use a whole-slice routine (`memchr`,
+    /// `copy_from_slice`).
     pub fn chunks(&self, n: usize) -> Iter<Runs<'a, T, G>, WithEnd<G, AlwaysEnds>>
     where
         G: Satisfies<MayStop<RepeatsMatter, ConsistentOrder>>,
@@ -1061,9 +1092,10 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
     }
     /// The items in runs, in order, each run ending at the first item in the class `stop`
     /// (`stop` holds for it), the last run ending where the items do: std's `split_inclusive`,
-    /// each run a `Seq` with this contract. The cut points are chosen by the items, so a state
-    /// can eat "everything up to the next delimiter, and the delimiter" in one step: the run is
-    /// an item, and eating it equals eating its items in order (`agda/Action.agda`: `feed-++`).
+    /// each run a `Seq` with this contract. The items choose the cut points, so a state can
+    /// take "everything up to the next delimiter, and the delimiter" in one step: the run is
+    /// an item, and taking it equals taking its items in order (`agda/Action.agda`:
+    /// `feed-++`).
     /// ```
     /// use machines::{collections::{Seq, Vec}, prelude::*, vec};
     /// let text = *b"ab,c,,d";
@@ -1079,8 +1111,9 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
     ///
     /// # Laws
     /// For `runs = s.split_inclusive(stop)`:
-    /// * **Concatenation:** the runs, end to end, are `s` (`concat runs == s`), so folding the
-    ///   runs into a state that eats a run as its items in order is folding `s` (`feed-++`).
+    /// * **Concatenation:** the runs, end to end, are `s` (`concat runs == s`). A fold of the
+    ///   runs into a state that takes a run as its items in order is a fold of `s`
+    ///   (`feed-++`).
     /// * **Cuts:** in each run, `stop` holds for the last item if for any, and for no other;
     ///   every run but the last ends with an item for which `stop` holds.
     /// * **No empty runs:** an empty `s` gives no runs, and no run is empty.
@@ -1098,7 +1131,7 @@ impl<'a, T, G: Clauses> Seq<'a, T, G> {
             Seq::part as fn(&'a [T]) -> Seq<'a, T, G>,
         ))
     }
-    /// The items, for a step in this crate that eats the run whole under a bound on `G`.
+    /// The items, for a step in this crate that takes the run whole under a bound on `G`.
     pub(crate) fn items(&self) -> &'a [T] {
         self.0
     }
@@ -1263,7 +1296,7 @@ impl<T, G: Clauses> Vec<T, G> {
     /// Laws: `let b = a.split_off(n); a.eat(b)` gives back the old `a`; with
     /// positions, `a.len() == n`.
     ///
-    /// A bag has no positions: which items fall on each side would change from run to run.
+    /// A bag has no positions: which items fall on each side changes from run to run.
     /// ```compile_fail,E0277
     /// use machines::collections::{HashSet, Vec};
     /// let mut bag = Vec::from_stream(HashSet::from([1u8, 2, 3]));
@@ -1288,8 +1321,8 @@ impl<T, G: Clauses> Vec<T, G> {
     {
         Vec(self.0.split_off(at), P)
     }
-    /// The items, borrowed, keeping the contract: what to pass where a function would take
-    /// `&[T]`.
+    /// The items, borrowed, keeping the contract: what to pass in place of a `&[T]`
+    /// argument.
     pub fn as_seq(&self) -> Seq<'_, T, G> {
         Seq(&self.0, P)
     }
@@ -1393,25 +1426,26 @@ macro_rules! vec {
     };
 }
 
-/// std's `BinaryHeap`, with [`StableOrd`] items: a bag that gives its largest first. `U` says
-/// whether an item may be there twice for one arrival and `E` whether a part is an answer:
-/// the clauses of the stream it was built from. See the module docs.
+/// std's `BinaryHeap`, with [`StableOrd`] items: a bag that gives its largest first. It
+/// records two clauses of the stream it was built from. `U` is the idempotence: whether one
+/// arrival may put an item there twice. `E` is the exit policy: whether a part is an answer.
+/// See the module docs.
 ///
 /// It forgets the order its items came in, and keeps how many there are. Built from a
-/// stream, it needs that stream to meet `U` and `E`; a heap filled by hand
+/// stream, it needs that stream to meet `U` and `E`. A heap filled by hand
 /// (`BinaryHeap<T, Idempotent>`) does not claim each item once. Its own layout depends on the
 /// order of arrival, so reading it in place gives every item in no promised order. `peek`,
-/// `pop` and `into_sorted_vec` give them by size, which does not depend on the order, since
-/// equal items cannot be told apart; the largest is one item read as an answer, so, as
-/// `first` on a container, it needs `E` to say a part is one, and a count needs `U` to say no
-/// item is there twice.
+/// `pop` and `into_sorted_vec` give the items by size, which does not depend on the order,
+/// because nothing tells two equal items apart. The largest is one item read as an answer,
+/// so, as `first` on a container, it needs `E` to make a part an answer. A count needs `U` to
+/// make each item arrive once.
 /// ```
 /// use machines::{collections::{BTreeSet, BinaryHeap}, prelude::*, vec};
 /// let heap: BinaryHeap<u32> = BTreeSet::from([3u32, 9, 4]).into_iter().collect();
 /// assert_eq!(heap.peek(), Some(&9));
 /// assert_eq!(heap.into_sorted_vec(), vec![3, 4, 9]);
 /// ```
-/// A stream that may repeat would change its count:
+/// A stream that may retry a step changes its count:
 /// ```compile_fail
 /// use machines::{collections::BinaryHeap, iter::from_std, prelude::*};
 /// let heap: BinaryHeap<u32> = from_std([3u32, 9]).collect();
@@ -1577,7 +1611,8 @@ impl<T: StableOrd, E> HasUnit for BinaryHeap<T, Idempotent, E> {
         BinaryHeap::new()
     }
 }
-/// A heap filled by hand eats in any order: it claims nothing about the arrival.
+/// A heap filled by hand takes items in no promised order: it claims nothing about the
+/// arrival.
 impl<T: StableOrd, E: Exits> MutatedBy<T> for BinaryHeap<T, Idempotent, E> {
     type Contract = Needs<Idempotent, AnyOrder, AnyEnding, E>;
     type Error = Infallible;
@@ -1619,7 +1654,7 @@ type HashedPairs =
 /// std's `BTreeMap`, with [`StableOrd`] keys: every entry once, sorted by key. See the
 /// module docs.
 ///
-/// As a state it is a map of summaries: the value of key `k` starts from its unit and eats
+/// As a state it is a map of summaries: the value of key `k` starts from its unit and takes
 /// the items paired with `k`. It needs, within each key, what one value needs, and nothing
 /// across keys[^p1].
 ///
@@ -1954,7 +1989,7 @@ overwriting! {
 crate::iter::own_builder! {
     [T: StableOrd] BTreeSet<T> => T;
 }
-/// A set eats copies of what it is lent.
+/// A set takes copies of what it is lent.
 impl<'a, T: StableOrd + Copy + 'a> MutatedBy<&'a T> for BTreeSet<T> {
     type Contract = Any;
     type Error = Infallible;
@@ -1967,7 +2002,7 @@ impl<'a, T: StableOrd + Copy + 'a> MutatedBy<&'a T> for BTreeSet<T> {
 crate::iter::own_builder! {
     [T: StableEq + Hash] HashSet<T> => T;
 }
-/// A set eats copies of what it is lent. It keeps the first of equal items, so they must
+/// A set takes copies of what it is lent. It keeps the first of equal items, so they must
 /// be [`StableEq`].
 #[cfg(feature = "std")]
 impl<'a, T: StableEq + Hash + Copy + 'a> MutatedBy<&'a T> for HashSet<T> {
@@ -1984,10 +2019,10 @@ impl<K: StableOrd, S> HasUnit for BTreeMap<K, S> {
         BTreeMap::new()
     }
 }
-/// A map of summaries: key `k`'s value eats the items paired with `k`, the first one making
-/// it ([`StartsFrom`]: the unit eating it, or a summary of one item). This is
-/// [`fold::FoldFrom`](crate::fold::FoldFrom)'s meaning; `collect` keeps
-/// the last value, as std's does. A refused item leaves the map as it was.
+/// A map of summaries: key `k`'s value takes the items paired with `k`, and the first item
+/// makes that value ([`StartsFrom`]: the unit takes it, or it is a summary of one item). This
+/// is [`fold::FoldFrom`](crate::fold::FoldFrom)'s meaning; `collect` keeps the last value, as
+/// std's does. An item the state rejects leaves the map as it was.
 impl<K: StableOrd, T, S: StartsFrom<T>> MutatedBy<(K, T)> for BTreeMap<K, S> {
     type Contract = Keyed<S::Contract>;
     type Error = S::Error;
@@ -2029,7 +2064,8 @@ mod hashed {
     pub struct HashMap<K, V>(pub(super) std::collections::HashMap<K, V>);
     /// std's `HashSet`: every item once, in no promised order. See the module docs.
     ///
-    /// A `Vec` built from one keeps its contract, and offers what is true of it:
+    /// A `Vec` built from one keeps its contract, and has only the methods that are true of
+    /// it:
     /// ```
     /// use machines::{collections::{HashSet, Vec}, prelude::*};
     /// let seen = Vec::from_stream(HashSet::from([3u32, 1, 4]));

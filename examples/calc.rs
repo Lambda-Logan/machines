@@ -1,7 +1,18 @@
 //! The first `cata` example: fold an arithmetic expression tree.
 //!
-//! It evaluates the tree, then prints it, then does both in one traversal.
+//! It runs four folds over one tree. The first evaluates it. The second
+//! evaluates and prints it in one traversal. The third runs the same two
+//! algebras at an environment neither reads. The fourth runs an algebra
+//! chosen at run time, behind `Box<dyn FoldAlg>`.
 //!
+//! One fold over a whole tree is a catamorphism: each node's value comes
+//! from its children's values and from nothing else (`Hylo.banana`).
+//!
+// ste-exception(10): "banana-split" is the law's name in the literature and in `agda/`; a paraphrase loses the citation.
+//! Two algebras in one traversal is the banana-split law, and it holds for
+//! every pair of algebras that read `&Env` (`Hylo.banana`).
+//!
+// ste-exception(15): `BOILERPLATE` names a marker written in this file, so the prose must match it.
 //! This file writes by hand what `#[derive(Recursive)]` generates. The
 //! section marked BOILERPLATE is the part the derive writes for you.
 //! Read `calc2.rs` for the same tree with the derive. Read this file only
@@ -40,11 +51,11 @@ enum ExprLayer<'a, T> {
 
 impl Recursive for Expr {
     type Layer<'a, T> = ExprLayer<'a, T>;
-    fn unzip<'a, A, B>(l: ExprLayer<'a, (A, B)>) -> (ExprLayer<'a, A>, ExprLayer<'a, B>)
+    fn unzip<'a, A, B>(layer: ExprLayer<'a, (A, B)>) -> (ExprLayer<'a, A>, ExprLayer<'a, B>)
     where
         Self: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(n) => (ExprLayer::Lit(n), ExprLayer::Lit(n)),
             ExprLayer::Add((a1, a2), (b1, b2)) => (ExprLayer::Add(a1, b1), ExprLayer::Add(a2, b2)),
             ExprLayer::Mul((a1, a2), (b1, b2)) => (ExprLayer::Mul(a1, b1), ExprLayer::Mul(a2, b2)),
@@ -70,16 +81,16 @@ fn fold<Env: ?Sized, A: FoldAlg<Expr, Env> + ?Sized>(a: &A, env: &Env, e: &Expr)
     }
 }
 
-// ==== PAYLOAD: the passes themselves, one match each ====
+// ==== the passes themselves, one match each ====
 
 struct Eval;
 impl FoldAlg<Expr, ()> for Eval {
     type Out = i64;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, i64>) -> i64
+    fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, i64>) -> i64
     where
         Expr: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(n) => *n,
             ExprLayer::Add(a, b) => a + b,
             ExprLayer::Mul(a, b) => a * b,
@@ -90,11 +101,11 @@ impl FoldAlg<Expr, ()> for Eval {
 struct Show;
 impl FoldAlg<Expr, ()> for Show {
     type Out = String;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, String>) -> String
+    fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, String>) -> String
     where
         Expr: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(n) => n.to_string(),
             ExprLayer::Add(a, b) => format!("({a} + {b})"),
             ExprLayer::Mul(a, b) => format!("({a} * {b})"),
@@ -109,7 +120,7 @@ fn main() {
     // one pass:
     assert_eq!(fold(&Eval, &(), &e), 63);
 
-    // two passes, ONE traversal (banana-split):
+    // Two passes in one traversal, by the banana-split law (`Hylo.banana`):
     let (v, s) = fold(&Eval.pair(Show), &(), &e);
     println!("{s} = {v}");
 
@@ -117,7 +128,7 @@ fn main() {
     let (v2, _) = fold(&pair(at_any(Eval), at_any(Show)), &"unused env", &e);
     assert_eq!(v2, 63);
 
-    // the erased face: a runtime-chosen pass (pass-manager shape)
+    // An algebra behind a trait object: the pass is chosen at run time.
     let pass: Box<dyn FoldAlg<Expr, (), Out = i64>> = Box::new(Eval);
     assert_eq!(fold(pass.as_ref(), &(), &e), 63);
 

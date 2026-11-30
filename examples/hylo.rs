@@ -1,7 +1,20 @@
-//! Deforested hylomorphism, consuming only: `Thunk` grants no borrowed
-//! forcing (a forced husk would panic on refold), so codata folds go through
-//! `into_fold` — where a second fold is E0382, and single-forcing is
-//! enforced by the checker. Two passes fuse via `PairOwned`.
+//! A deforested hylomorphism that consumes its tree: no node of the tree
+//! and its children exists at the same time.
+//!
+//! `Thunk` offers no borrowed forcing. A thunk holds its producer in a
+//! `Cell<Option<..>>`, so a thunk that has been forced holds nothing, and a
+//! second fold over it panics. A fold over codata therefore goes through
+//! `into_fold`, which takes the tree by value. A second fold is then
+//! E0382, and the borrow checker holds each thunk to one forcing. Two
+//! passes fuse through `PairOwned`.
+//!
+//! One fold over a whole tree is a catamorphism: each node's answer comes
+//! from its children's answers and from nothing else (`Hylo.banana`). An
+//! algebra that declares an answer absorbing stops the fold at that
+//! answer, and the stop is sound (`Hylo.absorb-sound`). That is what makes
+//! the search over an infinite tree end.
+//!
+//! Prerequisites: `calc2.rs`, and the `cata` module documentation.
 use machines::cata::{pair_owned, FoldAlg, IntoFoldAlg, Thunk};
 use machines_derive::Recursive;
 use counters::{Relaxed, FORCED, LIVE, PEAK, SEARCHED, TOTAL};
@@ -24,7 +37,8 @@ fn born() {
     TOTAL.fetch_add(1, Relaxed);
 }
 
-/// per-node liveness token (payload, so Expr stays Drop-free for into_fold)
+/// One token per live node. It is a payload, so `Expr` itself implements no
+/// `Drop`, which `into_fold` requires.
 pub struct Live;
 impl Drop for Live {
     fn drop(&mut self) {
@@ -58,22 +72,22 @@ fn range(lo: i64, hi: i64) -> Expr {
 struct Sum;
 impl IntoFoldAlg<Expr, ()> for Sum {
     type Out = i64;
-    fn reduce(&self, _: &(), l: ExprLayerOwned<i64>) -> i64 {
-        match l {
+    fn reduce(&self, _: &(), layer: ExprLayerOwned<i64>) -> i64 {
+        match layer {
             ExprLayerOwned::Lit(_, n) => n,
             ExprLayerOwned::Add(_, a, b) => a + b,
         }
     }
 }
-/// borrowed analysis riding a consuming pass: PairOwned lends it the layer
+/// A borrowed analysis alongside a consuming pass: `PairOwned` lends it the layer.
 struct Depth;
 impl FoldAlg<Expr, ()> for Depth {
     type Out = u32;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, u32>) -> u32
+    fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, u32>) -> u32
     where
         Expr: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(_, _) => 0,
             ExprLayer::Add(_, a, b) => 1 + a.max(b),
         }
@@ -87,7 +101,6 @@ impl FoldAlg<Expr, ()> for Depth {
 #[allow(clippy::disallowed_types)]
 fn call_by_need() {
     use std::cell::LazyCell;
-    // so this IR keeps the borrowed fold and refolds freely.
     #[derive(Recursive)]
     enum L {
         Tip(i64),
@@ -96,11 +109,11 @@ fn call_by_need() {
     struct SumL;
     impl FoldAlg<L, ()> for SumL {
         type Out = i64;
-        fn reduce<'a>(&self, _: &(), l: LLayer<'a, i64>) -> i64
+        fn reduce<'a>(&self, _: &(), layer: LLayer<'a, i64>) -> i64
         where
             L: 'a,
         {
-            match l {
+            match layer {
                 LLayer::Tip(n) => *n,
                 LLayer::Node(a, b) => a + b,
             }
@@ -116,11 +129,11 @@ fn call_by_need() {
         }),
     );
     assert_eq!(t.fold(&(), &SumL), 9);
-    assert_eq!(t.fold(&(), &SumL), 9); // memoized: refolding is fine HERE
+    assert_eq!(t.fold(&(), &SumL), 9); // memoised, so a second fold is correct here
 }
 
 fn main() {
-    const N: i64 = 1 << 17; // 131072 leaves -> 262143 nodes if materialized
+    const N: i64 = 1 << 17; // 131072 leaves, and 262143 nodes in all
 
     // Codata is affine, now statically: the fusion of two passes is
     // PairOwned, and there is no second fold to mistakenly write.
@@ -135,7 +148,7 @@ fn main() {
 
     call_by_need();
 
-    // FALLIBLE OVER CODATA: absorbing Err on the consuming path.
+    // A fallible fold over codata: an absorbing `Err` on the consuming path.
     fn poisoned(lo: i64, hi: i64, bad: i64) -> Expr {
         FORCED.fetch_add(1, Relaxed);
         if lo == hi {
@@ -152,8 +165,8 @@ fn main() {
     struct TrySum;
     impl IntoFoldAlg<Expr, ()> for TrySum {
         type Out = Result<i64, String>;
-        fn reduce(&self, _: &(), l: ExprLayerOwned<Self::Out>) -> Self::Out {
-            match l {
+        fn reduce(&self, _: &(), layer: ExprLayerOwned<Self::Out>) -> Self::Out {
+            match layer {
                 ExprLayerOwned::Lit(_, n) if n == i64::MIN => Err("poisoned leaf".into()),
                 ExprLayerOwned::Lit(_, n) => Ok(n),
                 ExprLayerOwned::Add(_, a, b) => Ok(a? + b?),
@@ -175,8 +188,9 @@ fn main() {
         "error forced a path, not the tree"
     );
 
-    // SEARCH OVER AN INFINITE TREE, consuming path. Order caveat stands:
-    // finite work declared before the infinite tail, or the fold diverges.
+    // A search over an infinite tree, on the consuming path. The order
+    // still counts: declare the finite work before the infinite tail, or
+    // the fold never ends.
     fn naturals(k: i64) -> Expr {
         SEARCHED.fetch_add(1, Relaxed);
         Expr::Add(
@@ -188,8 +202,8 @@ fn main() {
     struct Find(i64);
     impl IntoFoldAlg<Expr, ()> for Find {
         type Out = Option<i64>;
-        fn reduce(&self, _: &(), l: ExprLayerOwned<Self::Out>) -> Self::Out {
-            match l {
+        fn reduce(&self, _: &(), layer: ExprLayerOwned<Self::Out>) -> Self::Out {
+            match layer {
                 ExprLayerOwned::Lit(_, n) if n == self.0 => Some(n),
                 ExprLayerOwned::Lit(_, _) => None,
                 ExprLayerOwned::Add(_, a, b) => a.or(b),
@@ -203,7 +217,7 @@ fn main() {
     assert_eq!(found, Some(40));
     let searched = SEARCHED.load(Relaxed);
     println!("infinite-tree search: found 40 after {searched} spine nodes");
-    assert!(searched <= 42, "terminated by annihilation, not by data");
+    assert!(searched <= 42, "the absorbing answer ended the fold");
 
     println!("deforested hylo: ok  |  call-by-need: ok  |  fallible: ok  |  infinite search: ok");
 }

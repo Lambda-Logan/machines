@@ -1,7 +1,18 @@
-//! Mutual recursion + the resolver pattern: `Filter`'s predicate is
-//! scoped BY the relation's fold result (`scope_prev`) — bindings flow
-//! from the sibling fold into the frame, algebras still read `&Env`,
-//! and nothing is laundered through interior mutability.
+//! Mutual recursion and the resolver pattern: the relation's own answer
+//! scopes `Filter`'s predicate (`scope_prev`).
+//!
+//! Bindings flow from the sibling fold into the frame, and every algebra
+//! still reads `&Env`. No algebra reaches a binding through interior
+//! mutability: a `Cell` or a `RefCell` hides a write from the type that
+//! declares the scope, so this file writes every frame through `ScopedEnv`.
+//!
+//! A two-sorted fold over `Val` and `Rel` is a catamorphism on each sort:
+//! a node's answer comes from its children's answers and from the
+//! environment at that node, and from nothing else (`Hylo.banana`).
+//! `FoldEnv.WSV` states when a value is well scoped, and `FoldEnv.safeV`
+//! proves that a well-scoped value resolves.
+//!
+//! Prerequisites: `calc2.rs`, and the `cata` module documentation.
 
 use machines::cata::{ScopedEnv, ScopedEnvWith};
 use machines::collections::Vec;
@@ -22,7 +33,7 @@ mod ir {
     }
     pub enum Rel {
         Table(String),
-        // rel first, predicate scoped by the rel's RESULT: order is contract
+        // The relation comes first, and its answer scopes the predicate: the order is the contract.
         Filter(Box<Rel>, #[recursive(scope_prev)] Box<Val>),
         #[allow(dead_code)]
         Union(Vec<Rel>),
@@ -43,10 +54,11 @@ impl ScopedEnv for Scopes {
         self.stack.exit(saved);
     }
 }
-/// the resolver's content-carrying entry: the relation's columns.
-/// (Out2 is a Result — errors woven by hand across the sort boundary,
-/// which is exactly the weave two-sorted absorption will relieve; an
-/// errored relation contributes an empty frame and the error rides on.)
+/// The resolver's entry that carries content: the relation's columns.
+/// `Out2` is a `Result`, so this code carries each error across the sort
+/// boundary by hand. Two-sorted absorption removes that work, as the
+/// contrast in `main` shows. A relation that errors adds an empty frame,
+/// and its error travels on in `Out2`.
 impl ScopedEnvWith<Result<Vec<String>, String>> for Scopes {
     fn enter_with(&mut self, cols: &Result<Vec<String>, String>) -> usize {
         let saved = self.stack.enter();
@@ -84,14 +96,19 @@ fn table_cols(t: &str) -> Vec<String> {
     }
 }
 
-/// name resolution: Out2 = the relation's columns; Out1 = Result.
-/// Col checks membership across the visible stack — WSV/safeV, live.
+/// Name resolution: `Out2` is the relation's columns, and `Out1` is a `Result`.
+/// `Col` looks for its name across the visible stack. `FoldEnv.safeV` proves that
+/// a value well scoped by `FoldEnv.WSV` always finds its name here.
 struct Resolve;
 impl ValRelFold<Scopes> for Resolve {
     type Out1 = Result<(), String>;
     type Out2 = Result<Vec<String>, String>;
-    fn reduce_val<'a>(&self, env: &Scopes, l: ValLayer<'a, Self::Out1, Self::Out2>) -> Self::Out1 {
-        match l {
+    fn reduce_val<'a>(
+        &self,
+        env: &Scopes,
+        layer: ValLayer<'a, Self::Out1, Self::Out2>,
+    ) -> Self::Out1 {
+        match layer {
             ValLayer::Lit(_) => Ok(()),
             ValLayer::Col(c) => {
                 if env.stack.iter().any(|frame| frame.contains(c)) {
@@ -104,11 +121,15 @@ impl ValRelFold<Scopes> for Resolve {
             ValLayer::Exists(r) => r.map(|_| ()),
         }
     }
-    fn reduce_rel<'a>(&self, _: &Scopes, l: RelLayer<'a, Self::Out1, Self::Out2>) -> Self::Out2 {
-        match l {
+    fn reduce_rel<'a>(
+        &self,
+        _: &Scopes,
+        layer: RelLayer<'a, Self::Out1, Self::Out2>,
+    ) -> Self::Out2 {
+        match layer {
             RelLayer::Table(t) => Ok(table_cols(t)),
-            // the by-hand weave: the predicate's error must be threaded
-            // through the RELATION's output or it dies here
+            // The weave written by hand: this code carries the predicate's
+            // error through the relation's own answer, or the error is lost.
             RelLayer::Filter(cols, pred) => {
                 let cols = cols?;
                 pred?;
@@ -129,16 +150,16 @@ struct Render;
 impl ValRelFold<Scopes> for Render {
     type Out1 = String;
     type Out2 = String;
-    fn reduce_val<'a>(&self, _: &Scopes, l: ValLayer<'a, String, String>) -> String {
-        match l {
+    fn reduce_val<'a>(&self, _: &Scopes, layer: ValLayer<'a, String, String>) -> String {
+        match layer {
             ValLayer::Lit(n) => n.to_string(),
             ValLayer::Col(c) => c.clone(),
             ValLayer::Add(a, b) => format!("({a} + {b})"),
             ValLayer::Exists(r) => format!("exists[{r}]"),
         }
     }
-    fn reduce_rel<'a>(&self, _: &Scopes, l: RelLayer<'a, String, String>) -> String {
-        match l {
+    fn reduce_rel<'a>(&self, _: &Scopes, layer: RelLayer<'a, String, String>) -> String {
+        match layer {
             RelLayer::Table(t) => t.clone(),
             RelLayer::Filter(r, p) => format!("{r} where {p}"),
             RelLayer::Union(rs) => rs.join(" union "),
@@ -155,8 +176,8 @@ fn filter(t: &str, p: Val) -> Rel {
 
 fn main() {
     // exists[t where (a + exists[u where (c + b)])]
-    // - `a` resolves in t's frame; `c` in u's; `b` in the OUTER t frame
-    //   (correlated subquery) — the stack search across scope_prev frames
+    // - `a` resolves in t's frame, `c` in u's, and `b` in the outer t frame
+    //   (a correlated subquery): the stack search across `scope_prev` frames
     let good = Val::Exists(Box::new(filter(
         "t",
         Val::Add(
@@ -190,10 +211,10 @@ fn main() {
     let s = good.fold_in2(&mut env, &Render);
     assert_eq!(s, "exists[t where (a + exists[u where (c + b)])]");
 
-    // ===== the CONTRAST: the same resolver, unwoven, via absorption =====
-    // Out2 returns to plain Vec<String>; the predicate's error is carried
-    // by the DRIVER as a cross-sort bubble — Filter can ignore it, the
-    // Union collect disappears, and promotes are written once.
+    // ===== the contrast: the same resolver, unwoven, through absorption =====
+    // `Out2` returns to a plain `Vec<String>`, and the driver carries the
+    // predicate's error across the sorts. `Filter` ignores the error, the
+    // `Union` collect disappears, and each promote is written once.
     struct ResolveAbs;
     impl ValRelFold<Scopes> for ResolveAbs {
         type Out1 = Result<(), String>;
@@ -201,9 +222,9 @@ fn main() {
         fn reduce_val<'a>(
             &self,
             env: &Scopes,
-            l: ValLayer<'a, Self::Out1, Self::Out2>,
+            layer: ValLayer<'a, Self::Out1, Self::Out2>,
         ) -> Self::Out1 {
-            match l {
+            match layer {
                 ValLayer::Lit(_) => Ok(()),
                 ValLayer::Col(c) => {
                     if env.stack.iter().any(|frame| frame.contains(c)) {
@@ -219,9 +240,9 @@ fn main() {
         fn reduce_rel<'a>(
             &self,
             _: &Scopes,
-            l: RelLayer<'a, Self::Out1, Self::Out2>,
+            layer: RelLayer<'a, Self::Out1, Self::Out2>,
         ) -> Self::Out2 {
-            match l {
+            match layer {
                 RelLayer::Table(t) => table_cols(t),
                 RelLayer::Filter(cols, _pred) => cols, // errors bubbled already
                 RelLayer::Union(rs) => rs.into_iter().flatten().collect(),
@@ -252,8 +273,8 @@ fn main() {
     );
 
     println!("resolver: {s}");
-    // the CROSS-SORT bubble that actually crosses: absorption at the
-    // REL sort, entry at the VAL sort — promote_2_to_1 executes.
+    // An answer that crosses the sorts: absorption at the `Rel` sort, and
+    // entry at the `Val` sort, so `promote_2_to_1` runs.
     struct FindTable(&'static str);
     impl ValRelFold<Scopes> for FindTable {
         type Out1 = Option<String>;
@@ -261,9 +282,9 @@ fn main() {
         fn reduce_val<'a>(
             &self,
             _: &Scopes,
-            l: ValLayer<'a, Self::Out1, Self::Out2>,
+            layer: ValLayer<'a, Self::Out1, Self::Out2>,
         ) -> Self::Out1 {
-            match l {
+            match layer {
                 ValLayer::Lit(_) | ValLayer::Col(_) => None,
                 ValLayer::Add(a, b) => a.or(b),
                 ValLayer::Exists(r) => r,
@@ -272,9 +293,9 @@ fn main() {
         fn reduce_rel<'a>(
             &self,
             _: &Scopes,
-            l: RelLayer<'a, Self::Out1, Self::Out2>,
+            layer: RelLayer<'a, Self::Out1, Self::Out2>,
         ) -> Self::Out2 {
-            match l {
+            match layer {
                 RelLayer::Table(t) if t == self.0 => Some(t.clone()),
                 RelLayer::Table(_) => None,
                 RelLayer::Filter(r, p) => r.or(p),
@@ -284,10 +305,10 @@ fn main() {
     }
     impl ValRelAbsorb<Scopes> for FindTable {
         fn absorbing2(&self, o: &Self::Out2) -> bool {
-            o.is_some() // absorbs at the REL sort
+            o.is_some() // it absorbs at the `Rel` sort
         }
-        // identical Outs: promotes are identities — bubble-form laws
-        // reduce to plain annihilation (TwoAbsorb's easy case)
+        // The two `Out` types are the same, so each promote is the identity.
+        // The cross-sort laws then reduce to `TwoAbsorb`'s simplest case.
         fn promote_2_to_1(&self, o: Self::Out2) -> Self::Out1 {
             o
         }
@@ -296,8 +317,8 @@ fn main() {
         }
     }
     let mut env = Scopes { stack: Vec::new() };
-    // entry at Val; `u` found deep inside a Rel — the b2 bubble exits
-    // through the Val entry via promote_2_to_1, env balanced through it
+    // Entry at `Val`, and `u` sits deep inside a `Rel`. The `Rel` answer
+    // leaves through the `Val` entry by `promote_2_to_1`, and `env` stays balanced.
     let found = good.try_fold_in2(&mut env, &FindTable("u"));
     assert_eq!(found, Some("u".to_string()));
     assert!(env.stack.is_empty(), "balanced through the promoted exit");

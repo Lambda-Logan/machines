@@ -1,7 +1,8 @@
-//! # `push_based` — a faucet pumps its items into a sink
+//! # `push_based` — a [`Faucet`] gives its items to a [`Sink`]
 //!
-//! Use it when the source drives: a callback API, a parser that emits, a stream fed in parts.
-//! The same machines and states as pulling; the source calls you.
+//! Use this module when the source drives the run: a callback API, a parser that emits, a
+//! stream fed in parts. A [`Faucet`] is a push source, and a [`Sink`] is a push consumer.
+//! The machines and the states are the same as for a pull, and the source calls you.
 //!
 //! ```
 //! use machines::{fold::Sum, prelude::*, push_based::Faucet, vec};
@@ -18,41 +19,43 @@
 //!   place. With no state type to name, it is also what `dyn` holds
 //!   ([`DynBlackbox`](crate::machines::DynBlackbox));
 //! * a [`Sink`] is the by-value face of a blackbox machine: [`consume`] takes the sink and
-//!   hands it back only if it wants more, so a sink that stopped cannot be given another
-//!   item. Every blackbox machine is a sink and nothing else is: the trait is sealed, and a
-//!   faucet, which is given a sink, cannot reach `step`;
-//! * a [`Faucet`] has items and pumps them into a sink it is handed, by value. What a sink
-//!   gives per item goes back to the faucet as a heartbeat; most faucets ignore it and are a
-//!   faucet for every heartbeat, and one that reads it is a faucet for that one. Every
-//!   [`Iterator`] is a faucet that ignores it.
+//!   hands it back only while it takes more items, so a sink that stopped cannot be given
+//!   another item. Every blackbox machine is a sink and nothing else is: the trait is
+//!   sealed, and a [`Faucet`], which is given a sink, cannot reach `step`;
+//! * a [`Faucet`] has items, and it gives them to a sink it is handed, by value. What a sink
+//!   gives back for each item is the per-item reply (`HeartBeat`). Most push sources ignore
+//!   the reply, and are a `Faucet` for every reply. One that reads the reply is a `Faucet`
+//!   for that one reply. Every [`Iterator`] is a `Faucet` that ignores the reply.
 //!
-//! A sink has one answer when it is finished, its `Footnote`, whoever ended it: it stopped,
-//! or the items ran out. [`pump_into`] gives `Break(footnote)` for the first and
-//! `Continue(sink)` for the second, the sink handed back to be pumped again or ended
-//! ([`finish`]); [`ended`] collapses the two. Where the two endings mean different things,
-//! the footnote is an enum that says so.
+//! A sink has one answer when it is finished, its `Footnote`. The answer is the same whoever
+//! ended it: the sink stopped, or the items ran out. [`pump_into`] gives `Break(footnote)`
+//! for the first. It gives `Continue(sink)` for the second, and the sink comes back to take
+//! more items or to be ended ([`finish`]). [`ended`] collapses the two. Where the two
+//! endings mean different things, the `Footnote` is an enum that tells them apart.
 //!
-//! An iterator of a known type is a faucet for every heartbeat. One known only as an
-//! [`Iterator`] (`impl Iterator`, or a type parameter `I: Iterator`) is a faucet for the
-//! heartbeat `()`, since `Iterator: Faucet` names one; a sink that says something is pumped
-//! from it muted ([`BlackboxMachine::muted`]).
+//! An iterator of a known type is a `Faucet` for every reply. One known only as an
+//! [`Iterator`] (`impl Iterator`, or a type parameter `I: Iterator`) is a `Faucet` for the
+//! reply `()`, since `Iterator: Faucet` names one. Mute a sink with a reply of its own
+//! first, with [`BlackboxMachine::muted`].
 //!
-//! A [`Machine`] and a state for it make a blackbox machine with [`Machine::start_at`]; a
-//! machine with no state yet, with [`Machine::unstarted`]; a borrowed state that refuses
-//! nothing, `&mut S`, is one already, and a state that may refuse is one through
+//! [`Machine::start_at`] makes a blackbox machine from a [`Machine`] and a state for it.
+//! [`Machine::unstarted`] makes one from a machine with no state yet. A borrowed state that
+//! refuses nothing, `&mut S`, is one already. A state that may refuse is one through
 //! [`try_folding`](crate::machines::try_folding).
 //!
-//! Pumping is a fold driven from the faucet: the faucet meets the sink's need, and [`Ends`]
-//! pulled back through what the sink yields ([`SinkEnds`]), as a fold's input does
-//! ([`Machine::fold_wrapped`]). A machine started at a state needs what its fold needs, so a
-//! faucet that never ends is pumped into a server that stops, and not into a total.
+//! [`pump_into`] runs a fold, driven from the push source. The `Faucet` meets the sink's
+//! requirement, and [`Ends`] pulled back through what the sink yields ([`SinkEnds`]), as a
+//! fold's input does ([`Machine::fold_wrapped`]). A machine started at a state requires what
+//! its fold requires. A `Faucet` that never ends therefore goes to a server that stops, and
+//! not to a total.
 //!
-//! **The law**: pumping `xs` into a machine put in front of a sink is pumping
-//! `xs.through(m)` into the sink[^p1]. Pushing and pulling are one fold, driven from either
-//! end.
+//! ## Laws
+//! `xs` given to a machine put in front of a sink is `xs.through(m)` given to the sink[^p1].
+//! A push and a pull are one fold, driven from either end.
 //!
-//! The contract is checked where the faucet meets the sink. Items in no promised order do
-//! not go into a sink that needs them in order:
+//! ## What the compiler refuses
+//! The compiler checks the contract where the `Faucet` meets the sink. Items in no declared
+//! order do not go into a sink that requires them in order:
 //! ```compile_fail
 //! use machines::machines::{Machine, Mealy};
 //! use machines::push_based::Faucet;
@@ -60,7 +63,7 @@
 //! let _ = machines::iter::from_std([2u32, 3]).pump_into(running.start_at(1));
 //! ```
 //!
-//! A sink is not written by hand; a blackbox machine is:
+//! You do not write a sink by hand. You write a blackbox machine:
 //! ```compile_fail
 //! use machines::push_based::Sink;
 //! use core::ops::ControlFlow::{self, Continue};
@@ -74,7 +77,7 @@
 //! }
 //! ```
 //!
-//! A faucet is given a sink, and a sink has no `step`:
+//! The caller hands a sink to a `Faucet`, and a sink has no `step`:
 //! ```compile_fail
 //! use machines::execution::{Clauses, Plain, Satisfies};
 //! use machines::push_based::{Faucet, Sink, SinkEnds};
@@ -100,19 +103,29 @@
 //! [`pump_into`]: Faucet::pump_into
 //!
 //! ## What replaced the pushed encodings
-//! `data::Visit` (a visitor that pushes into an accumulator), `data::FromIter`, its
-//! `Promises`, `data::accumulate` and all of `cps` were three spellings of this module, and
-//! are gone:
+//! `data::Visit` (a visitor that pushes into a state), `data::FromIter`, `data::accumulate`
+//! and all of `cps` were three spellings of this module, and they are gone. Read this table
+//! if you are moving code off them.
+//!
+// ste-exception(section 5): the old crate name belongs here, not only in the README's
+// installation note. A reader moving code off these names must know which released crate to
+// read on docs.rs, and no paraphrase gives that.
+//! Those four names were public. This library was published as `affine-cat` up to version
+//! 0.3.0, and the documentation of `affine-cat` 0.3.0 carries each of the four.
+//!
+//! One row records a name that was never public. `Promises` is in no public item of that
+//! release. The row stays because the row below it answers the same question: what carries
+//! the contract now.
 //!
 //! | was | is |
 //! |---|---|
 //! | `Visit::visit(input, &mut k)` | a [`Faucet`]: `pump_into(sink)` |
-//! | `FromIter.visit(items, k)` | every [`Iterator`] is a faucet |
-//! | `Promises<Input>` | the faucet's `Contract` |
+//! | `FromIter.visit(items, k)` | every [`Iterator`] is a `Faucet` |
+//! | `Promises<Input>` (never public) | the `Faucet`'s `Contract` |
 //! | `accumulate(&mut v, input)` | `input.fold(state)` ([`Iterator::fold`]), or `pump_into(&mut state)` |
-//! | `cps::Piece::run(env, a, k)` | a faucet over `a`'s items; the environment is the sink's state, or a `&mut` the faucet holds |
-//! | a continuation that says stop (`Break`) | a sink whose step gives `Break` |
-//! | a continuation that answers (`walkdir`'s "skip this directory") | a heartbeat the faucet reads |
+//! | `cps::Piece::run(env, a, k)` | a `Faucet` over `a`'s items; the environment is the sink's state, or a `&mut` the `Faucet` holds |
+//! | a continuation that stops (`Break`) | a sink whose step gives `Break` |
+//! | a continuation that answers (`walkdir`'s "skip this directory") | a per-item reply the `Faucet` reads |
 //!
 //! [^p1]: Proved in `agda/` for machines that do not stop (`PushFeed.through-is-pull`); tested
 //!     for ones that do (`through_is_pull_for_a_machine_that_stops`).
@@ -137,23 +150,24 @@ mod sealed {
 /// The by-value face of a [`BlackboxMachine`], and what a [`Faucet`] is given.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a sink of `{T}`",
-    label = "a faucet is pumped into a sink",
+    label = "a `Faucet` gives its items to a `Sink`",
     note = "a sink is not written by hand: implement `BlackboxMachine<{T}>`, and it is a sink; \
             a `Machine` and its state are one with `machine.start_at(state)`, and a borrowed \
             state that refuses nothing, `&mut state`, is one already"
 )]
 pub trait Sink<T>: Sized + sealed::Sealed<T> {
-    /// What it gives back for each item it takes: the machine's `Yields`.
+    /// The per-item reply: what the sink gives back for each item it takes, which is the
+    /// machine's `Yields`.
     type HeartBeat;
-    /// Its answer once finished.
+    /// The answer the sink gives when it is finished.
     type Footnote;
-    /// What it needs of the faucet.
+    /// What the sink requires of the `Faucet`.
     type Contract: Clauses;
-    /// Take one item. `Continue` hands the sink back with its heartbeat; `Break` is its
-    /// footnote, and the sink is gone.
+    /// Takes one item. `Continue` hands the sink back with its per-item reply. `Break` gives
+    /// the sink's `Footnote`, and the sink is gone.
     fn consume(self, t: T) -> ControlFlow<Self::Footnote, (Self::HeartBeat, Self)>;
-    /// No more items. (Not `end`: a blackbox machine has that, and both are in scope where a
-    /// sink is ended by the code that made it.)
+    /// Ends the sink: no more items. (Not `end`: a blackbox machine has that, and both names
+    /// are in scope where the code that made the sink ends it.)
     fn finish(self) -> Self::Footnote;
 }
 
@@ -174,32 +188,34 @@ impl<T, B: BlackboxMachine<T>> Sink<T> for B {
     }
 }
 
-/// Something with items, which pumps them into a sink. `HeartBeat` is what it reads back from
-/// the sink after each item; a faucet that ignores it is a faucet for every one, as every
-/// [`Iterator`] is. `Item` and `Contract` are what an iterator gives and promises.
+/// A push source: it has items, and it gives them to a sink. `HeartBeat` is the per-item
+/// reply it reads back from the sink. A `Faucet` that ignores the reply is one for every
+/// reply, as every [`Iterator`] is. `Item` and `Contract` are what an iterator gives and
+/// what it declares.
 ///
-/// `pump_into` is by value: a faucet is used up, and the sink comes back only if it did not
-/// stop. A large sink is moved at each item, so a large state is better lent (`&mut state`)
-/// than given.
+/// `pump_into` is by value: it uses the `Faucet` up, and the sink comes back only if it did
+/// not stop. It moves a large sink at each item, so lend a large state (`&mut state`)
+/// instead of giving it.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is not a faucet: it has no items with a contract",
-    label = "not a faucet",
+    message = "`{Self}` does not implement `Faucet`: it has no items with a contract",
+    label = "needs `Faucet`",
     note = "an iterator of your own is two impls: `faucet_by_pull! {{ [] {Self} => Item, Contract; }}`, then `impl Iterator for {Self} {{ fn next(..) }}`",
     note = "a std iterator has no contract: `iter::from_std(it)` (the contract of its type), `iter::from_unseen(it)` for another crate's (it promises nothing), or `iter::declare` (it claims something)"
 )]
 pub trait Faucet<HeartBeat = ()> {
     /// What it gives.
     type Item;
-    /// What it promises about the items.
+    /// What it declares about the items.
     type Contract: Clauses;
-    /// Give the sink every item, until it stops (`Break` with its footnote) or the items run
-    /// out (`Continue` with the sink, to be pumped again or ended). The sink's need is named
-    /// by a type parameter, `Need`, so the faucet's contract can be checked against it.
+    /// Gives the sink every item. It stops when the sink stops, with `Break` and the sink's
+    /// `Footnote`. It stops when the items run out, with `Continue` and the sink, which then
+    /// takes more items or is ended. A type parameter, `Need`, names what the sink requires,
+    /// so the compiler checks the `Faucet`'s contract against it.
     ///
-    /// The faucet meets two needs, as a fold's input does: the sink's, and [`Ends`] pulled
-    /// back through what the sink yields ([`SinkEnds`]). A machine started at a state needs
-    /// what its fold needs, so a server that stops on a shutdown item takes a stream that
-    /// never ends:
+    /// The `Faucet` meets two requirements, as a fold's input does: the sink's, and [`Ends`]
+    /// pulled back through what the sink yields ([`SinkEnds`]). A machine started at a state
+    /// requires what its fold requires. A server that stops on a shutdown item therefore
+    /// takes a stream that never ends:
     /// ```
     /// use machines::{execution::*, iter::forever, machines::{After, Folds, Machine, Stops}, push_based::Faucet};
     /// use core::ops::ControlFlow::{self, Break, Continue};
@@ -209,7 +225,7 @@ pub trait Faucet<HeartBeat = ()> {
     ///     type State = u32;
     ///     type Yields = ();
     ///     type InputContract = Needs<RepeatsMatter, ConsistentOrder, NeverEnds, CanExitEarly>;
-    ///     /// Its answer is its footnote, and it stops on `Shutdown`.
+    ///     /// Its answer is its final value, and it stops on `Shutdown`.
     ///     type YieldContract = After<Folds, Stops>;
     ///     fn first_step(&self, r: Request) -> (u32, ControlFlow<(), ()>) {
     ///         let mut done = 0;
@@ -227,7 +243,7 @@ pub trait Faucet<HeartBeat = ()> {
     /// let requests = forever(0u32, |n| (if n == 3 { Request::Shutdown } else { Request::Work(n) }, n + 1), "the n-th request, from n alone");
     /// assert!(matches!(requests.pump_into(Server.start_at(0)), Break(3)));
     /// ```
-    /// A sink that sums never stops, so it needs its faucet to end:
+    /// A sink that totals never stops, so it requires its `Faucet` to end:
     /// ```compile_fail,E0277
     /// use machines::{fold::Sum, iter::forever, push_based::Faucet};
     /// let mut total = Sum(0u32);
@@ -242,21 +258,27 @@ pub trait Faucet<HeartBeat = ()> {
         Self::Contract: Satisfies<Need> + Satisfies<SinkEnds>;
 }
 
-/// What a faucet must give so that pumping returns: [`Ends`] pulled back through what a sink
-/// yields. That is [`Stops`] for every sink, since its step may `Break` (as a blackbox
-/// machine's [`Machine`] view, [`Pulled`](crate::machines::Pulled), says), so this asks only
-/// that the faucet be whole: one that never ends is let through, a stop that does not come
-/// being counted as a stall ([`crate::execution::lattice::Stopping`]). What a sink knows more
-/// exactly is in its `Contract`: a total refuses a faucet that never ends there. The second
-/// need of [`Faucet::pump_into`]; generic code that pumps carries it as a bound.
+/// What a `Faucet` must give so that [`Faucet::pump_into`] returns: [`Ends`] pulled back
+/// through what a sink yields. That is [`Stops`] for every sink, since a sink's step may
+/// `Break`. The blackbox machine's [`Machine`] view, [`Pulled`](crate::machines::Pulled),
+/// declares that. So this asks only that the `Faucet` be whole: one that never ends goes
+/// through, and a stop that does not come counts as a stall
+/// ([`crate::execution::lattice::Stopping`]). A sink's `Contract` holds what the sink knows
+/// more exactly: a total refuses a `Faucet` that never ends there.
 ///
-/// It is `<Stops as ContractMorphism>::Requires<Ends>` (tested:
-/// `sink_ends_is_ends_pulled_back_through_stops`), written out: one contract, not a projection
-/// on the sink, since a projection in a faucet's bounds is normalized through the blanket
-/// impl wherever an impl does not restate it, and coherence gives every sink that one impl.
+/// This is the second requirement of [`Faucet::pump_into`]. Generic code that gives items to
+/// a sink carries it as a bound.
+///
+/// # Laws
+/// It is `<Stops as ContractMorphism>::Requires<Ends>`, written out (tested:
+/// `sink_ends_is_ends_pulled_back_through_stops`). It is one contract, and not a projection
+/// on the sink. The compiler normalises a projection in a `Faucet`'s bounds through the
+/// blanket impl, wherever an impl does not restate it. Coherence gives every sink that one
+/// impl.
 pub type SinkEnds = Needs<Idempotent, AnyOrder, AnyEnding, MustFinish>;
 
-/// The footnote, however the pumping ended: the sink's own, or the one it gives when ended.
+/// Returns the sink's `Footnote`, however the run ended: the sink's own, or the one it gives
+/// at [`Sink::finish`].
 pub fn ended<K: Sink<T>, T>(flow: ControlFlow<K::Footnote, K>) -> K::Footnote {
     match flow {
         Break(footnote) => footnote,
@@ -264,15 +286,16 @@ pub fn ended<K: Sink<T>, T>(flow: ControlFlow<K::Footnote, K>) -> K::Footnote {
     }
 }
 
-/// The push driver of an iterator: read an item, give it to the sink, until either is done.
-/// What every [`Iterator`] writes for [`Faucet::pump_into`] ([`crate::faucet_by_pull`]).
+/// Drives a sink from an iterator: reads an item, gives it to the sink, until either one is
+/// done. Every [`Iterator`] writes this for [`Faucet::pump_into`]
+/// ([`crate::faucet_by_pull`]).
 #[inline]
 pub fn pull<I: Iterator, K: Sink<I::Item>>(
     mut items: I,
     mut sink: K,
 ) -> ControlFlow<K::Footnote, K> {
-    // allow(loop): the push driver of every iterator; `iter::drain` lends its state, and a
-    // sink is moved.
+    // allow(loop): this drives a sink from every iterator; `iter::drain` lends its state,
+    // and a sink moves.
     loop {
         let Some(t) = items.next(Sealed::new()) else {
             return Continue(sink);
@@ -282,10 +305,10 @@ pub fn pull<I: Iterator, K: Sink<I::Item>>(
     }
 }
 
-/// `Faucet` for an iterator, for every heartbeat, driven by its `next` ([`pull`]): the impl an
-/// [`Iterator`] needs beside its own, since `Iterator: Faucet`. Give the impl's parameters
-/// (with no trailing comma), the type, its items and its contract, and its bounds after
-/// `where`:
+/// Implements [`Faucet`] for an iterator, for every per-item reply, driven by its `next`
+/// ([`pull`]). Every [`Iterator`] requires this impl beside its own, since
+/// `Iterator: Faucet`. Give the impl's parameters (with no trailing comma), the type, its
+/// items and its contract, and its bounds after `where`:
 /// ```
 /// use machines::{execution::*, faucet_by_pull, iter::Iterator, prelude::*, sealing::Sealed};
 /// struct Countdown(u32);
@@ -352,7 +375,7 @@ mod tests {
         declare::<crate::execution::Plain, _>(v, "a literal list")
     }
 
-    /// What a faucet must give a sink is `Ends` pulled back through `Stops`.
+    /// What a `Faucet` must give a sink is `Ends` pulled back through `Stops`.
     #[test]
     fn sink_ends_is_ends_pulled_back_through_stops() {
         use crate::machines::ContractMorphism;
@@ -361,8 +384,8 @@ mod tests {
         >;
     }
 
-    /// An iterator known only as `impl Iterator` is a faucet for the heartbeat `()`: a sink
-    /// that says something is muted.
+    /// An iterator known only as `impl Iterator` is a `Faucet` for the per-item reply `()`,
+    /// and a sink with a reply of its own is muted.
     #[test]
     fn an_opaque_iterator_pumps_into_a_deaf_sink() {
         fn opaque() -> impl Iterator<Item = u32, Contract = Ordered2> {
@@ -415,7 +438,7 @@ mod tests {
 
     #[test]
     fn a_machine_with_no_state_yet_starts_on_its_first_item() {
-        // No items: no state, and no answer, as `fold_wrapped` says.
+        // No items: no state, and no answer, as `fold_wrapped` gives.
         let none = ended(ordered(Vec::new()).pump_into(MaxUpTo(9).unstarted()));
         assert_eq!(none, None);
         // Pumped twice, from no state: the run over the two.
@@ -455,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_dyn_blackbox_names_no_state() {
-        // As a sink it needs what its fold does: `Strict`, and a whole stream.
+        // As a sink it requires what its fold requires: `Strict`, and a whole stream.
         type Need = crate::execution::Needs<
             RepeatsMatter,
             ConsistentOrder,
@@ -470,8 +493,8 @@ mod tests {
         assert_eq!(ended(rest), 8);
     }
 
-    /// `through-is-pull`, for a machine that stops: pumping into the machine in front of a
-    /// sink is pumping the machine's yields into the sink.
+    /// `through-is-pull`, for a machine that stops: the items given to the machine in front
+    /// of a sink are the machine's yields given to the sink.
     #[test]
     fn through_is_pull_for_a_machine_that_stops() {
         let pulled = ordered(alloc::vec![1, 2, 3, 4])
@@ -505,8 +528,8 @@ mod tests {
         fn end_boxed(self: Box<Self>) {}
     }
 
-    /// A faucet that reads the heartbeat: it counts down, and skips ahead to whatever the
-    /// sink last said.
+    /// A `Faucet` that reads the per-item reply: it counts down, and skips ahead to the
+    /// sink's last reply.
     struct Countdown(u32);
     impl Faucet<u32> for Countdown {
         type Item = u32;
@@ -518,7 +541,7 @@ mod tests {
             Plain: Satisfies<Need> + Satisfies<SinkEnds>,
         {
             let mut at = self.0;
-            // allow(loop): a test faucet that reads what the sink says.
+            // allow(loop): a test `Faucet` that reads what the sink replies.
             while at > 0 {
                 let (said, next) = sink.consume(at)?;
                 sink = next;
@@ -528,7 +551,7 @@ mod tests {
         }
     }
 
-    /// Says "skip to half of that", and keeps what it was given.
+    /// Replies "skip to half of that", and keeps what it was given.
     struct Halver(Vec<u32>);
     impl BlackboxMachine<u32> for Halver {
         type Yields = u32;
@@ -554,7 +577,7 @@ mod tests {
         assert_eq!(k.finish(), [20, 10, 5, 2, 1]);
     }
 
-    /// A running total as a sink: its heartbeat is each total so far.
+    /// A running total as a sink: its per-item reply is each total so far.
     #[test]
     fn a_machine_with_a_state_is_a_sink() {
         let running = Mealy(0u32, |s: &mut u32, t: u32| {

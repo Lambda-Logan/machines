@@ -1,3 +1,6 @@
+//! This suite tests the race in `examples/experimental_quotes.rs`: that a recorded run takes
+//! the best price before the deadline, that a replay of the log gives the same answer, that a
+//! changed logic or a changed request diverges, and that the plan agrees with the machine.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.
@@ -155,8 +158,13 @@ fn once_the_race_is_decided_the_losers_never_reach_the_world() {
         });
         let (plans, asks) = Plans::start([((), best_quote::start(5, Ms(200)))]);
         let out = ended::<_, (Seq, Got)>(
-            Effects::recorded(s, asks, &mut Log::new(), "a live run's order is its log's")
-                .pump_into(plans),
+            Effects::recorded(
+                s,
+                asks,
+                &mut Log::new(),
+                "the log keeps each answer in its arrival order, so a replay gives the same answer",
+            )
+            .pump_into(plans),
         );
         assert_eq!(
             out[&()].as_ref().ok().copied().flatten(),

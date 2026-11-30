@@ -1,15 +1,137 @@
-# Rewriting a project with mtd
+# Converting a project to `machines::mtd`
 
-Read this before you rewrite anything. Every example here compiles; the ones marked
-`compile_fail` show the error you will see.
+The `mtd` module gives this library's types at std's own module paths. This guide converts
+an existing crate to them, one module at a time.
 
-## The shift
+Read "Is this guide for you" before you convert anything. Every example here compiles, and
+each example marked `compile_fail` shows the error the compiler gives. The last section,
+"Why it works: the algebra", names and cites every structure this guide relies on.
 
-Do not translate loops. A loop says *how*. mtd wants *what*:
+Every example here omits two lines, which rustdoc hides: `#![no_implicit_prelude]` and
+`use ::machines::mtd::prelude::*;`. Write both at the top of every module you convert.
 
-1. **What does the input mean?** That is its contract.
-2. **What is the answer?** That is a state: a value that eats one item.
-3. **Fold.** The compiler checks 1 against 2.
+## Is this guide for you
+
+The `mtd` module replaces each loop with three decisions.
+
+1. Name what the input means. That is its contract.
+2. Name the answer. That is a state: a value that takes items one at a time.
+3. Fold. The compiler checks decision 1 against decision 2.
+
+Convert a crate when these three hold.
+
+* The crate's work is folds and collections over data it holds.
+* The crate's tests pass now, so you can compare every answer after each step.
+* The crate's callers accept this library's types, or you accept a crossing at each public
+  boundary.
+
+### Do not convert this
+
+Nothing here has a checked contract in version 0.4.0. Keep each one in std, and convert the
+rest of the crate.
+
+* **Async or parallel code.** A contract describes one stream read by one reader.
+  `nonblocking::experimental` holds the effects work, and the library's version guarantee
+  does not cover it.
+* **Interior mutability by design.** Clippy refuses `Cell`, `RefCell`, `Mutex`, the atomics
+  and `thread_local!`, because a shared cell carries a step's state outside the state.
+* **A public API that must expose std types.** A std `Vec` claims nothing, so every fold
+  refuses it. Keep std's type at that boundary, and cross with `into_std()`.
+* **Block replay.** At-least-once redelivery after a crash repeats a block,
+  `[2, 87, 2, 87]`. No contract names that yet, and `Stutters` does not equate it with
+  `[2, 87]`.
+
+Cross to std at each of those, and record the reason at the crossing.
+
+## Install
+
+Version 0.3.0 is not released yet. Until it is, clone the repository, and depend on it by
+path.
+
+Two lines convert a module, and every example in this guide starts with them:
+`#![no_implicit_prelude]` and `use ::machines::mtd::prelude::*;`. The attribute takes std's
+prelude out of the module. The import puts this library's `Iterator`, `IntoIterator`,
+`FromIterator`, `Vec` and `vec!` in its place, beside std's other prelude names.
+
+A silent lint run may mean clippy never read `clippy.toml`. Before step 6, add
+`let _ = std::iter::once(1).count();` and a `for` loop to one file. Run both tools: both
+must fail on that file, and then delete the two added lines.
+
+1. Add the dependency to your `Cargo.toml`:
+
+   ```toml
+   [dependencies]
+   machines = { path = "../machines" }
+
+   # Only for `#[derive(Recursive)]` and `#[derive(Wysiwyg)]`:
+   machines-derive = { path = "../machines/derive" }
+   ```
+
+   After the release, the same two lines read `machines = "0.3"` and
+   `machines-derive = "0.3"`.
+
+2. Copy `clippy.toml` from the repository root to your crate root. Instead of copying it,
+   point `CLIPPY_CONF_DIR` at the repository from `.cargo/config.toml`:
+
+   ```toml
+   [env]
+   CLIPPY_CONF_DIR = { value = "path/to/machines", relative = true }
+   ```
+
+3. Write `#![no_implicit_prelude]` as the first line of each module you convert.
+4. Write `use ::machines::mtd::prelude::*;` under it.
+5. Change each `use std::x;` in that module to `use ::machines::mtd::x;`.
+6. Run both lints over the crate:
+
+   ```text
+   cargo clippy --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::disallowed_macros
+   cargo run --manifest-path path/to/machines/Cargo.toml --features lint --bin machines-lint -- path/to/crate
+   ```
+
+Clippy refuses std's iterator methods, std's collections and interior mutability.
+`machines-lint` finds every `for`, `while`, `while let` and `loop`, in code, in macros and
+in the Rust examples of doc comments and Markdown files.
+
+## Convert your first module
+
+`#![no_implicit_prelude]` is a module attribute, so one module converts while the rest of
+the crate stays on std. Convert the leaves of the call graph first. A leaf has the fewest
+callers, so it has the fewest crossings.
+
+1. Pick a module whose tests pass, and whose functions take and give owned values.
+2. Write `#![no_implicit_prelude]` as its first line, and
+   `use ::machines::mtd::prelude::*;` under it.
+3. Change each `use std::x;` in it to `use ::machines::mtd::x;`. The paths are std's own.
+4. Change each `use core::x;` and each `use alloc::x;` the same way.
+5. Write `use ::machines::mtd::prelude::*;` inside each `#[cfg(test)] mod tests` in it.
+6. Build the module, and fix each error with "When the compiler rejects your code".
+7. Replace each loop with its construct from "Replacements for common std code".
+8. Run the module's tests, and compare every answer with the answer before the conversion.
+9. Run both lints over the crate.
+10. Convert the next module.
+
+### A converted module beside an unconverted one
+
+A converted module calls unconverted ones all through a conversion. Three rules keep that
+state compiling.
+
+* **Pass a std stream to a fold whole; do not chain on it.** A module that keeps std's
+  prelude holds both `Iterator` traits in scope, so a method call on a std source is
+  ambiguous (E0034). A fold takes the std source itself: `count().fold_wrapped(words)`.
+* **A test module needs its own import.** The attribute reaches a nested module, and the
+  parent's `use` does not. Step 5 writes the import there.
+* **Cross at the boundary, with a reason.** A caller that needs std's collection gets it
+  from `into_std()`, at a site marked
+  `#[allow(clippy::disallowed_types, reason = "..")]`.
+
+A std `Vec` claims nothing, so a converted module cannot fold what an unconverted one
+gives back. Read its iterator with `iter::from_std`, which gives the contract of that
+iterator's type. Claim more only with `declare(items, lawful_reasoning)`, and test every
+claim.
+
+## One conversion, before and after
+
+Do not convert a loop statement by statement. Name the algebra the loop computes.
 
 ```rust
 # #![no_implicit_prelude]
@@ -24,86 +146,12 @@ assert_eq!((total, most), (Sum(16), Max(9)));
 
 The state carries the laws. `Sum` ignores order. `Max` ignores order and repeats. So
 `(Sum, Max)` needs each item once, in any order. A `vec!` gives more than that, so it
-compiles. A stream that may repeat items would be refused, because `Sum` would count a
-repeat twice.
+compiles. A stream that may repeat items is refused, because `Sum` counts a repeat twice.
 
-When stuck, ask: **what is the answer, as a value that eats one item?** Write that type.
-Then fold.
+When stuck, ask one question: what is the answer, as a value that takes items one at a
+time? Write that type. Then fold.
 
-## Contracts: which streams are the same
-
-A contract says which streams count as the same input. Take `[2, 2, 87]`:
-
-| contract | equal to `[2, 2, 87]` | not equal | think of |
-|---|---|---|---|
-| list contract: `RepeatsMatter`, `ConsistentOrder` | only `[2, 2, 87]` | everything else | lines of a file; a text; an array |
-| `Stutters`: `Idempotent`, `ConsistentOrder` | `[2, 87]`, `[2, 87, 87, 87]` | `[87, 2]` | a retried step (the same event delivered again at once) |
-| bag: `RepeatsMatter`, `AnyOrder` | `[87, 2, 2]`, `[2, 87, 2]` | `[2, 87]`, `[87, 2]` | costs to total; ages in a room |
-| set: `Idempotent`, `AnyOrder` | `[87, 2]`, `[2, 87, 2, 2, 2]` | `[2]` | user IDs that opted out |
-
-Block replay (at-least-once redelivery after a crash) repeats a block, `[2, 87, 2, 87]`,
-which stuttering does not equate with `[2, 87]`: it is not this contract, and has no named
-contract yet.
-
-* **Idempotence** is not "are there duplicates". It is "does a duplicate mean anything".
-  `Idempotent`: a step may be retried, so an item may arrive again right after itself.
-  `RepeatsMatter`: every arrival counts; each `2` is a different 2.
-* **Consistency**: does order carry meaning. `ConsistentOrder`: the same order every run
-  (not necessarily sorted). `AnyOrder`: order is an artifact.
-* **Finiteness**: the set of what it may do: end, stall (a call that never returns), go on
-  for ever. `AlwaysEnds`, `NeverEnds`, `EndsOrStalls` (a source the crate cannot see), and
-  `AnyEnding` (all three; as a need, asks nothing).
-* **Exit policy**: `CanExitEarly`: `[2, 2]` is a valid partial answer, nothing downstream is
-  poisoned. `MustFinish`: only the whole stream is an answer. `SoFar`: what has arrived so far, a part: `until_err` on an unordered stream, where which `Ok`s come before the first `Err`
-  depends on the arrival, so only a consumer that is commutative and safe to stop early reads
-  them (`any`, `all`).
-
-The list contract is the strictest and the most boring. It is the default almost everywhere: arrays, `vec!`,
-a text's `chars()`, a range, a file's `lines()`.
-
-Two more clauses say how a stream is read:
-
-| finiteness value | the set: what it may do | given by | as a need |
-|---|---|---|---|
-| `AlwaysEnds` | {ends} | arrays, `vec!`, ranges, a text, `unfold_ending` | only a stream that ends |
-| `EndsOrStalls` | {ends, stalls} | `from_unseen`, `from_fn`, `unfold`, a channel, a file's lines, a directory | what reading to the end accepts (`Ends`) |
-| `NeverEnds` | {never} | `forever`, `0..`, `iter::repeat` (also through `from_std`), a listener's connections | only an endless stream: a server |
-| `NeverStalls` | {ends, never} | `cycle` of a stream that ends | |
-| `StallsOrEndless` | {stalls, never} | `filter` of an endless stream | |
-| `AnyEnding` | {ends, stalls, never} | a claim that knows nothing | asks nothing |
-| `Refused` | {} | nothing | met by no stream |
-
-*Ends*: `None` after finitely many items. *Stalls*: finitely many items, then a call never
-returns. *Never*: an item at every call, for ever. A need is met when every behaviour the
-stream may show is one it accepts. A source the crate cannot see (`from_unseen`, `unfold`'s
-step, another thread, the OS) counts what it does after its last item as a stall, so folds
-read it; what is known to go on for ever is refused.
-
-| exit value | given: a prefix is an answer / it is whole | as a need |
-|---|---|---|
-| `CanExitEarly` | yes / yes: `[2, 2]` is a valid answer of `[2, 2, 87]`, nothing downstream is poisoned | may stop early: reads `SoFar`, refuses `MustFinish` |
-| `MustFinish` | no / yes: only `[2, 2, 87]` itself is (a fold's provisional totals) | needs the whole: refuses `SoFar` (`count`, `sum`, `collect`) |
-| `SoFar` | yes / no: what has arrived so far, a part an arrival chose (`until_err`, `take_while`, `take` on a `HashSet`) | |
-| `AnyExit` | no / no (a fold's yields over `SoFar`) | asks nothing |
-| `EveryPrefix` | | may stop early and needs the whole |
-
-A `HashSet` gives each member once, in any order: that is the **bag** row, not the set
-row. Each item is distinct, so a sum of a set is fine. The set row is for streams where a
-repeat is noise, like an at-least-once feed of IDs.
-
-Each consumer states what it needs. A stronger contract always satisfies a weaker need.
-
-| consumer | needs |
-|---|---|
-| `sum`, `count`, `Sum`, `Count` | each item once; any order |
-| `max`, `min`, `Max`, `Min`, `any`, `all` | nothing |
-| `first`, `find`, `position` | an order; may stop early |
-| `take_while`, `take` | may stop early; in no order, what is left is `SoFar` |
-| `last`, `Last`, `enumerate`, `Mealy`, `collect` into a `Vec` | each item once, in order |
-| `collect` into a `HashSet`/`BTreeSet` | nothing about order |
-| `collect` into a `HashMap`/`BTreeMap` | each key's values in order (the last one wins) |
-
-## Loop → construct
+## Replacements for common std code
 
 | you wrote | write |
 |---|---|
@@ -118,9 +166,9 @@ Each consumer states what it needs. A stronger contract always satisfies a weake
 | state carried item to item, output per item | `xs.through(Mealy(start, \|s, x\| ..))` |
 | a running total | `xs.through(Running(sum()))` |
 | `?` inside the loop | `collect::<Result<Vec<_>, _>>()`, `xs.try_fold(state)`, or `xs.until_err()` (the `Ok`s up to the first `Err`; in order, `.end()` gives it; with no order, only `any` and `all` read them, and the `Err` is not read back) |
-| `while` with no input stream | `unfold(seed, step, lawful_reasoning)`: a claim, see below |
+| `while` with no input stream | `unfold(seed, step, lawful_reasoning)`: a claim, in "Patterns from real conversions" |
 | `while let Some(x) = it.next()` | not available: `next` is sealed. Fold, `first`, or `nth(0)` |
-| recursion over a tree | `#[derive(Recursive)]` and a `FoldAlg` (`machines::mtd::cata`); many children in mtd's `Vec`, whose answers come in order |
+| recursion over a tree | `#[derive(Recursive)]` and a `FoldAlg` (`machines::mtd::cata`); many children in the module's `Vec`, whose answers come in order |
 | writing into a slice by index | `machines::slots::Slots`, or `data::map_in_place` |
 | `v.sort(); v` | `xs.sorted()` |
 
@@ -148,9 +196,105 @@ assert_eq!(total, 3);
 assert!(oks.end().is_err());
 ```
 
-## Patterns
+## When the compiler rejects your code
 
-Each one replaced a real loop in a real port.
+Each refusal names the clause that failed and lists the ways to fix it. Read the `note`
+lines first.
+
+An import from rustc's `help` text undoes the conversion, because a std trait reads a
+stream with no contract. Do not add `use std::iter::IntoIterator`, or any other std import
+a `help` line names. Run both lints after each fix, and keep both silent.
+
+<!-- ste-exception(9): the error column quotes rustc's own text, which prints "eats" and "needs"; a paraphrase is not the string a reader greps for. -->
+
+| error | meaning | fix |
+|---|---|---|
+| E0599 ``no method named `into_iter` found`` on an array or a std `Vec` | this library's `IntoIterator` is out of scope, or the value is a std `Vec`, which has no impl of it | import the prelude: `use ::machines::mtd::prelude::*;`. For a std `Vec`, take this library's `Vec` (`vec![..]`, `Vec::from(&array)`), or read its iterator with `iter::from_std`. Do not add the `use std::iter::IntoIterator` that rustc's `help` names |
+| E0034 `multiple applicable items in scope` on a method of a std source | the module keeps std's prelude, so both `Iterator` traits are in scope | pass the source to a fold or a machine whole (`count().fold_wrapped(words)`), and do not chain on it; in a converted module, write `#![no_implicit_prelude]` |
+| E0277 naming one clause of a generic stream (`needs CanExitEarly; the stream gives <I::Contract as Clauses>::ExitPolicy`) | a `Satisfies` bound on the input does not carry through an adapter, so that clause stays unknown | pin that clause by equality: `I::Contract: Clauses<ExitPolicy = CanExitEarly>`; leave every clause the pipeline does not read free |
+| `this stream has no order that is the same on every run, and this consumer needs one` | you asked an order question of an unordered stream | ask an order-free question (`max`, `Sum`), collect into a set, or `sorted()` first |
+| `` `X` is not a state that eats `Y` `` | `fold` takes a state, not `(init, closure)` | `xs.fold(Sum(0))`; for your own answer, implement `InfalliblyMutatedBy<Y>` |
+| `this method takes 1 argument but 0 arguments were supplied` on `next()` | `next` is sealed | `first()`, `nth(0)`, or a fold |
+| `` `Vec<T>` is not an iterator `` on a `for` loop | the `mtd` module's containers have no `for` | a fold, a `map`, or a `collect` |
+| `no order` on a slice (`&[T]`) | a bare slice claims nothing | take a `Seq` (`vec.as_seq()`, `Seq::from(&array)`), or `Seq::declare` with its reasoning |
+| E0271 on `Contract` | a returned `impl Iterator` hides its contract, or a generic bound is too weak | name the contract: `Contract = Plain` |
+| `multiple impls ... OrderMetBy<_>` | an empty `vec![]` with no type | write the type |
+| `` `X` cannot be read from its far end `` on `rev` | an adapter reads its input from the front, so its output has no far end until it is stored | `let v: Vec<_> = xs.collect();`, then `v.into_iter().rev()`; with no order, `xs.sorted().rev()` |
+| `this stream is a part of a stream with no order (SoFar), and this consumer needs the whole` | `until_err`, `take_while` or `take` on a `HashSet` or another stream with no order: which items come before the stop depends on the arrival | read it with `any` or `all`, or `.sorted()` first, or keep every error (`errors_into`) |
+| `only the whole of this stream is an answer, and this consumer reads part of it` | a fold's yields (provisional totals) read in part (`take`, `first`, `any`) | read the fold whole (`fold_wrapped`), or after every item: `.through(scan::Running(fold))` |
+| `this stream may give items for ever, and this consumer reads to the end` | a fold or `collect` over `forever`, `0..`, or what `filter` or `cycle` leaves of one | `take(n)` first, or a reader that stops (`first`, `find`, `any`); if a source does end, say so (`unfold_ending`) |
+| `this stream may end, and this consumer needs one that never ends` | a server fed a stream that ends | feed it `forever`, a `RangeFrom` or a listener's connections |
+| `no stream meets this consumer's finiteness clause (Refused)` | something that may stop feeds a server | give the server the stream itself, and stop inside it |
+| `` `X: Clone` is not satisfied `` on `cycle` | `cycle` reads the stream again, and this one cannot be read again | collect it into a `Vec`, and cycle that |
+
+```rust,compile_fail
+# #![no_implicit_prelude]
+# use ::machines::mtd::prelude::*;
+use ::machines::mtd::collections::HashSet;
+let ids = HashSet::from([1u32, 2, 3]);
+let _ = ids.into_iter().last(); // no order: there is no last member of a set
+```
+
+## Keeping a loop you cannot remove
+
+One loop may have to stay: a crate's one driver, or a call into a C API that gives one item
+at a time.
+
+An unmarked loop is a loop that nothing checks, and `machines-lint` fails on it. Write
+`// allow(loop): <reason>` on the loop's line, or on the line above it. Run `machines-lint`
+again: it must report no unmarked loop.
+
+A marker with no reason is not a marker. The reason records a claim the compiler cannot
+check, so a hand-written loop is an unchecked boundary. Test its answer. `HAZARDS.md` lists
+what to test at every claim.
+
+## The contracts you write
+
+A contract declares which streams count as the same input. Take `[2, 2, 87]`:
+
+| contract | equal to `[2, 2, 87]` | not equal | think of |
+|---|---|---|---|
+| list contract: `RepeatsMatter`, `ConsistentOrder` | only `[2, 2, 87]` | everything else | lines of a file; a text; an array |
+| `Stutters`: `Idempotent`, `ConsistentOrder` | `[2, 87]`, `[2, 87, 87, 87]` | `[87, 2]` | a retried step (the same event delivered again at once) |
+| bag: `RepeatsMatter`, `AnyOrder` | `[87, 2, 2]`, `[2, 87, 2]` | `[2, 87]`, `[87, 2]` | costs to total; ages in a room |
+| set: `Idempotent`, `AnyOrder` | `[87, 2]`, `[2, 87, 2, 2, 2]` | `[2]` | user IDs that opted out |
+
+Block replay (at-least-once redelivery after a crash) repeats a block, `[2, 87, 2, 87]`,
+which stuttering does not equate with `[2, 87]`: it is not this contract, and has no named
+contract yet.
+
+* **Idempotence** is not "are there duplicates". It is "does a duplicate mean anything".
+  `Idempotent`: a step may be retried, so an item may arrive again right after itself.
+  `RepeatsMatter`: every arrival counts; each `2` is a different 2.
+* **Consistency**: does order carry meaning. `ConsistentOrder`: the same order every run
+  (not necessarily sorted). `AnyOrder`: order is an artefact.
+* **Finiteness**: the set of what it may do: end, stall (a call that never returns), go on
+  for ever. `AlwaysEnds`, `NeverEnds`, `EndsOrStalls` (a source the crate cannot see), and
+  `AnyEnding` (all three; as a need, asks nothing).
+* **Exit policy**: `CanExitEarly`: `[2, 2]` is a valid partial answer, nothing downstream is
+  poisoned. `MustFinish`: only the whole stream is an answer. `SoFar`: what has arrived so far, a part: `until_err` on an unordered stream, where which `Ok`s come before the first `Err`
+  depends on the arrival, so only a consumer that is commutative and safe to stop early reads
+  them (`any`, `all`).
+
+The list contract is the strictest, so it satisfies every need. It is the default almost
+everywhere: arrays, `vec!`, a text's `chars()`, a range, a file's `lines()`.
+
+Each consumer declares what it requires. A stronger contract always satisfies a weaker
+need.
+
+| consumer | needs |
+|---|---|
+| `sum`, `count`, `Sum`, `Count` | each item once; any order |
+| `max`, `min`, `Max`, `Min`, `any`, `all` | nothing |
+| `first`, `find`, `position` | an order; may stop early |
+| `take_while`, `take` | may stop early; in no order, what is left is `SoFar` |
+| `last`, `Last`, `enumerate`, `Mealy`, `collect` into a `Vec` | each item once, in order |
+| `collect` into a `HashSet`/`BTreeSet` | nothing about order |
+| `collect` into a `HashMap`/`BTreeMap` | each key's values in order (the last one wins) |
+
+## Patterns from real conversions
+
+Each pattern here replaced a real loop in a real conversion.
 
 **A parser is a state.** The old loop body becomes `try_eat`. Its `return Err` becomes a
 refusal. `try_fold` stops at the first refusal.
@@ -234,7 +378,8 @@ assert_eq!((field.as_str(), field.len()), ("abc", 3)); // 3 bytes consumed
 **Stop on success: a machine.** A state's step returns `Result`, so `try_fold` stops only on
 a refusal. A machine's step returns `ControlFlow`: `Break` stops it, with or without an error,
 and `end` gives the answer. In Haskell terms a state is a monoid action; a machine is a Mealy
-machine that may halt.
+machine that may halt. A Mealy machine takes one item, changes its state, and gives one
+output.
 
 ```rust
 # #![no_implicit_prelude]
@@ -273,7 +418,8 @@ assert_eq!(LeadingNumber.fold_wrapped("123abc".chars()), Some(Some(123)));
 
 **A recursive-descent parser or a tokenizer: `unfold`.** The old function body is the step.
 The seed is the rest of the input. Do not split the input first to make it fit a fold:
-in one port that changed which error was reported, and only the ported tests caught it.
+in one conversion that changed which error the parser reported, and only its converted
+tests caught it.
 
 ```rust
 # #![no_implicit_prelude]
@@ -305,57 +451,59 @@ assert_eq!((0..1000u32).find(|n| !law(*n)), None);
 **Random tests.** A generator with state is a loop with state. Use a pure hash of the index
 over a range: the same sample every run.
 
-**Keep a std `Iterator` face** for old callers: implement `core::iter::Iterator` and call the
-crate's `next` with `Sealed::unchecked(lawful_reasoning)`. That is a seam: list it.
+**Keep a std `Iterator` impl** for old callers: implement `core::iter::Iterator` and call the
+crate's `next` with `Sealed::unchecked(lawful_reasoning)`. That is an unchecked boundary:
+list it in `HAZARDS.md`.
 
-## Speed, lawfully
+## Arrays, slices and bytes
 
-Make the algebra do the work; do not undo it. Three moves, each with a law:
+std hands back a std `Vec` in many places. A std `Vec` claims nothing, and every fold refuses
+it. Take the crate's `Vec` instead:
 
-* **Eat a run, not an item.** The item is your choice. A state may eat a whole run where
-  eating the run equals eating its items in order: `feed (xs ++ ys) = feed ys . feed xs`
-  (`agda/Action.agda`: `feed-++`). Then the step may use a whole-slice routine: `memchr`,
-  `copy_from_slice`, a count. `Seq::chunks(n)` and `Vec::chunks(n)` give runs that keep the
-  contract; `split_inclusive(stop)` gives runs cut where the items say, each up to and
-  including the next item in a class (a delimiter). A CSV reader that eats one byte at a time
-  loses its copy-a-run fast path: one port took 1.68x the original's time on `read_record`
-  (16 MiB, best of 31, release); eating `split_inclusive` runs (ordinary bytes, then the byte
-  the DFA tells apart) brought it to 1.28x. A run the state cannot eat whole it refuses
-  untouched, and the caller feeds that run's items one at a time.
-* **Tabulate dispatch.** A `match` on (state, byte) is a function; `DfaMachine::tabulate`
-  memoises it into a table over finite types (`#[derive(Finite)]` on the state enum), the
-  byte classes derived: one class load and one cell load per byte. The earlier byte-only
-  table ran 2.5x faster than the `match` on a lexer. Resume at a state with `start_at`; at
-  a state, a DFA eats a `Seq` run whole, as its bytes in order (`feed-++`).
-* **Fold by value in hot code.** A fold into `&mut held` stopped vectorization in one port
-  (1.3x to 1.7x slower). Fold into a state you own and take it back.
+| std | mtd | contract |
+|---|---|---|
+| `b"ab".to_vec()`, `array.to_vec()` | `Vec::from(b"ab")`, `Vec::from(&array)`; moved: `Vec::from(array)` | list contract |
+| `slice.to_vec()` | `seq.to_vec()` for a `Seq`; a bare slice: `Vec::<T, ByHand>::from(slice)` | the `Seq`'s; nothing |
+| `s.into_bytes()` | `Vec::<u8, Text>::from(s)` (no copy) | `Text` |
+| `fs::read(path)` | `machines::mtd::fs::read(path)` | `Text` |
+| `r.read_to_end(&mut buf)` | `let buf = machines::mtd::io::read_to_end(r)?;` (a file, stdin, a socket, a pipe) | `Text` |
+| `[a, b].concat()` | `vec![a, b].concat()`, `Seq::from(&[a, b]).concat()` (the module's `Vec`s or `Seq`s) | outer and inner, as `flatten` |
+| `parts.join(", ")` | `parts.join(", ")` on the module's `Vec` of texts | (a `String`) |
+| `a.push(x)`, `a.append(&mut b)`, `a.extend_from_slice(&arr)` | `a.eat(x)`, `a.eat(b)`, `a.eat(&arr)`: a `Vec`, a `Seq` or an array that claims at least `G` | `G` |
+| `buf.extend_from_slice(s)` (a bare slice) | `buf.eat(s)`, on a `Vec<T, ByHand>` | nothing |
+| `a.extend(xs)` | `xs.fold(&mut a)` (a map, last value winning: `xs.fold(map.overwrites())`); there is no `Extend` | what `collect` needs |
+| `a.split_off(i)` | the same, with positions (list contract) or on a `Vec` by hand | `G` |
+
+A reader over a container (`&[u8]`, `Cursor`) is not read to a `Vec<u8, Text>`: its order is
+the container's. Read the container.
 
 ```rust
 # #![no_implicit_prelude]
 # use ::machines::mtd::prelude::*;
-use ::std::convert::Infallible;
-use ::machines::mtd::collections::Seq;
-use ::machines::mtd::execution::Counted;
-use ::machines::mtd::machines::MutatedBy;
+use ::machines::mtd::execution::{ByHand, Text};
 
-/// Newlines, counted a run at a time. Law: eating a run = eating its bytes in order, and a
-/// count ignores order, so runs may come in any order, each once.
-#[derive(Default)]
-struct Newlines(usize);
-impl<'a> MutatedBy<Seq<'a, u8>> for Newlines {
-    type Contract = Counted;
-    type Error = Infallible;
-    fn try_eat(&mut self, run: Seq<'a, u8>) -> Result<(), Infallible> {
-        self.0 += run.iter().filter(|b| **b == b'\n').count(); // or memchr over the run
-        Ok(())
-    }
-}
+let method: Vec<u8> = Vec::from(b"GET ");                // std: b"GET ".to_vec()
+let mut line = vec![method, Vec::from(b"/")].concat();   // std: [a, b].concat()
+line.eat(b"a");                                          // std: line.extend_from_slice(b"a")
+let path = line.split_off(4);
+assert_eq!((line.clone(), path.first()), (Vec::from(b"GET "), Some(&b'/')));
+line.eat(path);                                          // std: line.append(&mut path)
+assert_eq!(line, Vec::from(b"GET /a"));
+let body: Vec<u8, Text> = Vec::from(String::from("ok"));  // std: s.into_bytes()
+assert_eq!(body.len(), 2);
 
-let text: Vec<u8> = vec![b'a', b'\n', b'b', b'\n', b'\n'];
-assert_eq!(text.chunks(2).fold(Newlines::default()).0, 3);
+let mut scratch: Vec<u8, ByHand> = Vec::from(&b"ab"[..]); // std: slice.to_vec()
+scratch.eat(&b"c"[..]);                                  // a bare slice: by hand only
+assert!(scratch.contains(&b'c'));
 ```
 
-## Public API
+A `Vec<T, G>` is a state that takes at its end: an item, or a run whose contract gives what
+`G` claims. Laws: `a.eat(b)` is `a.into_iter().chain(b).collect()`, and one `G` stream after
+another is `G` again (`Meet.chained-idem`), so `a` still claims `G`; an item or an array is
+list-like, which gives every contract; `split_off` then `eat` gives back the start; `concat`
+is `flatten` then `collect`. In Haskell: `++` (`Vec<T, G>` is a monoid), `splitAt`, `concat`.
+
+## Your public API
 
 * **Take** `Seq<'_, T, G>` where you took `&[T]` (`G` the contract you need: `Seq<'_, T>` is
   the list contract), or `impl IntoIterator<Item = T, Contract = G>`. A bare `&[T]` claims
@@ -446,55 +594,109 @@ assert_eq!(fold_all(vec![1u32, 2], Sum(0)), Sum(3));
 assert_eq!(run(&take_first(), forever(5u32, |n| (n, n + 1), "from n alone")), Some(5));
 ```
 
-## Arrays, slices, bytes
+## Making converted code faster
 
-std hands back a std `Vec` in many places. A std `Vec` claims nothing, and every fold refuses
-it. Take the crate's `Vec` instead:
+Three changes make a converted module faster. Each one keeps a law, and each number here
+comes from a measured conversion.
 
-| std | mtd | contract |
-|---|---|---|
-| `b"ab".to_vec()`, `array.to_vec()` | `Vec::from(b"ab")`, `Vec::from(&array)`; moved: `Vec::from(array)` | list contract |
-| `slice.to_vec()` | `seq.to_vec()` for a `Seq`; a bare slice: `Vec::<T, ByHand>::from(slice)` | the `Seq`'s; nothing |
-| `s.into_bytes()` | `Vec::<u8, Text>::from(s)` (no copy) | `Text` |
-| `fs::read(path)` | `machines::mtd::fs::read(path)` | `Text` |
-| `r.read_to_end(&mut buf)` | `let buf = machines::mtd::io::read_to_end(r)?;` (a file, stdin, a socket, a pipe) | `Text` |
-| `[a, b].concat()` | `vec![a, b].concat()`, `Seq::from(&[a, b]).concat()` (mtd `Vec`s or `Seq`s) | outer and inner, as `flatten` |
-| `parts.join(", ")` | `parts.join(", ")` on a mtd `Vec` of texts | (a `String`) |
-| `a.push(x)`, `a.append(&mut b)`, `a.extend_from_slice(&arr)` | `a.eat(x)`, `a.eat(b)`, `a.eat(&arr)`: a `Vec`, a `Seq` or an array that claims at least `G` | `G` |
-| `buf.extend_from_slice(s)` (a bare slice) | `buf.eat(s)`, on a `Vec<T, ByHand>` | nothing |
-| `a.extend(xs)` | `xs.fold(&mut a)` (a map, last value winning: `xs.fold(map.overwrites())`); there is no `Extend` | what `collect` needs |
-| `a.split_off(i)` | the same, with positions (list contract) or on a `Vec` by hand | `G` |
-
-A reader over a container (`&[u8]`, `Cursor`) is not read to a `Vec<u8, Text>`: its order is
-the container's. Read the container.
+* **Take a run, not an item.** The item is your choice. A state may take a whole run where
+  taking the run equals taking its items in order: `feed (xs ++ ys) = feed ys . feed xs`
+  (`agda/Action.agda`: `feed-++`). Then the step may use a whole-slice routine: `memchr`,
+  `copy_from_slice`, a count. `Seq::chunks(n)` and `Vec::chunks(n)` give runs that keep the
+  contract; `split_inclusive(stop)` gives runs the items themselves cut, each up to and
+  including the next item in a class (a delimiter). A CSV reader that takes one byte at a
+  time loses its copy-a-run fast path: one conversion took 1.68x the original's time on
+  `read_record` (16 MiB, best of 31, release); taking `split_inclusive` runs (ordinary
+  bytes, then the byte the DFA tells apart) brought it to 1.28x. A run the state cannot
+  take whole it refuses untouched, and the caller feeds that run's items one at a time.
+* **Tabulate dispatch.** A `match` on (state, byte) is a function; `DfaMachine::tabulate`
+  memoises it into a table over finite types (`#[derive(Finite)]` on the state enum), the
+  byte classes derived: one class load and one cell load per byte. The earlier byte-only
+  table ran 2.5x faster than the `match` on a lexer. Resume at a state with `start_at`; at
+  a state, a DFA takes a `Seq` run whole, as its bytes in order (`feed-++`).
+* **Fold by value in hot code.** A fold into `&mut held` stopped vectorisation in one
+  conversion (1.3x to 1.7x slower). Fold into a state you own and take it back.
 
 ```rust
 # #![no_implicit_prelude]
 # use ::machines::mtd::prelude::*;
-use ::machines::mtd::execution::{ByHand, Text};
+use ::std::convert::Infallible;
+use ::machines::mtd::collections::Seq;
+use ::machines::mtd::execution::Counted;
+use ::machines::mtd::machines::MutatedBy;
 
-let method: Vec<u8> = Vec::from(b"GET ");                // std: b"GET ".to_vec()
-let mut line = vec![method, Vec::from(b"/")].concat();   // std: [a, b].concat()
-line.eat(b"a");                                          // std: line.extend_from_slice(b"a")
-let path = line.split_off(4);
-assert_eq!((line.clone(), path.first()), (Vec::from(b"GET "), Some(&b'/')));
-line.eat(path);                                          // std: line.append(&mut path)
-assert_eq!(line, Vec::from(b"GET /a"));
-let body: Vec<u8, Text> = Vec::from(String::from("ok"));  // std: s.into_bytes()
-assert_eq!(body.len(), 2);
+/// Newlines, counted a run at a time. Law: eating a run = eating its bytes in order, and a
+/// count ignores order, so runs may come in any order, each once.
+#[derive(Default)]
+struct Newlines(usize);
+impl<'a> MutatedBy<Seq<'a, u8>> for Newlines {
+    type Contract = Counted;
+    type Error = Infallible;
+    fn try_eat(&mut self, run: Seq<'a, u8>) -> Result<(), Infallible> {
+        self.0 += run.iter().filter(|b| **b == b'\n').count(); // or memchr over the run
+        Ok(())
+    }
+}
 
-let mut scratch: Vec<u8, ByHand> = Vec::from(&b"ab"[..]); // std: slice.to_vec()
-scratch.eat(&b"c"[..]);                                  // a bare slice: by hand only
-assert!(scratch.contains(&b'c'));
+let text: Vec<u8> = vec![b'a', b'\n', b'b', b'\n', b'\n'];
+assert_eq!(text.chunks(2).fold(Newlines::default()).0, 3);
 ```
 
-A `Vec<T, G>` is a state that eats at its end: an item, or a run whose contract gives what
-`G` claims. Laws: `a.eat(b)` is `a.into_iter().chain(b).collect()`, and one `G` stream after
-another is `G` again (`Meet.chained-idem`), so `a` still claims `G`; an item or an array is
-list-like, which gives every contract; `split_off` then `eat` gives back the start; `concat`
-is `flatten` then `collect`. In Haskell: `++` (`Vec<T, G>` is a monoid), `splitAt`, `concat`.
+## Prohibitions, and what to test
 
-## A need, read right
+* **Do not `declare` to silence the compiler.** `declare` is a claim about what
+  the stream means. A wrong claim compiles and gives a wrong answer.
+* **Do not give every stream the strongest contract.** Declare what the data means.
+* **Do not escape through std.** A `collect` into `std::vec::Vec`, and a loop over it,
+  check nothing; clippy refuses std's collections. Cross to std only at an API boundary, marked
+  `#[allow(clippy::disallowed_types, reason = "..")]`.
+* **Do not write recursion as a loop substitute.** It is a loop on the stack.
+* **`Sealed::unchecked`** is for a std `Iterator` impl that keeps an old API working.
+  Nothing else.
+
+Every call that takes a `lawful_reasoning` is a claim. `HAZARDS.md` lists the unchecked
+boundaries: test those, not the folds.
+
+Test these three, and stop when they pass.
+
+* Every `declare`, `unfold`, `forever` and `Sealed::unchecked` call: each one is a claim.
+* Each converted module's answers, against the answers before the conversion.
+* Each crossing to std, which no contract covers.
+
+## Reference: every contract value
+
+Each table here lists every value of one clause. The finiteness clause and the exit clause
+record how a stream is read.
+
+| finiteness value | the set: what it may do | given by | as a need |
+|---|---|---|---|
+| `AlwaysEnds` | {ends} | arrays, `vec!`, ranges, a text, `unfold_ending` | only a stream that ends |
+| `EndsOrStalls` | {ends, stalls} | `from_unseen`, `from_fn`, `unfold`, a channel, a file's lines, a directory | what reading to the end accepts (`Ends`) |
+| `NeverEnds` | {never} | `forever`, `0..`, `iter::repeat` (also through `from_std`), a listener's connections | only an endless stream: a server |
+| `NeverStalls` | {ends, never} | `cycle` of a stream that ends | |
+| `StallsOrEndless` | {stalls, never} | `filter` of an endless stream | |
+| `AnyEnding` | {ends, stalls, never} | a claim that knows nothing | asks nothing |
+| `Refused` | {} | nothing | met by no stream |
+
+*Ends*: `None` after finitely many items. *Stalls*: finitely many items, then a call never
+returns. *Never*: an item at every call, for ever. A need is met when every behaviour the
+stream may show is one it accepts. A source the crate cannot see (`from_unseen`, `unfold`'s
+step, another thread, the OS) counts what it does after its last item as a stall, so folds
+read it; what is known to go on for ever is refused.
+
+| exit value | given: a prefix is an answer / it is whole | as a need |
+|---|---|---|
+| `CanExitEarly` | yes / yes: `[2, 2]` is a valid answer of `[2, 2, 87]`, nothing downstream is poisoned | may stop early: reads `SoFar`, refuses `MustFinish` |
+| `MustFinish` | no / yes: only `[2, 2, 87]` itself is (a fold's provisional totals) | needs the whole: refuses `SoFar` (`count`, `sum`, `collect`) |
+| `SoFar` | yes / no: what has arrived so far, a part an arrival chose (`until_err`, `take_while`, `take` on a `HashSet`) | |
+| `AnyExit` | no / no (a fold's yields over `SoFar`) | asks nothing |
+| `EveryPrefix` | | may stop early and needs the whole |
+
+A `HashSet` gives each member once, in any order: that is the **bag** row, not the set
+row. Each item is distinct, so a sum of a set is fine. The set row is for streams where a
+repeat is noise, like an at-least-once feed of IDs.
+
+### Reading a need
 
 In a `Needs<..>`, each clause names the **weakest** stream accepted:
 
@@ -528,18 +730,41 @@ So `Needs<Idempotent, AnyOrder, AnyEnding, AnyExit>` (`Any`) needs nothing.
 | `Ends` | needs that it not go on for ever, and the whole (`EndsOrStalls`, `MustFinish`) |
 | `MayStop<U, C>` | needs `U` and `C`, and may stop early (`first`, `find`, `nth`) |
 
+### What a fold reads
+
 **`fold_wrapped`** reads until the input ends or the machine stops. The item the machine
 stops on is consumed. A fold is the machine, then a reader of its yields to the end, which
 needs `Ends`; pulled back through the machine's `YieldContract`, that is what the input must
 also meet. A summary never stops, so its input must not go on for ever. `take_first()` and
 `Take` stop after `n` (`Takes`), so their yields end, and they read a stream that never ends.
-A server needs `NeverEnds` and stops (`Break`) on a shutdown item: its `YieldContract` says
-it may stop (`After<Folds, Stops>`), so a fold reads it. Beside a summary (`Pair`), a
+A server needs `NeverEnds` and stops (`Break`) on a shutdown item: its `YieldContract`
+declares that it may stop (`After<Folds, Stops>`), so a fold reads it. Beside a summary (`Pair`), a
 server's fold is refused: the pair yields while either part does, and the summary never
 stops. Beside `take_first()` it is read. `AlwaysEnds` refuses a stream that may stall (a
 socket's lines).
 
-### The algebra, after the rest works
+## Why it works: the algebra
+
+A contract is a quotient of sequences: two streams are the same when the consumer cannot tell
+them apart. The four rows of the table in "The contracts you write" are four free algebras:
+
+* list contract: the free monoid (Haskell's `[a]`);
+* bag: the free commutative monoid;
+* set: the free commutative idempotent monoid (a semilattice);
+* `Idempotent` in order (`Stutters`): sequences with each run of one item squashed to one.
+
+A state is a monoid action: folding two streams in turn equals folding their chain
+(`agda/Action.agda`: `feed-++`). A fold is the unique homomorphism out of the free algebra.
+So a state may read a stream exactly when its step respects that stream's equations: `Sum`
+commutes, so it accepts a bag; `Max` commutes and is idempotent, so it accepts a set. The
+checker compares those equations, nothing else. Proved in `agda/Square.agda`
+(`list-corner`, `bag-corner`, `set-corner`, `stutter-exact`; `not-a-band` proves the last
+is not a band).
+
+`Satisfies` is the refinement order on contracts: a stronger stream may stand in where a
+weaker one is needed.
+
+### The lattices
 
 * Finiteness is the powerset lattice of three atoms {ends, stalls, never}, ordered by
   inclusion: a given set is what a stream may do, a need the set it accepts, `Satisfies` is
@@ -552,80 +777,6 @@ socket's lines).
   a Galois connection: `Provides<G> ⊨ N` exactly when `G ⊨ Requires<N>`. `then` composes
   them, and a fold is a machine, then a reader to the end: its input meets the machine's
   need and `Ends` pulled back through its `YieldContract`.
-
-## When the compiler says no
-
-| error | meaning | fix |
-|---|---|---|
-| `this stream has no order that is the same on every run, and this consumer needs one` | you asked an order question of an unordered stream | ask an order-free question (`max`, `Sum`), collect into a set, or `sorted()` first |
-| `` `X` is not a state that eats `Y` `` | `fold` takes a state, not `(init, closure)` | `xs.fold(Sum(0))`; for your own answer, implement `InfalliblyMutatedBy<Y>` |
-| `this method takes 1 argument but 0 arguments were supplied` on `next()` | `next` is sealed | `first()`, `nth(0)`, or a fold |
-| `` `Vec<T>` is not an iterator `` on a `for` loop | mtd containers have no `for` | a fold, a `map`, or a `collect` |
-| `no order` on a slice (`&[T]`) | a bare slice claims nothing | take a `Seq` (`vec.as_seq()`, `Seq::from(&array)`), or `Seq::declare` with its reasoning |
-| E0271 on `Contract` | a returned `impl Iterator` hides its contract, or a generic bound is too weak | name the contract: `Contract = Plain` |
-| `multiple impls ... OrderMetBy<_>` | an empty `vec![]` with no type | write the type |
-| `` `X` cannot be read from its far end `` on `rev` | an adapter reads its input from the front, so its output has no far end until it is stored | `let v: Vec<_> = xs.collect();`, then `v.into_iter().rev()`; with no order, `xs.sorted().rev()` |
-| `this stream is a part of a stream with no order (SoFar), and this consumer needs the whole` | `until_err`, `take_while` or `take` on a `HashSet` or another stream with no order: which items come before the stop depends on the arrival | read it with `any` or `all`, or `.sorted()` first, or keep every error (`errors_into`) |
-| `only the whole of this stream is an answer, and this consumer reads part of it` | a fold's yields (provisional totals) read in part (`take`, `first`, `any`) | read the fold whole (`fold_wrapped`), or after every item: `.through(scan::Running(fold))` |
-| `this stream may give items for ever, and this consumer reads to the end` | a fold or `collect` over `forever`, `0..`, or what `filter` or `cycle` leaves of one | `take(n)` first, or a reader that stops (`first`, `find`, `any`); if a source does end, say so (`unfold_ending`) |
-| `this stream may end, and this consumer needs one that never ends` | a server fed a stream that ends | feed it `forever`, a `RangeFrom` or a listener's connections |
-| `no stream meets this consumer's finiteness clause (Refused)` | something that may stop feeds a server | give the server the stream itself, and stop inside it |
-| `` `X: Clone` is not satisfied `` on `cycle` | `cycle` reads the stream again, and this one cannot be read again | collect it into a `Vec`, and cycle that |
-
-```rust,compile_fail
-# #![no_implicit_prelude]
-# use ::machines::mtd::prelude::*;
-use ::machines::mtd::collections::HashSet;
-let ids = HashSet::from([1u32, 2, 3]);
-let _ = ids.into_iter().last(); // no order: there is no last member of a set
-```
-
-## Do not
-
-* **Do not `declare` to silence the compiler.** `declare` is a claim about what
-  the stream means. A wrong claim compiles and gives a wrong answer.
-* **Do not give every stream the strongest contract.** Say what the data means.
-* **Do not escape through std.** Collecting into `std::vec::Vec` and looping over it checks
-  nothing; clippy refuses std's collections. Cross to std only at an API boundary, marked
-  `#[allow(clippy::disallowed_types, reason = "..")]`.
-* **Do not write recursion as a loop substitute.** It is a loop on the stack.
-* **`Sealed::unchecked`** is for a std `Iterator` impl that keeps an old API working.
-  Nothing else.
-
-Every call that takes a `lawful_reasoning` is a claim. `HAZARDS.md` lists the seams: test
-those, not the folds.
-
-## Lints
-
-Copy `clippy.toml` into your crate, or point `CLIPPY_CONF_DIR` at it. Then:
-
-```text
-cargo clippy --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_types -D clippy::disallowed_macros
-cargo run --manifest-path path/to/machines/machines-lint/Cargo.toml -- path/to/crate
-```
-
-A loop that must stay says why, on its line or the line above:
-`// allow(loop): <reason>`.
-
-## Why it works
-
-A contract is a quotient of sequences: two streams are the same when the consumer cannot tell
-them apart. The four rows of the first table are four free algebras:
-
-* list contract: the free monoid (Haskell's `[a]`);
-* bag: the free commutative monoid;
-* set: the free commutative idempotent monoid (a semilattice);
-* `Idempotent` in order (`Stutters`): sequences with each run of one item squashed to one.
-
-A state is a monoid action: it eats items. A fold is the unique homomorphism out of the
-free algebra. So a state may consume a stream exactly when its step respects that
-stream's equations: `Sum` commutes, so it accepts a bag; `Max` commutes and is idempotent,
-so it accepts a set. The checker compares those equations, nothing else. Proved in
-`agda/Square.agda` (`list-corner`, `bag-corner`, `set-corner`, `stutter-exact`;
-`not-a-band` says the last is not a band).
-
-`Satisfies` is the refinement order on contracts: a stronger stream may stand in where a
-weaker one is needed.
 
 ### For Haskellers
 
@@ -646,5 +797,5 @@ weaker one is needed.
 | `#[derive(Recursive)]`, `FoldAlg` | `makeBaseFunctor`, `cata` (recursion-schemes) |
 | `Holes::map_ref_until_with` | `traverse` in `Either b` with `mapAccumL`'s state |
 | `MapOnce`, `MapFn` | `fmap`, graded by how often it calls `f` |
-| `Comonoid::dup` | `\x -> (x, x)`: not free in Rust, whose values are affine |
+| `Comonoid::dup` | `\x -> (x, x)`: not free in Rust, which is affine (a value may be dropped, and it may not be copied for free) |
 | `DfaMachine` | `foldl' step start`, with `step` memoised as a table (`Data.Machine.Mealy`, finite) |

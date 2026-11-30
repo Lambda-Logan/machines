@@ -1,8 +1,20 @@
-//! A whole program in this style: a protocol, a world (real and mock), and the app (two
-//! machines, a wiring).
+//! A whole program in this style: a protocol, a world (real and mock), and the app, which is
+//! two machines and a wiring.
 //!
-//! Orders come in; the app prices each line (one request per line, all in flight at once),
-//! totals them, and keeps an audit trail of what it was told, in the order it asked.
+//! An order arrives, and the app prices each line with one request per line. Every request is
+//! in flight at once. The app totals the prices, and it keeps an audit trail of each answer,
+//! in the order it asked.
+//!
+//! The two machines declare different contracts, and the algebra names each one. A total does
+//! not read the order of its lines, so `Total` declares `Counted`: its items form the free
+//! commutative monoid, which is the bag (`Square.bag-corner`). The audit trail is a list, so
+//! `Audit` declares `Strict`: its items form the free monoid, which is the list
+//! (`Square.list-corner`). A state may claim a contract exactly when its step keeps that
+//! contract's equations (`Square.exact`), and the wiring takes the strictest requirement of
+//! its ports.
+//!
+//! Prerequisites: `experimental_fetch.rs`, and the `nonblocking::experimental` module
+//! documentation.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.

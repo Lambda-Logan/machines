@@ -1,29 +1,55 @@
-//! `#[derive(Recursive)]`, borrowed edition.
+//! The derive macros of the `machines` crate: `Recursive`, `recursive_family`, `Wysiwyg`
+//! and `Finite`.
 //!
-//! * The generated `fold` takes `&self`: the tree survives, payloads reach
-//!   the algebra as `&'a P` — **no `Clone`, no `Comonoid`, no bounds**.
-//!   Duplication is the algebra's decision at the leaf, paid only if it
-//!   keeps a payload.
-//! * A hole is ANY single-argument wrapper chain terminating in `Self`,
-//!   resolved through `machines::cata::Holes` — a custom owning
-//!   pointer with a `Holes` impl works as a plain field, no attribute.
-//!   The `{Box, Vec, Option, Thunk}` list gates the CONSUMING face
-//!   only: other wrappers (`Rc`, `Arc`, custom pointers) fold
-//!   borrowed-face-only; consuming machinery for them is absent until
-//!   the `#[recursive(movable)]` escape hatch exists — the SYMPTOM of
-//!   that gate is
-//!   `E0599: no method named \`into_fold\` found`: the consuming driver
-//!   was not generated, which is the gate working, not a bug.
-//!   `#[recursive(hole)]` covers
-//!   OPAQUE field types with no syntactic `Self` (handles, newtyped
-//!   ids); a shared-arena HANDLE additionally does not fit `Holes` at
-//!   all — see that trait's owning-vs-denoting note; hand-write
-//!   `Recursive` (`examples/arena.rs` is the worked witness).
-//!   If a wrapper lacks the needed impl, the error names the trait.
-//! * The wrapper-chain classifier is itself a fold over `syn::Type` using
-//!   [`machines::cata::Recursor`] (the Mendler face on a foreign AST —
-//!   the crate folds its own dogfood; `machines` is a real dependency
-//!   of this proc-macro, so the link resolves).
+//! * `#[derive(Recursive)]` on one enum gives that enum a pattern functor and a fold
+//!   driver, so a fold over the tree needs no recursion written by hand.
+//! * `#[recursive_family]` on a module of exactly two enums gives the same for two sorts
+//!   that name each other.
+//! * `#[derive(Wysiwyg)]` marks a type whose value shows nothing but its fields.
+//! * `#[derive(Finite)]` numbers the variants of a fieldless enum.
+//!
+//! ## `#[derive(Recursive)]`, borrowed edition
+//!
+//! The generated `fold` takes `&self`, so the tree survives the fold. Payloads reach the
+//! algebra as `&'a P`. The derive adds no `Clone` bound, no `Comonoid` bound and no bound
+//! at all. Plainly, the fold copies no payload on the reader's behalf. Algebraically, Rust
+//! is affine: a value may be dropped, and it may not be copied for free. So duplication is
+//! the algebra's decision at the leaf, and it costs only when the algebra keeps a payload.
+//!
+//! A hole is any single-argument wrapper chain that ends in `Self`.
+//! [`machines::cata::Holes`] resolves the chain. A custom owning pointer with a `Holes` impl
+//! works as a plain field, and it needs no attribute. If a wrapper lacks an impl the
+//! generated code needs, the compiler names the missing trait.
+//!
+//! Four attributes change how the classifier reads a field:
+//!
+//! * `#[recursive(hole)]` marks an opaque field type with no syntactic `Self`, such as a
+//!   handle or a newtyped id.
+//! * `#[recursive(hole = "Vec<Box<Expr>>")]` names the de-aliased type of such a field.
+//! * `#[recursive(payload)]` marks a field as a payload, and it silences the positivity
+//!   warning.
+//! * `#[recursive(scope)]` marks a hole that the driver brackets with a scope guard.
+//!
+//! A shared-arena handle does not fit `Holes` at all. Read the owning-against-denoting note
+//! on that trait, and write `Recursive` by hand. `examples/arena.rs` is the worked witness.
+//!
+//! The wrapper-chain classifier is itself a fold over `syn::Type`. Plainly, this crate folds
+//! the trees it teaches a reader to fold. Algebraically, the classifier is a catamorphism
+//! over `syn::Type` through the Mendler face, [`machines::cata::Recursor`]. A catamorphism
+//! is one fold over a whole tree: each node's value comes from its children's values. The
+//! `machines` crate is a real dependency of this proc-macro, so the link resolves.
+//!
+//! ## Limits
+//!
+//! The consuming face needs every hole container to be a `Box`, a `Vec`, an `Option` or a
+//! `Thunk`. A tree held through any other wrapper (`Rc`, `Arc`, a pointer of the reader's
+//! own) folds on the borrowed face alone. No `#[recursive(movable)]` escape hatch exists
+//! yet, so the derive emits no consuming machinery for such a wrapper. The symptom of the
+//! gate is `E0599`: the compiler reports that the type has no method named `into_fold`. The
+//! derive left the consuming driver out. The gate works, and this is not a defect.
+//!
+//! The consuming face also needs a tree type that does not implement `Drop`. The limits of
+//! `#[recursive_family]` are on that macro's own page.
 
 // A proc-macro reads syn's trees with std's iterators and holds them in std's collections
 // (syn's `Punctuated`, `Vec`s of fields), at compile time; the code it generates is linted
@@ -37,9 +63,10 @@ use machines::cata::{run, Recursor};
 
 /// The path every expansion names the library by.
 ///
-/// This was read from the crate's `Cargo.toml`, because a crate could depend on the
-/// separate `ztd` crate instead of the library, and the expansion had to name whichever
-/// one was present. `ztd` is now the library's own `mtd` module, so there is one answer.
+/// One path serves: `::machines`. An earlier version of this crate read the path from the
+/// user's `Cargo.toml`. A crate then had two libraries to choose between: this one, and the
+/// separate `ztd` crate. The expansion had to name whichever of the two the user depended
+/// on. The `ztd` crate is now this library's own `mtd` module, so the choice is gone.
 #[allow(non_upper_case_globals)]
 const AC: Krate = Krate;
 struct Krate;
@@ -50,7 +77,7 @@ impl quote::ToTokens for Krate {
 }
 
 enum Shape {
-    /// wrapper chain, outermost first: (container type, element type)
+    /// A wrapper chain, outermost first. Each pair is a container type and an element type.
     Chain(Vec<(Type, Type)>),
     Bare, // literal Self: illegal in an enum field, reported
     Payload,
@@ -108,7 +135,7 @@ fn mentions(ts: &proc_macro2::TokenStream, me: &syn::Ident) -> bool {
     })
 }
 
-/// hole layer type: nested `<W as Holes<E>>::Mapped<..>` projections
+/// The layer type of a hole: nested `<W as Holes<E>>::Mapped<..>` projections.
 fn mapped_ty(chain: &[(Type, Type)]) -> proc_macro2::TokenStream {
     match chain {
         [] => quote!(T),
@@ -119,7 +146,8 @@ fn mapped_ty(chain: &[(Type, Type)]) -> proc_macro2::TokenStream {
     }
 }
 
-/// fold code: nested try_map_ref, innermost recursing + absorption check
+/// The code of a borrowed fold: nested `try_map_ref` calls. The innermost call recurses,
+/// and it checks for absorption.
 fn map_expr(chain: &[(Type, Type)], recv: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
     match chain {
         [] => quote! {
@@ -141,7 +169,8 @@ fn map_expr(chain: &[(Type, Type)], recv: proc_macro2::TokenStream) -> proc_macr
     }
 }
 
-/// unzip code: nested unzip_with, innermost splitter = identity on the pair
+/// The code of an unzip: nested `unzip_with` calls. The innermost splitter is the identity
+/// on the pair.
 fn unzip_expr(chain: &[(Type, Type)], recv: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
     match chain {
         [] => quote!(#recv),
@@ -152,7 +181,7 @@ fn unzip_expr(chain: &[(Type, Type)], recv: proc_macro2::TokenStream) -> proc_ma
     }
 }
 
-/// consuming fold code with absorption: nested try_map_move
+/// The code of a consuming fold with absorption: nested `try_map_move` calls.
 fn try_move_expr(
     chain: &[(Type, Type)],
     recv: proc_macro2::TokenStream,
@@ -177,8 +206,8 @@ fn try_move_expr(
     }
 }
 
-/// embed code: rebuild the original field type from Mapped<Self>,
-/// wrapping at collapsing levels, mapping through Vec/Option shapes
+/// The code of an embed: it rebuilds the original field type from `Mapped<Self>`. It wraps
+/// at each collapsing level, and it maps through a `Vec` shape and an `Option` shape.
 fn wrap_expr(chain: &[(Type, Type)], recv: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
     match chain {
         [] => recv,
@@ -209,7 +238,8 @@ fn wrap_expr(chain: &[(Type, Type)], recv: proc_macro2::TokenStream) -> proc_mac
     }
 }
 
-/// scoped fold code: nested try_map_ref, recursion reborrows &mut env
+/// The code of a scoped fold: nested `try_map_ref` calls. The recursion reborrows
+/// `&mut env`.
 fn try_map_scoped(
     chain: &[(Type, Type)],
     recv: proc_macro2::TokenStream,
@@ -236,6 +266,23 @@ fn try_map_scoped(
     }
 }
 
+/// Derive `machines::cata::Recursive` for one recursive enum: a fold over the tree, with no
+/// recursion written by hand.
+///
+/// The derive emits a pattern functor for the enum, and one fold driver per face. `fold`
+/// borrows the tree. `fold_in` borrows it and carries a scoped environment. `into_fold`
+/// consumes it. The crate's own page states which face a given tree gets, which attributes
+/// mark a field, and what the consuming face needs.
+///
+/// # Examples
+/// `machines::cata` holds the worked examples. `examples/arena.rs` writes the trait by hand,
+/// for a tree whose holes are arena handles.
+///
+/// # Limits
+/// A recursive field sits behind a pointer or a container that implements
+/// `machines::cata::Holes`. The derive rejects a field whose type is the enum itself.
+///
+/// The derive rejects a lifetime parameter on the enum.
 #[proc_macro_derive(Recursive, attributes(recursive))]
 pub fn derive_recursive(input: TokenStream) -> TokenStream {
     let ast = parse_macro_input!(input as DeriveInput);
@@ -856,13 +903,13 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
 
     let borrowed_fold = if any_scoped {
         quote! {
-            /// Fold in a SCOPED environment (generated): `env` is `&mut`,
-            /// and each `#[recursive(scope)]` hole is bracketed by a
-            /// `ScopeGuard` — restoration runs on normal exit, absorption
-            /// `Break`, and panic alike (the Drop-guard shape mandated by
-            /// `naive-leaks`/`balG`/`agree` in AbsorbEnv.agda). Field
-            /// order is scoping order: order is contract. Algebras still
-            /// read `&Env`; only the driver moves it.
+            /// Fold in a scoped environment (generated). Here `env` is `&mut`, and the
+            /// driver brackets each `#[recursive(scope)]` hole with a `ScopeGuard`.
+            /// Plainly, the guard restores the environment on a normal exit, on an
+            /// absorption `Break` and on a panic alike. Algebraically, that `Drop` guard
+            /// is the shape `naive-leaks`, `balG` and `agree` mandate in
+            /// `agda/AbsorbEnv.agda`. Field order is scoping order, so the order is
+            /// contract. An algebra still reads `&Env`, and only the driver moves it.
             #vis fn fold_in<Env, Alg>(&self, env: &mut Env, alg: &Alg) -> Alg::Out
             where
                 Env: #AC::cata::ScopedEnv + ?Sized,
@@ -888,9 +935,10 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
         }
     } else if borrowable {
         quote! {
-            /// Fold with a bottom-up algebra, borrowing the tree (generated).
-            /// No bounds: payloads are lent to the algebra, never cloned.
-            /// (Not generated for Thunk-holed IRs — codata is consuming-only.)
+            /// Fold with a bottom-up algebra, borrowing the tree (generated). The derive
+            /// adds no bounds: it lends each payload to the algebra, and clones none of
+            /// them. The derive leaves this driver out for a tree whose holes are
+            /// `Thunk`s, because codata has a consuming face alone.
             #vis fn fold<Env: ?Sized, Alg>(&self, env: &Env, alg: &Alg) -> Alg::Out
             where
                 Alg: #AC::cata::FoldAlg<#name #ty_g, Env> + ?Sized,
@@ -919,8 +967,8 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
 
     let consuming = if movable {
         quote! {
-            /// Owned pattern functor (generated): payloads by value, for
-            /// consuming folds — the transformation family.
+            /// The owned pattern functor (generated). It carries payloads by value, for a
+            /// consuming fold. This is the transformation family.
             #vis enum #owned<#(#epb,)* T> #where_c { #(#owned_variants),* }
 
             impl #impl_g #AC::cata::RecursiveOwned for #name #ty_g #owned_where {
@@ -941,16 +989,20 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
             }
 
             impl #impl_g #name #ty_g #owned_where {
-                /// Fold CONSUMING the tree (generated): payloads moved into
-                /// owned layers — zero clones. Rewrites (`Out = Self`) reuse
-                /// payloads directly. Thunks are forced by value: single-
-                /// forcing is STATIC on this path. Generated only when every
-                /// hole container is movable (`Box`/`Vec`/`Option`/`Thunk`);
-                /// shared or memoized structure cannot be consumed.
-                /// LIMIT: the tree type must not implement `Drop` —
-                /// consuming folds destructure, which `Drop` types forbid
-                /// (E0509 pointing at the derive; move instrumentation
-                /// into a payload token instead, see examples/hylo.rs).
+                /// Fold the tree, consuming it (generated). The driver moves each payload
+                /// into an owned layer, and it clones nothing. A rewrite (`Out = Self`)
+                /// reuses a payload as it stands. The driver forces a `Thunk` by value,
+                /// so a single forcing is static on this path.
+                ///
+                /// # Limits
+                /// The derive emits this driver only when every hole container is
+                /// movable: a `Box`, a `Vec`, an `Option` or a `Thunk`. A shared or
+                /// memoised structure cannot be consumed.
+                ///
+                /// The tree type must not implement `Drop`. A consuming fold
+                /// destructures the tree, and a `Drop` type forbids that. The compiler
+                /// reports `E0509` at the derive. Move the instrumentation into a payload
+                /// token instead, as `examples/hylo.rs` does.
                 #vis fn into_fold<Env: ?Sized, Alg>(self, env: &Env, alg: &Alg) -> Alg::Out
                 where
                     Alg: #AC::cata::IntoFoldAlg<#name #ty_g, Env> + ?Sized,
@@ -981,8 +1033,8 @@ pub fn derive_recursive(input: TokenStream) -> TokenStream {
     quote! {
         #consuming
 
-        /// Pattern functor for the derived type (generated). Payloads are
-        /// borrowed from the tree; recursive positions carry results.
+        /// The pattern functor of the derived type (generated). It borrows each payload
+        /// from the tree, and its recursive positions carry the children's answers.
         #vis enum #layer #layer_decl_toks #layer_where { #(#layer_variants),* }
 
         #positivity
@@ -1120,8 +1172,9 @@ fn map_expr2(
     }
 }
 
-/// Whether any field of the family is `#[recursive(scope)]` or `#[recursive(scope_prev)]`:
-/// then the environment is `&mut`, and a closure over the holes is handed it as its state.
+/// Whether any field of the family carries `#[recursive(scope)]` or
+/// `#[recursive(scope_prev)]`. The environment is then `&mut`, and the driver hands it to a
+/// closure over the holes as that closure's state.
 fn family_is_scoped(enums: &[&mut syn::ItemEnum]) -> bool {
     enums
         .iter()
@@ -1146,19 +1199,29 @@ fn family_is_scoped(enums: &[&mut syn::ItemEnum]) -> bool {
 /// }
 /// ```
 ///
-/// Generates: two-hole layers `{E}Layer<'a, S1, S2>` per sort, a
-/// family-specific algebra trait `{E1}{E2}Fold<Env>` (Out1/Out2,
-/// reduce per sort), and mutual drivers. If any field carries
-/// `#[recursive(scope)]`, the drivers are `fold_in2` over a
-/// `ScopedEnv`(machines::cata::ScopedEnv) with Drop-guard
-/// bracketing (balanced on normal exit and panic — the AbsorbEnv
-/// discipline); otherwise plain `fold2` over `&Env`.
+/// The macro generates four things. The first is one two-hole layer per sort,
+/// `{E}Layer<'a, S1, S2>`. The second is an algebra trait for this family alone,
+/// `{E1}{E2}Fold<Env>`, which carries `Out1`, `Out2` and one reduce per sort. The third is
+/// a pair of mutual drivers. The fourth is the absorbing face: a bubble enum
+/// `{E1}{E2}Brk`, an absorb trait `{E1}{E2}Absorb<Env>`, and one entry per sort.
 ///
-/// v1 limits: exactly two sorts; tuple/unit variants;
-/// borrowed drivers only (owned mutual is absent); no absorption (the
-/// Out1/Out2 bubble type is undesigned — an error shape has to pick
-/// it); frame CONTENT from sibling folds is an open design — `enter` is
-/// content-free.
+/// The drivers come in two shapes. Say that some field carries `#[recursive(scope)]` or
+/// `#[recursive(scope_prev)]`. The drivers are then `fold_in2` and `try_fold_in2` over a
+/// [`machines::cata::ScopedEnv`], and the macro brackets each marked hole with a `Drop`
+/// guard. Plainly, the guard restores the environment on a normal exit, on a bubble and on
+/// a panic alike. Algebraically, that is the `AbsorbEnv.agda` discipline, under the names
+/// `naive-leaks`, `balG` and `agree`. Otherwise the drivers are `fold2` and `try_fold2`
+/// over `&Env`.
+///
+/// # Limits
+/// A family holds exactly two sorts. The macro rejects a module with any other number of
+/// enums.
+///
+/// A variant is a tuple variant or a unit variant. The macro rejects a variant with named
+/// fields.
+///
+/// The drivers borrow the tree. No consuming mutual driver exists, so a two-sort family has
+/// no counterpart to `into_fold`.
 #[proc_macro_attribute]
 pub fn recursive_family(
     _attr: proc_macro::TokenStream,
@@ -1514,9 +1577,9 @@ pub fn recursive_family(
         |layer: &syn::Ident, variants: &Vec<proc_macro2::TokenStream>, hp: bool, u: [bool; 2]| {
             let generics = params(hp, u, quote!(S1), quote!(S2));
             quote! {
-                /// Two-hole pattern functor (generated): hole params carry
-                /// the sorts' results (pruned to the sorts this layer
-                /// actually contains); payloads are borrowed from the tree.
+                /// The two-hole pattern functor (generated). Its hole parameters carry
+                /// the two sorts' answers, pruned to the sorts this layer holds. It
+                /// borrows each payload from the tree.
                 #vis enum #layer #generics { #(#variants),* }
             }
         };
@@ -1577,9 +1640,9 @@ pub fn recursive_family(
         #layer1
         #layer2
 
-        /// Two-sorted bottom-up algebra for this family (generated —
-        /// family-specific by design: multirec-style generic machinery
-        /// traded for monomorphic clarity).
+        /// The two-sorted bottom-up algebra of this family (generated). The macro writes
+        /// one such trait per family by design: it trades multirec-style generic
+        /// machinery for monomorphic clarity.
         #vis trait #alg_trait<Env: ?Sized> {
             /// Result at the first sort.
             type Out1;
@@ -1627,33 +1690,36 @@ pub fn recursive_family(
             }
         }
 
-        /// The cross-sort bubble (generated): a short-circuit carries ONE
-        /// value; this either is its type until the entry sort promotes it.
+        /// The cross-sort bubble (generated). A short-circuit carries one value, and this
+        /// sum is that value's type until the entry sort promotes it.
         #vis enum #brk<A, B> {
-            /// absorbed at the first sort
+            /// Absorbed at the first sort.
             S1(A),
-            /// absorbed at the second sort
+            /// Absorbed at the second sort.
             S2(B),
         }
 
-        /// Opt-in absorption for this family (generated). Predicates
-        /// default to `false`; the promotes are REQUIRED — no defaulted
-        /// panic traps.
+        /// Absorption for this family, opted into (generated). Each predicate defaults to
+        /// `false`. Each promote is required, so the macro leaves no defaulted panic
+        /// trap.
         ///
-        /// # Law (bubble-form annihilation — `TwoAbsorb.agda`, T-X)
-        /// At every hole, the reduce applied to a bubble's reading at
-        /// that sort must equal the bubble's reading at the node's sort.
-        /// Same-sort bubbles: ordinary annihilation. CROSS-SORT bubbles:
-        /// additionally requires promotes to act as SECTIONS on absorbed
-        /// values (`reduce(promote(x)) ≡ x`-shaped). Satisfied vacuously
-        /// by single-sort-absorbing algebras (a resolver whose errors
-        /// live in one sort), and by shared-error `Result` carriers via
-        /// `Err`-passthrough; a LOSSY promote with double-crossing
-        /// bubbles violates it — the proof, not the docs, found this
-        /// obligation. Under scoped drivers the annihilation must also
-        /// be ENV-UNIFORM — a bubble transits scopes on the way out, so
-        /// its license cannot depend on the environment
-        /// (`ScopedAbsorb.agda`, T2X; `Err`-passthrough is depth-blind).
+        /// # Laws
+        /// The law is bubble-form annihilation (`TwoAbsorb.agda`, T-X). At every hole, the
+        /// reduce applied to a bubble's reading at that sort equals the bubble's reading
+        /// at the node's sort. For a same-sort bubble this is ordinary annihilation. For a
+        /// cross-sort bubble it requires one thing more: each promote acts as a section on
+        /// an absorbed value, in the shape `reduce(promote(x)) ≡ x`.
+        ///
+        /// Two kinds of algebra satisfy the law vacuously. The first absorbs at one sort
+        /// alone, as a resolver whose errors live in one sort does. The second carries a
+        /// shared error in a `Result`, and passes `Err` through. A lossy promote with a
+        /// double-crossing bubble violates the law. The proof found that obligation, and
+        /// the documents did not.
+        ///
+        /// Under a scoped driver the annihilation is uniform in the environment as well
+        /// (`ScopedAbsorb.agda`, T2X). Plainly, a bubble crosses scopes on its way out, so
+        /// what licenses it cannot depend on the environment. An `Err`-passthrough is
+        /// blind to depth, so it meets this too.
         #vis trait #absorb_trait<Env: ?Sized>: #alg_trait<Env> {
             /// Is this first-sort value absorbing?
             fn absorbing1(&self, _out: &Self::Out1) -> bool {
@@ -1685,10 +1751,10 @@ pub fn recursive_family(
         }
 
         impl #n1 {
-            /// Absorbing mutual fold (generated): short-circuits on
-            /// absorbing values of EITHER sort; a cross-sort bubble is
-            /// promoted at this entry. Guards keep the env balanced on
-            /// the bubble path (the AbsorbEnv discipline).
+            /// The absorbing mutual fold (generated). It short-circuits on an absorbing
+            /// value of either sort, and it promotes a cross-sort bubble at this entry.
+            /// The guards keep the environment balanced on the bubble path, as the
+            /// `AbsorbEnv.agda` discipline requires.
             #vis fn #try_driver_name<Env: #env_bound, A: #absorb_trait<Env> + ?Sized>(
                 &self,
                 env: #env_param,
@@ -1702,7 +1768,7 @@ pub fn recursive_family(
             }
         }
         impl #n2 {
-            /// Absorbing mutual fold (generated), second-sort entry.
+            /// The absorbing mutual fold (generated), at the second sort's entry.
             #vis fn #try_driver_name<Env: #env_bound, A: #absorb_trait<Env> + ?Sized>(
                 &self,
                 env: #env_param,
@@ -1722,26 +1788,28 @@ pub fn recursive_family(
 
 // ============================ derive(Wysiwyg) ============================
 
-/// Derive `machines::base::Wysiwyg` structurally: emit the marker impl
-/// **plus a compile-time per-field check** that every field type is itself
-/// `Wysiwyg` — the same induction the hand-written structural impls in
-/// `machines::base` perform, mechanized per type. A value shows nothing
-/// but its fields, so if nothing seen through a shared reference to any
-/// field can change, nothing seen through one to the whole can.
+/// Derive `machines::base::Wysiwyg` structurally. The derive emits the marker impl, and it
+/// emits a per-field check that the compiler runs. The check says that every field type is
+/// itself `Wysiwyg`.
 ///
-/// The check is deliberately NOT a `where` clause on the impl: a bound
-/// like `where Cell<u8>: Wysiwyg` is an *assumption*, so an impl guarded
-/// by it would silently never apply. Instead every field type is asserted
-/// against `Wysiwyg` in a hidden const block, so a disqualifying field
-/// (say `Rc<RefCell<u8>>`) is a **loud E0277 at the derive site**, naming
-/// the field type and the missing marker.
+/// Plainly, a value shows nothing but its fields. So if nothing seen through a shared
+/// reference to any field can change, nothing seen through a shared reference to the whole
+/// can change either. Algebraically, this is the induction that the structural impls in
+/// `machines::base` carry out by hand, mechanised one type at a time.
 ///
-/// Generic parameters receive a `Wysiwyg` bound (the same heuristic as
-/// `derive(Clone)`, with the same known over-constraint on
-/// `PhantomData`-only uses; write the impl by hand if that bites).
+/// The check is not a `where` clause on the impl, and that is deliberate. A bound such as
+/// `where Cell<u8>: Wysiwyg` is an assumption, so an impl that such a bound guards applies
+/// to nothing, in silence. The derive asserts each field type against `Wysiwyg` in a hidden
+/// const block instead. A disqualifying field, such as `Rc<RefCell<u8>>`, is then a loud
+/// `E0277` at the derive site. The error names the field type and the missing marker.
 ///
-/// Unions are refused: which field a union holds is not visible to its
-/// type, so the per-field induction does not apply.
+/// Each generic parameter receives a `Wysiwyg` bound. This is the heuristic of
+/// `derive(Clone)`, and it over-constrains a parameter used in a `PhantomData` alone, as
+/// `derive(Clone)` does. Write the impl by hand where that over-constraint hurts.
+///
+/// # Limits
+/// The derive rejects a union. Which field a union holds is not visible to its type, so the
+/// per-field induction does not apply to it.
 #[proc_macro_derive(Wysiwyg)]
 pub fn derive_wysiwyg(input: TokenStream) -> TokenStream {
     let ast = parse_macro_input!(input as DeriveInput);
@@ -1792,17 +1860,21 @@ fn expand_wysiwyg(ast: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
 // ============================ derive(Finite) ============================
 
-/// Derive `machines::base::Finite` for a fieldless enum: `N` is the number of variants, and
-/// a variant's index is its place in declaration order (not its discriminant). The type must
-/// also be `Copy + Eq`, which `Finite` requires: derive `Clone, Copy, PartialEq, Eq` beside it.
+/// Derive `machines::base::Finite` for a fieldless enum. `N` is the number of variants. A
+/// variant's index is its place in declaration order, and not its discriminant. `Finite`
+/// requires `Copy + Eq` as well, so derive `Clone, Copy, PartialEq, Eq` beside it.
 ///
-/// The law `from_index(index(x)) == x` holds by construction: `index` is a `match` from each
-/// variant to its place, and `from_index` reads the same list of variants. `from_index(i)`
-/// with `i >= N` panics (out of bounds).
+/// # Panics
+/// `from_index(i)` with `i >= N` panics, out of bounds.
 ///
-/// Refused: structs, unions, generic enums, and any variant with fields (a variant with a
-/// finite field is finite too, but this derive does not count it: write the impl by hand,
-/// and test the round trip).
+/// # Laws
+/// The law `from_index(index(x)) == x` holds by construction. `index` is a `match` from each
+/// variant to its place, and `from_index` reads the same list of variants.
+///
+/// # Limits
+/// The derive rejects a struct, a union, a generic enum, and any variant with fields. A
+/// variant with a finite field is finite too, and this derive does not count it. Write the
+/// impl by hand for such a type, and test the round trip.
 #[proc_macro_derive(Finite)]
 pub fn derive_finite(input: TokenStream) -> TokenStream {
     let ast = parse_macro_input!(input as DeriveInput);

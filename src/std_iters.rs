@@ -8,38 +8,60 @@
 //! ```
 //!
 //! std's iterators over a value (a text, a path, a range, an `Option`), std's I/O sources,
-//! and std's adapters over any of them implement this crate's [`Iterator`]. Each states the
-//! strongest contract that is true of every one of its values, argued below. Implementing
-//! [`Iterator`] states a contract as a law, so these impls are claims made here, once, for
-//! every user.
+//! and std's adapters over any of them implement this crate's [`Iterator`]. Each declares
+//! the strongest contract that is true of every one of its values, with the argument for it
+//! in the tables of this page. Implementing [`Iterator`] declares a contract as a law, so
+//! these impls are claims made here, once, for every user.
 //!
 //! ## Values and containers: a policy line
-//! A contract says what reading something gives, relative to what is read. Which std types
-//! get one here follows a line between two kinds of thing. The line is a policy, chosen for
-//! what these types are used for; it is not a proof, and it can be crossed.
+//! A contract declares what reading something gives, relative to what is read. Which std
+//! types get one here follows a line between two kinds of thing. That line is a policy,
+//! chosen for what these types are used for. It is not a proof, and it can be crossed.
+//!
+//! The crate's checking stops at this line. The crate reads a std type as a value or as a
+//! container, and nothing checks which of the two a given use makes of it. Cross the line,
+//! and a consumer gets an order that is not true of every run: its answer changes between
+//! runs, and the compiler reports nothing. Build every claiming collection from one stream that
+//! carries the order. Write by hand only into a container that claims nothing
+//! (`execution::ByHand`). Test each crossing over two runs of the process, with an input
+//! whose order is a `HashSet`'s or the environment's, and compare the two answers.
+//!
+//! The two kinds of thing:
 //! * **A value whose sequence is its content.** A text (`str`, `String`), a path, a `char`'s
 //!   case mapping, the arguments of a process or a command, the bytes the operating system
 //!   gives a reader. The same items in another order are another value: `"cat"` is not
 //!   `"act"`, `a/b` is not `b/a`. Reading one gives its items in its order, so the order is
 //!   the same whenever the same value is read. A text built from a `HashSet` differs from
-//!   run to run, and then it is a different text, not the same text in another order; the
+//!   run to run, and then it is a different text, not the same text in another order. The
 //!   crate's own ways to build a `String` (`collect`, `extend`) need an order and no retries,
 //!   so a text built inside the crate is true to the contract its readers claim.
 //! * **A container filled by arrivals.** A `Vec`, a `VecDeque`, a map, a heap, a channel, an
-//!   array or a slice: it holds items in the order something put them there, and the same
-//!   items in another order are often the same answer (a bag, a set). Its order may come
-//!   from a `HashSet`, so std's containers get no contract: [`crate::collections`] and
-//!   mtd's `sync::mpsc` have doppelgängers that record the contract of what filled them. A
-//!   container with several slots (`[T; N]`, `[T]`, `Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`, `Cow<[T]>`) has
-//!   no doppelgänger of its own: a [`crate::collections::Vec`] is one, and `vec![..]` its
-//!   literal. `Option` and `Result` hold at most one item, so they have one possible
-//!   arrival and get the strongest contract. A reader over a container (`&[u8]`, `Cursor`,
-//!   `VecDeque<u8>`) is a container, so its lines and bytes get none.
+//!   array or a slice holds items in the order something put them there. The same items in
+//!   another order are often the same answer (a bag, a set). Its order may come from a
+//!   `HashSet`, so std's containers get no contract. [`crate::collections`] and mtd's
+//!   `sync::mpsc` hold the replacement types, which record the contract of what filled them.
+//!   A container with several positions (`[T; N]`, `[T]`, `Box<[T]>`, `Rc<[T]>`, `Arc<[T]>`,
+//!   `Cow<[T]>`) has no replacement type of its own: the crate's own `Vec`
+//!   ([`crate::collections::Vec`]) is one, and `vec![..]` its literal. `Option` and `Result`
+//!   hold at most one item, so they have one possible arrival and get the strongest
+//!   contract. A reader over a container (`&[u8]`, `Cursor`, `VecDeque<u8>`) is a container,
+//!   so its lines and bytes get none.
 //!
 //! ## The boundary of the safety case
-//! The contracts are checked wherever the crate sees the arrival: a source, an adapter, a
+//! The crate checks a contract wherever it sees the arrival: a source, an adapter, a
 //! machine, one stream into a collection. Three ways out of that sight cross every check,
-//! and no type can close them; they are where the crate's claims end:
+//! and no type can close them. They are where the crate's claims end, and where its checking
+//! stops.
+//!
+//! Past one of these three, a container's order becomes a value's content, and a consumer
+//! reads an order that changes from run to run; the compiler reports nothing. Build each
+//! claiming collection from one stream that carries the order. Write by hand only into a
+//! container that claims nothing (`execution::ByHand`). State a contract that only you know
+//! with [`crate::iter::declare`], and record why it holds in its `lawful_reasoning`. Test
+//! each crossing over two runs of the process, with an input whose order is a `HashSet`'s,
+//! and compare the two answers.
+//!
+//! The three crossings:
 //! * **Laundering a container into a value.** `String::from_utf8(v)` turns a std `Vec`
 //!   whose order came from a `HashSet` into a text, and that text's pieces then claim an
 //!   order. Writing it to a file or a socket and reading it back does the same.
@@ -51,85 +73,89 @@
 //! * **A loop the crate does not see.** Each step of a `while let` over a `HashSet` may
 //!   build a `Vec` from one stream, `v = v.into_iter().chain(Some(x)).collect()`, and each
 //!   build is checked; the loop that repeats it is not, so the `Vec` ends up in the set's
-//!   order with a claim of its own. The same holds of a `Vec` in a map's slot rebuilt through
-//!   `entry` and `mem::take`.
+//!   order with a claim of its own. The same holds of a `Vec` held as a map's value and
+//!   rebuilt through `entry` and `mem::take`.
 //!
-//! Each is where a container's order is declared to be content by code the crate cannot
-//! see. Build a claiming collection from one stream that carries the order; to write by
-//! hand, use a container that claims nothing (`execution::ByHand`); and state a contract
-//! that only you know with [`crate::iter::declare`].
+//! At each crossing, code the crate cannot see declares a container's order to be content.
+//! `HAZARDS.md` lists every unchecked boundary of the crate in one place, with what to test
+//! at each.
 //!
 //! ## The sources
 //! | std type | idempotence | consistency | finiteness | exit | why |
 //! |---|---|---|---|---|---|
-//! | `str`: `Chars`, `CharIndices`, `Bytes`, `Lines`, `SplitWhitespace`, `SplitAsciiWhitespace`, `EncodeUtf16`, `Escape*`, and per pattern `Split`, `RSplit`, `SplitN`, `RSplitN`, `SplitTerminator`, `RSplitTerminator`, `SplitInclusive`, `Matches`, `RMatches`, `MatchIndices`, `RMatchIndices`; `string::Drain` | once | consistent | ends | early exit | [`Text`]: a text's pieces in its order; two equal pieces are two steps; the first word is an answer |
-//! | `char`: `ToUppercase`, `ToLowercase`, `EscapeDefault`, `EscapeDebug`, `EscapeUnicode`; `ascii::EscapeDefault` | once | consistent | ends | early exit | [`Text`]: a char's rendering is a short text (`'ß'` is `"SS"`) |
-//! | `path`: `Components`, `Iter`, `Ancestors`; `env::SplitPaths` | once | consistent | ends | early exit | [`Text`]: a path is a text with separators |
-//! | `Option`, `Result` and their `IntoIter`, `Iter`, `IterMut`; `iter::Once`, `OnceWith`, `Empty` | once | consistent | ends | early exit | [`Plain`]: at most one item, one possible arrival |
-//! | `Range`, `RangeInclusive` of integers and `char` | once | consistent | ends | early exit | [`Plain`]: ascending, the same range on every run |
-//! | `RangeFrom` of integers and `char`; `iter::Repeat` | once | consistent | never ends | early exit | each step is a step, equal values or not; at the type's limit `RangeFrom` panics or wraps, and a panic is not an end |
-//! | `env::Args`, `ArgsOs`; `process::CommandArgs` | once | consistent | ends | early exit | [`Plain`]: arguments are positional, the order the caller wrote |
-//! | `env::Vars`, `VarsOs`; `process::CommandEnvs` | once | any order | ends | early exit | an environment is a map; its order is not promised and means nothing |
-//! | `fs::ReadDir` | may repeat | any order | may end | early exit | the order is the file system's; another process may change the directory while it is read, and then an entry may be seen twice or never, and the reading may not end. Idempotence says what an equal item means: two equal entries here may be the same entry again, so a directory read this way is not counted (a count needs `RepeatsMatter`); this is intended |
-//! | `io::Lines`, `io::Split`, `io::Bytes` over a reader of the operating system (`OsReader`, feature `std`) | once | consistent | may end | early exit | the bytes in the order the system gives them; see below |
-//! | `net::Incoming`, `os::unix::net::Incoming` | once | any order | never ends | early exit | connections in the order they won the race to `accept`; std promises it never returns `None` |
+//! | `str`: `Chars`, `CharIndices`, `Bytes`, `Lines`, `SplitWhitespace`, `SplitAsciiWhitespace`, `EncodeUtf16`, `Escape*`, and per pattern `Split`, `RSplit`, `SplitN`, `RSplitN`, `SplitTerminator`, `RSplitTerminator`, `SplitInclusive`, `Matches`, `RMatches`, `MatchIndices`, `RMatchIndices`; `string::Drain` | no retries | consistent | ends | early exit | [`Text`]: a text's pieces in its order; two equal pieces are two steps; the first word is an answer |
+//! | `char`: `ToUppercase`, `ToLowercase`, `EscapeDefault`, `EscapeDebug`, `EscapeUnicode`; `ascii::EscapeDefault` | no retries | consistent | ends | early exit | [`Text`]: a char's rendering is a short text (`'ß'` is `"SS"`) |
+//! | `path`: `Components`, `Iter`, `Ancestors`; `env::SplitPaths` | no retries | consistent | ends | early exit | [`Text`]: a path is a text with separators |
+//! | `Option`, `Result` and their `IntoIter`, `Iter`, `IterMut`; `iter::Once`, `OnceWith`, `Empty` | no retries | consistent | ends | early exit | [`Plain`]: at most one item, one possible arrival |
+//! | `Range`, `RangeInclusive` of integers and `char` | no retries | consistent | ends | early exit | [`Plain`]: ascending, the same range on every run |
+//! | `RangeFrom` of integers and `char`; `iter::Repeat` | no retries | consistent | never ends | early exit | each step is a step, equal values or not; at the type's limit `RangeFrom` panics or wraps, and a panic is not an end |
+//! | `env::Args`, `ArgsOs`; `process::CommandArgs` | no retries | consistent | ends | early exit | [`Plain`]: arguments are positional, the order the caller wrote |
+//! | `env::Vars`, `VarsOs`; `process::CommandEnvs` | no retries | no promised order | ends | early exit | an environment is a map, and its order means nothing |
+//! | `fs::ReadDir` | may retry | no promised order | may end | early exit | the order is the file system's. Another process may change the directory while a reader reads it, so an entry may arrive twice or never, and the reading may not end. Idempotence fixes what an equal item means: two equal entries here may be one entry read again, so nothing counts a directory read this way (a count needs `RepeatsMatter`). That is intended |
+//! | `io::Lines`, `io::Split`, `io::Bytes` over a reader of the operating system (`OsReader`, feature `std`) | no retries | consistent | may end | early exit | the bytes in the order the system gives them. The readers' note states what this contract leaves out |
+//! | `net::Incoming`, `os::unix::net::Incoming` | no retries | no promised order | never ends | early exit | connections in the order they won the race to `accept`. std's documentation states that this iterator never returns `None` |
 //!
-//! [`Text`] is the one place where what a text provides is decided. Stopping a
-//! `string::Drain` early still removes its whole range from the `String`, as std documents;
-//! that is what becomes of the `String` afterwards, and the pieces read are still a prefix
-//! of the range.
+//! [`Text`] is the one contract for what a text provides, and this module is where the crate
+//! decides it. A reader that stops a `string::Drain` early still removes the whole range
+//! from the `String`, as std documents. That is what becomes of the `String` afterwards, and
+//! the pieces read are still a prefix of the range.
 //!
-//! **Readers.** Each call of `next` on `io::Lines` is one read. A line is never given twice:
-//! a read that fails returns an `Err`, and the bytes it had consumed are not given again. A
-//! reader that keeps failing (a directory opened as a file, a broken pipe) returns an `Err`
-//! at every later call. Each such `Err` is the answer of a new read, a new step, so the
-//! stream has no retries in the sense of [`Idempotent`]; it may then never end, which
-//! [`EndsOrStalls`] counts as a stall (a source the crate cannot see), and a count counts every failed read. A file that another process writes while it
-//! is read is a different text, as for a `String`.
+//! **Readers.** Each call of `next` on `io::Lines` is one read. A reader never gives a line
+//! twice: a read that fails returns an `Err`, and the bytes it had taken do not arrive
+//! again. A reader that keeps failing (a directory opened as a file, a broken pipe) returns
+//! an `Err` at every later call. Each such `Err` is the answer of a new read, so it is a new
+//! step. The stream therefore makes no retries in the sense of [`Idempotent`]. Such a stream may
+//! then never end, which [`EndsOrStalls`] counts as a stall. A count counts every failed
+//! read. A file that another process writes while a reader reads it is a different text, as
+//! a `String` is.
 //!
-//! What the readers' contract does not cover, because it happens outside the crate's sight:
+//! The readers' contract leaves three things out, because each happens outside the crate's
+//! sight. Any of them gives a wrong answer that the compiler cannot report. Drop or stop at
+//! the errors before you rely on a line's position. Name the reader's type rather than read
+//! through `dyn`. Test a reader that fails part way, and a reader of a file your own process
+//! wrote.
+//!
 //! * **Timing.** On a socket set non-blocking, or with a read timeout, a read fails
 //!   (`WouldBlock`, `TimedOut`) at a point that depends on timing. The lines keep their
-//!   order, but where the `Err`s fall among them does not; drop or stop at the errors before
-//!   relying on positions.
+//!   order, but where the `Err`s fall among them does not.
 //! * **Laundering through the system.** A process that writes a container's order to a file
 //!   or a socket it reads back (`UnixStream::pair`, a pipe to itself) turns that order into
 //!   content, as `String::from_utf8` does.
 //! * **A reader behind `dyn`.** `Box<dyn Read>` and `BufReader<Box<dyn Read>>` may hide a
-//!   container, so they have no contract; name the reader's type.
+//!   container, so they have no contract.
 //!
 //! ## The adapters
 //! A std adapter over an iterator with a contract has the contract the crate's own
-//! combinator of the same name has; where its output means something only under some
-//! contract, the impl asks for it, so a bad combination simply has none.
+//! combinator of the same name has. Where its output means something only under some
+//! contract, the impl requires that contract, so a bad combination has none at all.
 //!
 //! | std adapter | needs of its input | provides |
 //! |---|---|---|
-//! | `Map`, `Inspect` | a consistent order, once (`FnMut` closure, see below) | the input's (keys forgotten) |
+//! | `Map`, `Inspect` | a consistent order, no retries (a `FnMut` closure; the decision on closures gives the reason) | the input's (keys forgotten) |
 //! | `Filter`, `FilterMap` | as for `Map` | the input's; one that never ends may stall |
-//! | `SkipWhile`, `TakeWhile`, `MapWhile`, `Scan` | as for `Map`, and that a part is an answer (it may be stopped) | as for `Filter` |
+//! | `SkipWhile`, `TakeWhile`, `MapWhile`, `Scan` | as for `Map`, and that a part is an answer (a reader may stop it) | as for `Filter` |
 //! | `FlatMap`, `Flatten` | `FlatMap` as for `Map`; each inner iterator has a contract | as the crate's `flat_map` |
-//! | `Enumerate` | a consistent order, once: positions | the input's |
+//! | `Enumerate` | a consistent order, no retries: positions | the input's |
 //! | `Skip`, `StepBy` | that, and that a part is an answer, as `Take` | the input's |
 //! | `Peekable` | as for `Enumerate`: std's `peek` shows the next arrival, as the crate's does | the input's |
-//! | `Take` | that, and that it may be stopped | the input's; it ends |
-//! | `Zip` | both sides as for `Take` | once, consistent; ends as [`lattice::Zipped`] says |
+//! | `Take` | that, and that a reader may stop it | the input's; it ends |
+//! | `Zip` | both sides as for `Take` | no retries, consistent; it ends as [`lattice::Zipped`] gives |
 //! | `Chain` | nothing | what both provide |
 //! | `Fuse` | nothing | the input's |
 //! | `Rev` | a double-ended input | the input's |
 //! | `Cycle` | items that are [`Wysiwyg`] (each is copied for every pass) | the input's; ends only if empty |
 //! | `Copied`, `Cloned` | items that are [`Wysiwyg`] | the input's |
-//! | `char::DecodeUtf16` | a consistent order, once (it pairs surrogates) | the input's |
+//! | `char::DecodeUtf16` | a consistent order, no retries (it pairs surrogates) | the input's |
 //!
 //! `Rev` keeps every clause of its input, by a law of implementing [`Iterator`] beside std's
 //! `DoubleEndedIterator` ([`crate::iter`]'s docs): reading from the far end is another
-//! reading of the same value. The double-ended std types here keep it: they are values read
-//! from their far end (a text, a path, a range, `env::Args`, an `Option`), so the reversal
-//! gives the same items once, in an order that is the same whenever the same value is read,
-//! ending when it does, and a part of it (the last word, the last argument) is as much an
-//! answer about the value as a part from the front. No std iterator whose prefixes alone are
-//! answers (a fold's yields) is double-ended. A type of your own that implements both traits
-//! makes the same promise.
+//! reading of the same value. The double-ended std types here keep that law. Each is a value
+//! read from its far end: a text, a path, a range, `env::Args`, an `Option`. The
+//! reversal gives the same items, each once, and in an order that is the same whenever the
+//! same value is read. It ends when the forward reading ends. A part of it (the last word,
+//! the last argument) answers as much about the value as a part from the front does. No std
+//! iterator whose prefixes alone are answers (a fold's yields) is double-ended. A type of
+//! your own that implements both traits declares the same contract.
 //!
 //! `&mut I` and `Box<I>` are the crate's own impls ([`crate::iter`]): a borrow gives the
 //! items left and needs a stream that may be stopped early, since whoever reads through it
@@ -137,40 +163,42 @@
 //!
 //! ## Decisions
 //! * **Method names.** A type that implements std's `Iterator` and this crate's has two
-//!   `map`s, two `next`s, ... and std's prelude keeps std's trait in scope, so a method call
-//!   is ambiguous (E0034) wherever this crate's trait is imported too. `machines::mtd` is an
-//!   alternative to std, not a companion: a crate or module that writes
-//!   `#![no_implicit_prelude]` and `use ::machines::mtd::prelude::*;` sees only this crate's traits, and
-//!   `text.split(' ').map(f)` is this crate's `map`, with its contract checked. Passing a std
-//!   source where an [`IntoIterator`] is taken (`fold_wrapped`, `fold`, `chain`, `zip`) works under
-//!   either prelude. The other choice, implementing only `IntoIterator` for std sources,
-//!   keeps method calls std's under std's prelude, but then std's own chains are unchecked
-//!   until they reach a consumer, and the crate's combinators need a conversion at every
-//!   source.
-//! * **Closures in std's adapters.** std's adapters take `FnMut`, and a closure passed to a
-//!   std method is inferred `FnMut` only, even when it keeps no state. A closure with state
-//!   is a step with memory, which the crate allows only over an input with a consistent
-//!   order and no retries (as `scan::Running` does). So std's closure adapters need that of their
-//!   input; over a stream in no promised order, the crate's own `map` (which takes `Fn`) is
-//!   the way. A pattern closure (`text.split(|c| ...)`) is called along the text, so it
-//!   reads a fixed order.
+//!   `map`s, two `next`s, and so on. std's prelude keeps std's trait in scope, so rustc
+//!   reports an ambiguous method call (E0034) wherever this crate's trait is in scope too.
+//!   `machines::mtd` is an alternative to std, not a companion. A crate or module that
+//!   writes `#![no_implicit_prelude]` and `use ::machines::mtd::prelude::*;` sees only this
+//!   crate's traits. There `text.split(' ').map(f)` is this crate's `map`, and the compiler
+//!   checks its contract. Passing a std source where a method takes an [`IntoIterator`]
+//!   (`fold_wrapped`, `fold`, `chain`, `zip`) works under either prelude. The other choice
+//!   is to implement only `IntoIterator` for std sources. That keeps method calls std's
+//!   under std's prelude. But then nothing checks std's own chains until they reach a
+//!   consumer, and the crate's combinators need a conversion at every source.
+//! * **Closures in std's adapters.** std's adapters take `FnMut`. rustc infers `FnMut` for a
+//!   closure passed to a std method, even when that closure keeps no state. A closure
+//!   with state is a step with memory, which the crate allows only over an input with a
+//!   consistent order and no retries (as `scan::Running` does). So std's closure adapters
+//!   require that of their input. Over a stream in no promised order, use the crate's own
+//!   `map`, which takes `Fn`. std calls a pattern closure (`text.split(|c| ...)`) along the
+//!   text, so it reads a fixed order.
 //! * **`Cycle`, `Repeat`.** A repeat is a step, not a value: `repeat(x)` gives `x` at every
-//!   step, and each is a new step, so neither repeats in the sense of [`Idempotent`]. Each
-//!   item is a copy for another reader, so the items must be [`Wysiwyg`], as for `vec![x; n]`.
-//! * **I/O.** A directory, an environment and a listener are shared with the world; what is
-//!   true of every reading is what is promised above, which is little.
+//!   step, and each is a new step, so neither makes a retry in the sense of [`Idempotent`].
+//!   Each item is a copy for another reader, so the items must be [`Wysiwyg`], as for
+//!   `vec![x; n]`.
+//! * **I/O.** A directory, an environment and a listener are shared with the world. What is
+//!   true of every reading is what the table of sources states, which is little.
 //! * **Sources driven by a closure with state** (`iter::from_fn`, `repeat_with`,
 //!   `successors`) get no contract. Their closures are `FnMut` and are where the items come
-//!   from, so a contract would be the caller's claim: [`crate::iter::unfold`] and
+//!   from, so a contract is the caller's claim: [`crate::iter::unfold`] and
 //!   [`crate::iter::forever`] make it, with its `lawful_reasoning`. `once_with` calls its closure
 //!   once, so it has one possible arrival.
 //! * **`str::Utf8Chunks`** reads a byte slice, a container, so it has no contract.
 //!
 //! ## `from_std`
 //! [`crate::iter::from_std`] reads any std iterator with the contract of its type
-//! ([`StdContract`]): a source above, its contract; a container's iterator, only that it ends;
-//! a std adapter, its input's finiteness through the adapter. Another crate's iterator has
-//! none: [`crate::iter::from_unseen`] reads it as a source the crate cannot see ([`Unseen`]).
+//! ([`StdContract`]). A source of the table of sources keeps its contract there. A
+//! container's iterator gives only that it ends. A std adapter gives its input's finiteness through the
+//! adapter. Another crate's iterator has no contract: [`crate::iter::from_unseen`] reads it
+//! as a source the crate cannot see ([`Unseen`]).
 //!
 //! ## Examples
 //! A text's words, counted, and its first word; passing the split works under std's prelude:
@@ -193,9 +221,9 @@
 //! fn contract<I: machines::iter::IntoIterator>() {}
 //! contract::<core::iter::Enumerate<core::slice::Iter<'static, u8>>>();
 //! ```
-//! An adapter whose output needs an order has no contract over a stream without one (see
-//! `machines::mtd`'s docs for `Enumerate` over `env::Vars`), and a closure with state is not run over
-//! one:
+//! An adapter whose output needs an order has no contract over a stream without one.
+//! `machines::mtd`'s docs show `Enumerate` over `env::Vars`. The crate does not run a closure
+//! with state over such a stream either:
 //! ```compile_fail
 //! fn contract<I: machines::iter::IntoIterator>() {}
 //! contract::<core::iter::Map<std::env::Vars, fn((String, String)) -> String>>();
@@ -337,8 +365,9 @@ source! {
 /// A reader whose bytes come from the operating system: the standard input, a file, a
 /// socket, a child's pipe, or `io::empty` and `io::repeat`, and the readers std builds on
 /// them (`BufReader`, `Take`, `Chain`, a borrow, a box). A reader over a container (`&[u8]`,
-/// `Cursor`, `VecDeque<u8>`) is not one: its bytes are the container's, in whatever order the
-/// container was filled. Sealed: only the readers listed here are.
+/// `Cursor`, `VecDeque<u8>`) is not one: its bytes are the container's, in whatever order
+/// filled the container. The trait is sealed, so only the readers listed here are readers of
+/// the operating system.
 #[cfg(feature = "std")]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a reader of the operating system: its bytes may be a container's, in whatever order the container was filled",
@@ -362,11 +391,13 @@ pub type ReadToEnd<R> = WithEnd<In<std::io::Bytes<R>>, AlwaysEnds>;
 /// let each: Result<Vec<u8>, _> = machines::iter::Iterator::collect(std::io::repeat(7).take(3).bytes());
 /// assert_eq!(each.unwrap(), bytes);
 /// ```
-/// Law: what `io::Bytes` over the same reader gives, collected, when no read fails. It
-/// returns once the reader ends: `io::repeat`, or a socket the other side keeps open, never
-/// does.
+/// # Laws
+/// The answer is what `io::Bytes` over the same reader gives, collected, when no read fails.
+/// It returns once the reader ends. `io::repeat`, and a socket the other side keeps open,
+/// never end.
 ///
-/// Only a reader of the system ([`OsReader`]): a reader over a container would turn the
+/// # Hazard
+/// It takes only a reader of the system ([`OsReader`]). A reader over a container turns the
 /// container's order, which may claim nothing, into a text.
 /// ```compile_fail,E0277
 /// use machines::std_iters::read_to_end;
@@ -520,12 +551,13 @@ adapter! {
 }
 
 /// What [`crate::iter::from_std`] gives of a std iterator: the contract true of its type.
-/// A source of the tables above gives its contract there; a container's iterator, which
-/// claims nothing, gives only that it ends ([`ByHand`]); a std adapter gives its input's
-/// finiteness through the adapter's relation ([`lattice::Rel`], as the crate's own adapter of
-/// that name), and claims nothing else. A std source driven by a closure with state
-/// (`iter::from_fn`, `successors`) is one the crate cannot see: [`Unseen`]. Only std's types
-/// have one: an iterator of another crate is read with [`crate::iter::from_unseen`].
+/// A source of the module's tables keeps the contract stated there. A container's iterator
+/// claims nothing, so it gives only that it ends ([`ByHand`]). A std adapter gives its
+/// input's finiteness through the adapter's relation ([`lattice::Rel`], as the crate's own
+/// adapter of that name), and claims nothing else. A std source driven by a closure with
+/// state (`iter::from_fn`, `successors`) is one the crate cannot see: [`Unseen`]. Only std's
+/// types have a contract here; read an iterator of another crate with
+/// [`crate::iter::from_unseen`].
 ///
 /// | std type | finiteness |
 /// |---|---|
@@ -568,7 +600,8 @@ pub trait StdContract {
     type Contract: Clauses;
 }
 /// What a source the crate cannot see gives ([`crate::iter::from_unseen`], `iter::from_fn`,
-/// `successors`): it may repeat, in any order; it ends or stalls; it may be dropped early.
+/// `successors`): it may retry a step, in no promised order; it ends or stalls; a reader may
+/// drop it early.
 // TODO(finiteness may/must, pending its proof review): an unseen source may also go on for
 // ever, so this becomes `AnyEnding`.
 pub type Unseen = Provides<Idempotent, AnyOrder, EndsOrStalls, CanExitEarly>;

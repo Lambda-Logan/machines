@@ -8,8 +8,8 @@ partial file. Section 9 lists what was kept, fixed and discarded.
 Follows `PRIOR-WORK.md` (the first survey), treated as a list of leads. Does not repeat
 `PRIOR-POLY.md` or `PRIOR-EFFECTS.md` (Haxl, interaction trees, choice trees, Bahr and Hutton,
 Program Adverbs, Poly are there). Design read from `effects-design.md`,
-`effects-ports-report.md`, `plan-macro-report.md`; crate at b75f54d
-(`/home/claude/repo/src`); Agda effort in `/home/claude/agda-effects`.
+`effects-ports-report.md`, `plan-macro-report.md`; the crate at b75f54d, and the Agda effort
+in its own corpus alongside it.
 
 ## 0. How to read this file
 
@@ -1579,7 +1579,7 @@ Clones (commit, date of newest commit):
 * python-trio/trio c327959 (2026-11-18): https://github.com/python-trio/trio
 * Kotlin/kotlinx.coroutines 7f4d6cf (2026-11-18): https://github.com/Kotlin/kotlinx.coroutines
 
-Downloaded and read as text (kept under `/home/claude/prior-src/proofs/pdf`):
+Downloaded and read as text:
 
 * Choudhury, Fiore: https://arxiv.org/abs/2110.05412
 * Bird, PRG-56: https://www.cs.ox.ac.uk/files/3378/PRG56.pdf

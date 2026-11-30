@@ -7,6 +7,14 @@
 //! `deref_holes!` accepts your own pointer type as a child position. It
 //! needs one `Deref` impl and one macro call.
 //!
+//! Rust is affine: a value may be dropped, and it may not be copied for
+//! free. Copying is therefore a capability, and `base::Comonoid` names it:
+//! a `Comonoid` type can copy a value on purpose, and the copy is unique
+//! where it exists (`Comonoid.dup-unique`). A borrowed fold asks for no
+//! copy at all, so it needs neither. Two algebras also run in one
+//! traversal, and the law that allows it holds for every pair of algebras
+//! that read `&Env` (`Hylo.banana`).
+//!
 //! Prerequisites: `calc.rs`.
 
 use machines::cata::FoldAlg;
@@ -40,11 +48,11 @@ enum Expr {
 struct Eval;
 impl FoldAlg<Expr, ()> for Eval {
     type Out = i64;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, i64>) -> i64
+    fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, i64>) -> i64
     where
         Expr: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(n) => *n,
             ExprLayer::Add(a, b) => a + b,
             ExprLayer::Neg(a) => -a,
@@ -58,11 +66,11 @@ impl FoldAlg<Expr, ()> for Eval {
 struct Show;
 impl FoldAlg<Expr, ()> for Show {
     type Out = String;
-    fn reduce<'a>(&self, _: &(), l: ExprLayer<'a, String>) -> String
+    fn reduce<'a>(&self, _: &(), layer: ExprLayer<'a, String>) -> String
     where
         Expr: 'a,
     {
-        match l {
+        match layer {
             ExprLayer::Lit(n) => n.to_string(),
             ExprLayer::Add(a, b) => format!("({a} + {b})"),
             ExprLayer::Neg(a) => format!("-{a}"),
@@ -73,8 +81,8 @@ impl FoldAlg<Expr, ()> for Show {
     }
 }
 
-// The Comonoid cliffhanger, resolved: a payload with NO Clone impl,
-// folded with Pair — both algebras receive &Opaque, nothing duplicates.
+// The `Comonoid` question, answered: a payload that implements no `Clone`,
+// folded with `Pair`. Both algebras read `&Opaque`, and nothing is copied.
 pub struct Opaque(pub u8);
 
 #[derive(Recursive)]
@@ -86,11 +94,11 @@ enum Tagged {
 struct Count;
 impl FoldAlg<Tagged, ()> for Count {
     type Out = usize;
-    fn reduce<'a>(&self, _: &(), l: TaggedLayer<'a, usize>) -> usize
+    fn reduce<'a>(&self, _: &(), layer: TaggedLayer<'a, usize>) -> usize
     where
         Tagged: 'a,
     {
-        match l {
+        match layer {
             TaggedLayer::Tip(_) => 1,
             TaggedLayer::Two(a, b) => a + b,
         }
@@ -99,11 +107,11 @@ impl FoldAlg<Tagged, ()> for Count {
 struct MaxTag;
 impl FoldAlg<Tagged, ()> for MaxTag {
     type Out = u8;
-    fn reduce<'a>(&self, _: &(), l: TaggedLayer<'a, u8>) -> u8
+    fn reduce<'a>(&self, _: &(), layer: TaggedLayer<'a, u8>) -> u8
     where
         Tagged: 'a,
     {
-        match l {
+        match layer {
             TaggedLayer::Tip(o) => o.0,
             TaggedLayer::Two(a, b) => a.max(b),
         }

@@ -470,8 +470,8 @@ chain-idem ⟨ false , true  , false ⟩ = refl
 chain-idem ⟨ false , false , true  ⟩ = refl
 chain-idem ⟨ false , false , false ⟩ = refl
 
--- `Plain` is not the top of the order any more (`execution.rs`: "Plain, which is the top
--- of the order"; `Meet.plain-is-top`): it does not meet a server's need.
+-- `Plain` is not the top of the order: it does not meet a server's need.
+-- `Meet.plain-is-not-top` states that, and uses the proof below.
 plain-not-top : ¬ (alwaysEnds ⊆ neverEnds)
 plain-not-top p = p ends tt
 

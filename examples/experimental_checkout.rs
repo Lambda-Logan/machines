@@ -1,9 +1,19 @@
-//! A checkout, written twice: as machines on this crate, and as an `async fn` on tokio.
+//! A checkout, written three times: as a machine on this crate, as an `async fn` on tokio,
+//! and as a `plan!`. `main` runs all three on one mock shop and asserts that the three agree.
 //!
-//! The flow: hold the stock, charge the card, ship, email. On a failure after the hold, undo
-//! what was done (refund, then release), in reverse. Every step can fail, time out, or
-//! succeed slowly (the effect happened, but the answer is a timeout). Idempotency keys (the
-//! order) make retries safe; a charge that timed out is resolved by asking its status.
+//! The flow: hold the stock, charge the card, ship, email. After a failure that follows the
+//! hold, the checkout undoes each step that ran, in reverse: it refunds, then it releases.
+//! Every step can fail, time out, or succeed slowly, where the effect happens and the answer
+//! is a timeout. The order is the idempotency key, which makes a retry safe, and the checkout
+//! resolves a charge that timed out by asking for its status.
+//!
+//! `Checkouts` declares `Per<AnyOrder, ConsistentOrder>`: the steps of one order keep their
+//! order, and two orders interleave in any way. A machine may claim a contract exactly when
+//! its step keeps that contract's equations (`Square.exact`), and this machine's step reads
+//! one order's state at a time, which is what makes the claim true.
+//!
+//! Prerequisites: `experimental_plans.rs`, and the `nonblocking::experimental` module
+//! documentation.
 // This file uses std's iterators and collections, not the crate's.
 // The experimental module puts its contracts on the loop that runs the
 // requests, not on the iterators that feed it, so the iterators need none.

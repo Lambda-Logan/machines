@@ -14,17 +14,22 @@
 //! * [`MapFn`]: a container with many slots (`Vec`, arrays); the closure is `Fn`.
 //! * [`map_in_place`]: change each slot of a slice where it stands.
 //!
-//! ## Laws
-//! Each is a functor, graded by how often it calls the closure: identity and composition
-//! hold pointwise (`agda/Holes.agda`: `map-id`, `map-∘`, `map-shape`). `zip` is the
-//! monoidal presentation of an applicative, with no boxes.
+//! # Laws
+// ste-exception(4): the gloss for "graded functor" is quoted from docs/style.md, section 4.
+//! [`MapOnce`] and [`MapFn`] are graded functors. A functor is graded by how many times it
+//! calls the closure. Identity and composition hold pointwise for each one
+//! (`agda/Holes.agda`: `map-id`, `map-∘`, `map-shape`). [`Zip`] is the monoidal presentation
+//! of an applicative, with no boxes.
 //!
-//! ## Status
-//! Graded consuming functors, the lawful in-place story, and the box-free monoidal (`zip`)
-//! presentation of Applicative. The pushed encoding of a stream that lived here (`Visit`,
-//! `FromIter`, `Promises`, `accumulate`) is [`crate::push_based`]. Whether the functors and
-//! `Zip` are redundant with iterate–map–collect on a stream with a contract is an open
-//! question, and nothing here is deleted until it is ruled on.
+//! # Limits
+//! This module holds the graded consuming functors, the lawful in-place map, and the
+//! box-free monoidal (`zip`) presentation of an applicative. The pushed encoding of a stream
+//! that lived here (`Visit`, `FromIter`, `Promises`, `accumulate`) is now
+//! [`crate::push_based`].
+//!
+//! One limit is the module's own reason to exist. A stream with a contract already iterates,
+//! maps and collects. Whether the functors and [`Zip`] are redundant with that chain is an
+//! open question. Nothing here is deleted until the question is ruled on.
 
 extern crate alloc;
 use alloc::boxed::Box;
@@ -64,53 +69,66 @@ macro_rules! functor_seq {
 //
 // Foreclosed: one Functor trait with a uniform closure bound (the
 // `higher`-crate design, `F: Fn(A) -> B` everywhere). The uniform bound
-// over-demands: it makes `Option`'s fmap strictly weaker than
-// `std::option::Option::map` (which takes `FnOnce`). The closure grade is
+// requires too much: it makes `Option`'s fmap strictly weaker than
+// `std::option::Option::map`, which takes `FnOnce`. The closure grade is
 // the comonoid requirement on the mapping function's captures, and it
-// varies per instance — so it must live per trait, not per method.
+// varies per instance, so it must live per trait, not per method.
 // Two grades: `FnOnce` where there is at most one slot, `Fn` where there
 // may be many. `FnMut` is not a grade here: a closure with state of its
 // own is a step with memory, which is a machine's (`machines::Mealy`).
 // Two traits, ratified over a single grade-indexed trait for simplicity;
 // a grade-generic bridge is additive later.
 
-/// Refinement of [`MapFn`] for containers with **≤ 1 element slot**:
-/// the map is invoked at most once, so the strongest caller interface —
-/// `FnOnce`, closures that consume their captures — is sound.
+/// Refines [`MapFn`] for a container with one element slot at most.
+///
+/// The map runs at most once, so the strongest caller interface is sound:
+/// `FnOnce`, a closure that consumes its captures.
 ///
 /// # Laws
-/// * identity and composition as in [`MapFn`], for `fmap_once`.
-/// * coherence with the supertrait: `x.fmap_once(f) == x.fmap(f)`
-///   whenever `f` is `Fn` — the grades agree where both apply.
+/// * identity and composition, as in [`MapFn`], for `fmap_once`.
+/// * coherence with the supertrait: `x.fmap_once(f) == x.fmap(f)` whenever
+///   `f` is `Fn`. The grades agree where both apply.
 ///
-/// Method-name note: `fmap`, not `map` — an extension-trait `map`
-/// silently loses to inherent methods (`Option::map`, `Iterator::map`)
-/// during method resolution, a divergence hazard.
+// ste-exception(20): rule 20's heading list has no place for design justification, and the
+// reason for the method's name belongs with the method, below its laws.
+/// # Design
+/// The method is `fmap`, not `map`. An extension trait's `map` loses to an
+/// inherent method (`Option::map`, `Iterator::map`) during method
+/// resolution. The call then runs code the caller did not intend, with no
+/// diagnostic.
 pub trait MapOnce<A>: MapFn<A> {
-    /// Map with a closure that may consume its captures. Distinct name per
-    /// the Fn-hierarchy precedent (`call_once`/`call_mut`): a shared name
-    /// across the grades would make every call site ambiguous, and a
-    /// blanket-impl subsumption is ruled out by coherence — with `A` as a
-    /// trait parameter, downstream crates can legally instantiate it with
-    /// a local type over a foreign carrier, so the overlap is real.
+    /// Map with a closure that may consume its captures.
+    ///
+    /// The name differs from `fmap` by the precedent of the `Fn` hierarchy
+    /// (`call_once`, `call_mut`): one name across the grades makes every
+    /// call site ambiguous. Coherence rules out subsumption by a blanket
+    /// impl. With `A` as a trait parameter, a downstream crate can
+    /// instantiate it with a local type over a foreign carrier. The
+    /// overlap is real.
+    ///
     /// Subsumption is therefore a supertrait bound: every `MapOnce`
-    /// carrier is a `MapFn` carrier (`Fn: FnOnce`), enforced by the
-    /// bound and discharged by a small manual impl per type — the only
-    /// impls this forecloses are unlawful ones, since on a ≤1-slot
-    /// carrier the graded behaviors are extensionally forced equal.
+    /// carrier is a `MapFn` carrier (`Fn: FnOnce`). The bound enforces it,
+    /// and one small manual impl per type discharges it. The only impls
+    /// this forecloses are the unlawful ones. On a carrier with one slot
+    /// at most, the two graded behaviours are extensionally equal.
     fn fmap_once<B>(self, f: impl FnOnce(A) -> B) -> Self::Output<B>;
 }
 
-/// Functor whose map is invoked **sequentially, possibly many times**.
-/// The `Fn` grade demands the captures survive repeated calls (a
-/// comonoid condition on the environment) and keeps no state of its own.
+/// Functor whose map runs in sequence, and may run many times.
+///
+/// The `Fn` grade requires that the captures survive repeated calls, which
+/// is a comonoid condition on the environment. It requires that the
+/// closure keep no state of its own.
 ///
 /// # Laws
-/// Identity and composition as in [`MapOnce`].
-/// **Not object-safe**: `fmap<B>` is generic and `Output<B>` is a GAT, so
-/// there is no `dyn MapFn`. This is inherent to a shape-changing functor;
-/// runtime polymorphism needs a monomorphic erasing wrapper. (`Machine`,
-/// `BlackboxMachine`, `MutatedBy` *are* object-safe.)
+/// Identity and composition, as in [`MapOnce`].
+///
+/// # Design
+/// The trait is not object-safe: `fmap<B>` is generic and `Output<B>` is a
+/// GAT, so there is no `dyn MapFn`. That is inherent to a functor which
+/// changes the shape of its carrier. Runtime polymorphism needs a
+/// monomorphic erasing wrapper instead. `Machine`, `BlackboxMachine` and
+/// `MutatedBy` are object-safe.
 pub trait MapFn<A> {
     /// The type family `F<B>`: same carrier, new parameter.
     type Output<B>;
@@ -120,9 +138,10 @@ pub trait MapFn<A> {
 
 functor1!(Option<A> => Option<B>, map, <>);
 functor1!(Result<A, E> => Result<B, E>, map, <E>);
-/// Arrays map length-preservingly via `core::array::map` — the one functor
-/// where the output length is fixed by the type, so `into_iter().collect()`
-/// (which cannot target `[U; N]`) is the wrong tool.
+/// An array maps through `core::array::map`, which keeps its length. It is
+/// the one functor here whose type fixes the output length, so
+/// `into_iter().collect()` is the wrong tool: a collect cannot target
+/// `[U; N]`.
 impl<A, const N: usize> MapFn<A> for [A; N] {
     type Output<B> = [B; N];
     fn fmap<B>(self, f: impl Fn(A) -> B) -> [B; N] {
@@ -130,11 +149,10 @@ impl<A, const N: usize> MapFn<A> for [A; N] {
     }
 }
 
-// Box maps through deref, not a `.map` method — one line either way:
-// No `functor1!(core::task::Poll<A> => ...)`: a functor instance for the
-// async tier that is deferred (the Pin wall) would be an
-// instance ahead of its own design. It arrives with the async-machine
-// tier, additively.
+// Box maps through deref, not a `.map` method — one line either way.
+// No `functor1!(core::task::Poll<A> => ...)`: an instance for the async
+// tier, which is deferred at the Pin limit, is an instance ahead of its
+// own design. It arrives with the async-machine tier, additively.
 impl<A> MapFn<A> for Box<A> {
     type Output<B> = Box<B>;
     fn fmap<B>(self, f: impl Fn(A) -> B) -> Box<B> {
@@ -157,32 +175,36 @@ impl<A, G> MapFn<A> for crate::collections::Vec<A, G> {
 }
 impl<A> MapFn<A> for Vec<A> {
     type Output<B> = Vec<B>;
-    /// # In-place note (behavior, not contract)
-    /// `self` is owned, hence unique, so when source and target layouts
-    /// match this compiles to an allocation-reusing map (std's in-place
-    /// collect). That reuse rides on **unstable std internals**
-    /// (specialization) and is therefore stated as observed behavior and
-    /// pinned by a *canary* test — never promised. Whether
-    /// pointer-comparison across an ownership transfer even means what it
-    /// appears to is itself a provenance question; the canary is an early
-    /// warning, not a law.
+    /// # Hazard
+    /// This map may reuse the allocation, and the crate does not promise
+    /// that it does. `self` is owned, so it is unique, and where the
+    /// source and target layouts match, the call compiles to std's
+    /// in-place collect. That reuse depends on unstable std internals
+    /// (specialization), so it is observed behaviour, not a contract. Do
+    /// not write code that needs it. A canary test pins the observation,
+    /// and a failure on a future toolchain is information, not a bug.
+    /// A pointer comparison across a transfer of ownership raises a
+    /// provenance question of its own, so the canary is an early warning,
+    /// not a law.
     fn fmap<B>(self, f: impl Fn(A) -> B) -> Vec<B> {
         self.into_iter().map(f).collect()
     }
 }
 
-/// Endo-map in place: the optimized transport of a pure `fmap`, licensed
-/// by `&mut`'s uniqueness proof.
+/// Maps a slice in place: the endo-map transport of a pure `fmap`, which
+/// `&mut`'s proof of uniqueness licenses.
 ///
-/// # Law (this one *is* a law)
+/// # Laws
 /// `map_in_place(&mut xs, f)` ≡
-/// `xs = take(xs).fmap(|mut a| { f(&mut a); a })` — mutation through a
-/// unique reference is observationally a pure function on values
-/// (RustHorn's prophecy-pair model of `&mut` is the formal statement).
+/// `xs = take(xs).fmap(|mut a| { f(&mut a); a })`. A mutation through a
+/// unique reference is observationally a pure function on values, and
+/// RustHorn's prophecy-pair model of `&mut` is the formal statement of
+/// that.
 ///
-/// # Future directions
-/// Pearlite annotations discharging this law in Creusot; laws are kept in
-/// one greppable doc format so the annotation step stays mechanical.
+/// # Design
+/// A Pearlite annotation discharges this law in Creusot. The laws stay in
+/// one greppable doc format, so that the annotation step stays
+/// mechanical.
 pub fn map_in_place<A>(xs: &mut [A], f: impl Fn(&mut A)) {
     xs.iter_mut().for_each(f)
 }
@@ -193,22 +215,26 @@ pub fn map_in_place<A>(xs: &mut [A], f: impl Fn(&mut A)) {
 //
 // Foreclosed: the `<*>` presentation (`F<A -> B>` applied to `F<A>`).
 // A container *of functions* reifies the exponential inside F, and Rust
-// has no exponential objects without boxing — this is precisely where
-// `higher`'s `ApplyFn = Box<dyn Fn>` comes from. In a CCC the two
-// presentations are interderivable by currying; Rust breaks exactly that
-// equivalence, so the crate takes the presentation with no exponential
-// anywhere. Governing dichotomy (inductive over every case met so far):
-// closures as *arguments* are free; closures as *inhabitants* are boxed.
+// has no exponential objects without boxing, which is where
+// `higher`'s `ApplyFn = Box<dyn Fn>` comes from. In a cartesian closed
+// category the two presentations are interderivable by currying. Rust
+// breaks exactly that equivalence, so the crate takes the presentation
+// with no exponential anywhere. The rule, inductive over every case met so
+// far: a closure passed as an argument is free, and a closure stored as a
+// value is boxed.
 //
 // The trait is binary (`Zip<A, B>`) so that duplication costs land
 // per-instance, per-parameter, in the impl bounds where they are true —
 // rather than boxed away uniformly for everyone.
 
-/// The unit of an applicative: `pure : A -> F<A>` — the identity for
-/// [`Zip`] up to the unit isomorphism `F<((), A)> ≅ F<A>`. Split from
-/// `Zip` because not every lawful `Zip` has a `pure`: [`ZipVec`]'s would
-/// be the infinite repetition, unrepresentable in a finite carrier (the
-/// `Apply`-not-`Applicative` distinction, made a type).
+/// The unit of an applicative: `pure : A -> F<A>`, the identity for
+/// [`Zip`] up to the unit isomorphism `F<((), A)> ≅ F<A>`.
+///
+/// # Design
+/// This trait is split from [`Zip`], because not every lawful `Zip` has a
+/// `pure`. [`ZipVec`]'s `pure` is the infinite repetition, which a finite
+/// carrier cannot represent. The split makes the distinction between
+/// `Apply` and `Applicative` a type.
 pub trait Pointed<A> {
     /// `F<A>` for this carrier.
     type Wrap;
@@ -225,25 +251,25 @@ pub trait Pointed<A> {
 ///   `zip(a, zip(b, c))`.
 /// * unit laws with `pure` where an instance provides one.
 ///
-/// **Not object-safe** (associated types `Rhs`/`Zipped` plus the pairing
-/// shape). Use concretely.
+/// # Design
+/// The trait is not object-safe, because of the associated types `Rhs` and
+/// `Zipped` and the shape of the pairing. Use it concretely.
 ///
-/// # Foreclosed: per-value carriers
-/// `Rhs`/`Zipped` are associated types, which assumes one carrier
-/// *family*. Futures cannot implement this trait — every future is its
-/// own type, and `join` pairs two *different* carriers. `Zip` is therefore
-/// container-scoped; the effect-level zip belongs to the machine spine (an
-/// effectful-transducer join), not here. Widening `Rhs` to a type parameter
-/// would break this scoping, so the trait keeps it associated.
+/// `Rhs` and `Zipped` are associated types, which assumes one carrier
+/// family. A future cannot implement this trait: every future is its own
+/// type, and `join` pairs two carriers that differ. `Zip` is therefore
+/// scoped to containers. The zip at the level of effects belongs to the
+/// machine spine, as a join of effectful transducers, and not here.
+/// Widening `Rhs` to a type parameter breaks that scoping, so the trait
+/// keeps it associated.
 ///
-/// # Future directions
-/// * `traverse` — deferred by decision. Both futures are additive: a
-///   concrete `try_map` family, and/or the brand-generic
-///   `traverse::<F, _, _>` (witnessed compiling on stable; pays the
-///   mandatory-annotation tax at every call because a concrete value has
-///   multiple brand decompositions and no solver can choose one).
-/// * generic `lift_a2` (needs a Map bound on `FAB`; bound-plumbing
-///   deferred with it).
+/// Two directions stay deferred, and both are additive. `traverse` is
+/// deferred by decision, in two shapes. One is a concrete `try_map`
+/// family. The other is the brand-generic `traverse::<F, _, _>`, which is
+/// witnessed compiling on stable. It pays a mandatory annotation at every
+/// call, because a concrete value has several brand decompositions and no
+/// solver chooses one. A generic `lift_a2` is deferred with its bound
+/// plumbing, since it needs a `Map` bound on `FAB`.
 pub trait Zip<A, B> {
     /// `F<B>` for the same carrier — the right-hand side of the
     /// structure map (the `Add<Rhs>` convention).
@@ -292,12 +318,12 @@ impl<A> Pointed<A> for Vec<A> {
     }
 }
 
-/// The cartesian product — THE list applicative. Materializes |a|·|b|
-/// pairs, so its duplication cost is visible in the bounds instead of
-/// hidden: `A` is duplicated per column, and each row duplicates the
-/// whole `other` vector (`Vec<B>: Comonoid`, i.e. `B: Clone` through the
-/// blanket — `B: Comonoid` alone cannot duplicate out of storage because
-/// `dup` takes ownership).
+/// The cartesian product: the list applicative. It materializes |a|·|b|
+/// pairs, so its duplication cost stands in the bounds rather than out of
+/// sight. The impl duplicates `A` once per column, and each row duplicates
+/// the whole `other` vector. That is `Vec<B>: Comonoid`, which is
+/// `B: Clone` through the blanket impl. `B: Comonoid` alone cannot
+/// duplicate a value out of storage, because `dup` takes ownership.
 impl<A: Comonoid, B> Zip<A, B> for Vec<A>
 where
     Vec<B>: Comonoid,
@@ -342,9 +368,9 @@ fn row_of<A: Comonoid, B>(a: A, row: Vec<B>) -> impl core::iter::Iterator<Item =
     })
 }
 
-/// Total element-wise zip of arrays: length is equal by construction (both
-/// `N`), so unlike [`ZipVec`] there is no truncation — the *total* monoidal
-/// structure. No duplication bound.
+/// Total element-wise zip of two arrays: both lengths are `N`, equal by
+/// construction, so nothing truncates, where [`ZipVec`] does. This is the
+/// total monoidal structure, and it needs no duplication bound.
 impl<A, B, const N: usize> Zip<A, B> for [A; N] {
     type Rhs = [B; N];
     type Zipped = [(A, B); N];
@@ -357,20 +383,23 @@ impl<A, B, const N: usize> Zip<A, B> for [A; N] {
     }
 }
 
-/// Same carrier, second monoidal structure: element-wise, truncating
-/// ("ZipList"). **No duplication bounds at all** — non-`Clone` elements
-/// welcome. One carrier, two lawful `Zip`s: the structure is a choice,
-/// not a property.
+/// The same carrier under a second monoidal structure: element-wise and
+/// truncating, the ZipList.
 ///
-/// Vocabulary note (in the semigroupoids tradition): this instance is
-/// `Apply`, **not** `Applicative` — a lawful `pure` would be the infinite
+/// It carries no duplication bound at all, so an element that is not
+/// `Clone` is welcome. One carrier has two lawful `Zip`s, which makes the
+/// structure a choice, not a property of the carrier.
+///
+/// # Laws
+/// In the vocabulary of the semigroupoids tradition, this instance is
+/// `Apply`, and not `Applicative`. A lawful `pure` is the infinite
 /// repetition, which a strict finite carrier cannot represent. The unit is
-/// absent by theorem, not omission.
+/// absent by theorem, not by omission.
 pub struct ZipVec<A>(
-    /// The public field is the interface (the carrier exception, cf.
-    /// [`crate::machines::Pair`]): the wrapper *is* a `Vec` under its
-    /// second monoidal structure, and `.0` is how the vector goes in and
-    /// comes back out.
+    /// The public field is the interface, which is the carrier exception
+    /// that [`crate::machines::Pair`] also takes. The wrapper is a `Vec`
+    /// under its second monoidal structure, and `.0` is how the vector
+    /// goes in and comes back out.
     pub Vec<A>,
 );
 impl<A, B> Zip<A, B> for ZipVec<A> {
@@ -423,8 +452,9 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// CANARY, not a law: failure on a future toolchain is information
-    /// (std's in-place specialization changed), not a bug in this crate.
+    /// A canary, not a law: a failure on a future toolchain is
+    /// information, that std's in-place specialization changed, and not a
+    /// bug in this crate.
     #[test]
     fn inplace_reuse_canary() {
         let v: Vec<u64> = vec![7; 1000];

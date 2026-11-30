@@ -16,9 +16,10 @@
 //! Each consumer declares what it requires. The compiler compares the two and
 //! rejects the pair that does not match.
 //!
-//! To rewrite an existing application, use [`mtd`]. It gives these types at std's
-//! own module paths. Read the [`mtd::rewriting`] guide before you start. This page
-//! documents the library underneath.
+//! To convert an existing application, use [`mtd`]. It gives these types at std's
+//! own module paths, so a module converts one at a time. Read the
+//! [`mtd::rewriting`] guide before you start. This page documents the library
+//! underneath.
 //!
 //! ```
 //! use machines::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
@@ -87,10 +88,11 @@
 //!   which is not a band (`Square.list-corner`, `bag-corner`, `set-corner`,
 //!   `stutter-exact`, `not-a-band`). [`execution::Satisfies`] is the refinement order.
 //!   Finiteness is the powerset of {ends, stalls, never} under inclusion, and the exit clause
-//!   two bits; each adapter's image and universal preimage are a Galois connection. A need
-//!   met by two streams is met by their chain (`Meet.chained-is-meet` proves the converse
-//!   for every clause but finiteness).
-//! * **A state is a monoid action.** [`machines::MutatedBy`] eats items. `items.fold(state)`
+//!   two bits; each adapter's image and universal preimage are a Galois connection. A
+//!   requirement met by two streams is met by their chain (`Meet.each⇒chained-meets`).
+//!   The converse holds for idempotence, order and the exit clause
+//!   (`Meet.chained-meets⇒each`) and fails for finiteness (`Meet.chained-not-meet`).
+//! * **A state is a monoid action.** [`machines::MutatedBy`] takes items. `items.fold(state)`
 //!   twice is the fold of the two streams chained (`Action.feed-++`). A state may claim a
 //!   contract exactly when its step keeps that contract's equations (`Square.exact`).
 //!   Every fold factors through [`machines::Endo`] (`Cayley.endo-unique`).
