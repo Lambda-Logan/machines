@@ -7,11 +7,18 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 //! # machines
 //!
-//! No loops. A stream says what it means. An answer says what it needs. The compiler checks
-//! one against the other.
+//! This crate replaces loops with folds, and checks at compile time that a fold's
+//! requirements match what its input promises.
 //!
-//! Rewriting an application? Use `machines::mtd`: std's paths, this crate's types. Read its
-//! `rewriting` guide first. This page is the library underneath.
+//! The failure it prevents is a wrong answer that looks right: an answer that
+//! quietly depended on the arrival order, on an item that was sent twice, or on a
+//! stream that ended early. Each stream declares four properties of its items.
+//! Each consumer declares what it requires. The compiler compares the two and
+//! rejects the pair that does not match.
+//!
+//! To rewrite an existing application, use [`mtd`]. It gives these types at std's
+//! own module paths. Read the [`mtd::rewriting`] guide before you start. This page
+//! documents the library underneath.
 //!
 //! ```
 //! use machines::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
@@ -44,17 +51,18 @@
 //! * [`iter`] — iterators with contracts, and their combinators; `items.fold(state)`.
 //! * [`collections`] — std's collections read as streams with contracts, and `vec!`. A
 //!   `Vec` carries the contract of the stream it holds, and offers each method only where
-//!   that contract makes its answer true. std's channels are mtd's (`machines::mtd::sync::mpsc`).
+//!   that contract makes its answer true. The channels are in [`mtd::sync::mpsc`].
 //! * [`std_iters`] — std's iterators over values (texts, paths, ranges, `Option`), std's I/O
 //!   sources, and std's adapters over them, each with the strongest contract true of it.
-//!   The `machines::mtd` crate lays all of this out at std's paths.
+//!   The [`mtd`] module lays all of this out at std's paths.
 //! * [`machines`] — states ([`machines::MutatedBy`], which may refuse an item, and
 //!   [`machines::InfalliblyMutatedBy`], which does not; [`machines::HasUnit`],
 //!   [`machines::Monoid`]), machines ([`machines::Machine`]: behaviour through `&self`, a
 //!   state apart, steps that can stop, and a footnote), run by [`machines::Machine::fold_wrapped`]
 //!   and [`machines::Machine::fold`], and the arrow vocabulary that composes them.
-//! * [`push_based`] — a faucet pumps its items into a sink: a machine with its state inside
-//!   ([`machines::BlackboxMachine`]).
+//! * [`push_based`] — the source drives the fold. A [`push_based::Faucet`] gives each
+//!   item to a [`push_based::Sink`], and [`machines::BlackboxMachine`] is a machine
+//!   that holds its own state.
 //! * [`fold`] and [`scan`] — summaries and the folds that run them; [`scan::Running`] reads
 //!   a fold after every item.
 //! * [`data`] — graded functors and `Zip`.
@@ -101,40 +109,9 @@
 //! * **Functors are graded** by how often they call the closure: [`data::MapOnce`]
 //!   (`FnOnce`), [`data::MapFn`] (`Fn`).
 //!
-//! ## The grid — shapes × drivers
-//! One shape recurs whichever end drives the stream; the crate is that grid, filled where a
-//! use exists, with the reason stated where empty. Columns: pulled (a [`machines::Machine`]
-//! over an [`iter::Iterator`]) and pushed (a [`push_based::Faucet`] into a
-//! [`push_based::Sink`]). The machines are the same in both: pushing into a machine put in
-//! front of a sink is pulling through it[^p1].
-//!
-//! | shape | pulled | pushed |
-//! |---|---|---|
-//! | source | `from_std`, `from_unseen`, `declare`, `unfold`, `forever`; `std_iters`; `collections`; mtd's `sync::mpsc` | every iterator; a faucet of one's own (a walk that reads the sink's heartbeat) |
-//! | map | `Map` (a closure is a machine), `Values`, `Filter`, `Each` (a fold per item) | the same machines, in front of a sink |
-//! | step with memory | `Mealy`, `Enumerate`, `FirstSeen`, `PerKey` | a [`machines::BlackboxMachine`] |
-//! | compose | `then` | `then`, started (`start_at`) |
-//! | product (fanout) | `Pair` (comonoid-gated; yields `These`); a gap is a shift, not a zip[^p2] | `Pair`, started |
-//! | choice (fanin) | `EachSide`, `EachKey` | the same |
-//! | failure | `until_err` (stop at the first; a machine or a stream), `errors_into` (collect them), `try_fold` | `try_folding(state)` |
-//! | eliminators | `fold_wrapped`, `fold` (a machine's), `items.fold(state)`, `collect`, `Through::end`; `scan::Running` reads at every step | `pump_into`, `ended`, `finish` |
-//! | zip (two producers) | `zip`, `merge`, `merge_sorted`, `join`, and any `Tee` | **walled**: pairing two pushed streams suspends a producer |
-//!
-//! Cells left empty, each with its reason, so the refusals are argued with rather than
-//! re-proposed:
-//! * **pushed→pulled bridge** (drive a faucet as an `Iterator`): requires suspending the
-//!   producer — the zip wall itself. The cheap direction (every iterator is a faucet) is
-//!   shipped; the expensive one is the wall.
-//! * **raw comonadic `duplicate` on machines**: a state copy at every step, an
-//!   allocation the signature would not admit to. The useful part is [`scan::Running`],
-//!   which asks for `State: Wysiwyg + Clone` and says so; the full map is `MooreComonad.agda`,
-//!   where duplication costs nothing.
-//! * **`premap` on a state**: subsumed. Sources carry `map`, and a map before a machine
-//!   is [`machines::Map`] followed by [`machines::Compose::then`].
-//! * **a reified applicative `Fold` struct**: its combine is already the pair state
-//!   `(A, B)`, folded in one pass (`items.fold((a, b))`; `finish-split` in
-//!   `FinishPair.agda`), or [`machines::Pair`] for machines; a struct would add ergonomics,
-//!   not power.
+//! ## The grid
+//! One shape recurs whichever end drives the stream. `docs/design-grid.md`
+//! gives the grid, and the reason each empty cell is empty.
 //!
 //! ## Laws
 //! Laws on traits are promises, as with `Ord`: breaking one is a logic error, not
@@ -146,7 +123,7 @@
 //! law of that trait. Proofs are in `agda/` (see its README);
 //! facts about Rust itself are tests.
 //!
-//! ## Walls — what this crate cannot say, and why
+//! ## Limits — what this crate cannot say, and why
 //! * **No HKT tower.** Expressibility is not the wall — brands (defunctionalized
 //!   constructors) encode it. The wall is solver economics: a concrete type has several
 //!   brand decompositions and the trait solver cannot see brands, so every
@@ -178,46 +155,9 @@
 //!   specialization internals; the crate states the value-level law and pins the reuse
 //!   with a canary test only.
 //!
-//! ## Deferred — named, scoped, and additive
-//! Each item is a pure addition when taken up; none constrains today's API.
-//! * **Plans, and two requests in flight**: `Plan`s, and a `Together` schedule for two of
-//!   them built only by an `unsafe fn apart` that claims their requests independent. Both
-//!   are commented out at the end of `nonblocking`'s source, with their docs. A different
-//!   design of both, with many requests in flight, is `nonblocking::experimental` (feature
-//!   `experimental`).
-//! * **A contract for tree folds**: the folds of [`cata`] read children in declaration
-//!   order and check nothing (a TODO in the source of `cata::run`).
-//! * **Lending machines**: yields that borrow the state (`type Yields<'s>`). Behaviour is
-//!   `&self` and the state is apart, so the borrow is of the state, not the machine;
-//!   viable today at an HRTB-ceremony tax (rust-lang/rust#87479).
-//! * **Async-machine tier** (`Pin<&mut State>` stepping): a future is a machine whose
-//!   step needs pinning. [`nonblocking::Handler`] covers I/O without it.
-//! * **Plan/builder surface**: a macro compiling await/yield-style code to plans (see the
-//!   first item). `plan!`, in `nonblocking::experimental`, is one.
-//! * **`traverse`**: a concrete `try_map` family and/or brand-generic `traverse`.
-//! * **`fold_with(alg: impl Fn(Layer<B>) -> B)`** as the fold signature: it cannot carry an
-//!   environment to the algebra (the banana-as-signature argument in [`cata`]'s docs).
-//! * **Generic `lift_a2`/`zip_with`**: blocked only on map-bound plumbing over `Zipped`.
-//! * **`brands` module**: functor composition on stable via defunctionalized
-//!   constructors; opt-in, annotation-taxed.
-//! * **`Protocol`** (typestate fragment): inherits the protocol-completion wall.
-//! * **Creusot/Pearlite annotations**: laws are kept in one greppable doc format so
-//!   mechanization stays mechanical.
-//! * **std's iterators that are not stable at the MSRV (1.80)**, each to take a contract
-//!   from [`std_iters`] or a doppelgänger when the MSRV reaches it: `iter::repeat_n` and
-//!   `RepeatN` (1.82); `Vec::extract_if` and `LinkedList::extract_if` (1.87);
-//!   `HashMap::extract_if` and `HashSet::extract_if` (1.88); `BTreeMap::extract_if`,
-//!   `BTreeSet::extract_if` and the free function `iter::chain` (1.91); the iterators of
-//!   the `core::range` types (1.95 and later). Unstable
-//!   still: `sync::mpmc`, `iter::{FromCoroutine, Intersperse, IntersperseWith, ArrayChunks,
-//!   MapWindows, ByRefSized}`, `binary_heap::{IntoIterSorted, DrainSorted}`, B-tree cursors,
-//!   `String::into_chars`, `net::IntoIncoming`, `CStr::bytes`, `os::unix::net::{Messages,
-//!   ScmRights, ScmCredentials}`, `ascii::Char`, `ByteStr`, `error::Source` and
-//!   `async_iter`. `os::windows::ffi::EncodeWide` is Windows-only and untested here;
-//!   `str::LinesAny` is deprecated (use `Lines`).
-//!
-//! Out of scope: running machines on several threads. If it comes, it belongs behind a
-//! handler, where the state is already apart from the behaviour.
+//! ## Deferred
+//! Features that are named, scoped and not built yet are listed in
+//! `docs/roadmap.md`.
 //!
 //! ## Features
 //! `no_std` with `alloc`. The `std` feature (on by default) adds the machines that hash

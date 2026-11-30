@@ -33,7 +33,6 @@
 
 // This module was its own crate and had std's prelude. As a module of a `no_std`
 // crate it must name what it uses. The `lint` feature turns `std` on.
-use ::std::borrow::ToOwned;
 use ::std::string::{String, ToString};
 use ::std::vec::Vec;
 use ::std::{format, vec};
