@@ -7,6 +7,9 @@ license = "MPL-2.0"
 rust-version = "1.88"
 description = "The `plan!` macro of machines's `nonblocking::experimental`: straight-line code with waits, compiled to a state machine whose state is data."
 repository = "https://github.com/Lambda-Logan/machines"
+readme = "README.md"
+keywords = ["state-machine", "effects", "plan", "machines"]
+categories = ["development-tools::procedural-macro-helpers"]
 
 [lib]
 proc-macro = true

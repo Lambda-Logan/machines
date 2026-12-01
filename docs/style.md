@@ -129,7 +129,10 @@ Terms that stay, with the gloss required at first use:
 
 Backticked `machines` is always followed by "crate" or "module", or is part of a
 path. The old name `affine-cat` appears only in `CHANGELOG.md`, in the README's
-installation note, and in `reports/`, which is a historical record.
+installation note, in this section, and in `reports/`, which is a historical
+record. One exception is justified, and it is marked: the migration table in
+`src/push_based.rs` names `affine-cat` 0.3.0, because that release's
+documentation holds the old names.
 
 ## 6. Checks
 
@@ -137,19 +140,73 @@ Run the checker from the repository root. It reads files only, and it needs no
 build:
 
 ```sh
-python3 scripts/style-check.py            # one line per finding
-python3 scripts/style-check.py --count    # one line per rule
+python3 scripts/style-check.py                 # one line per finding
+python3 scripts/style-check.py --count         # one line per rule
+python3 scripts/style-check.py --rule 1        # the findings of one rule
+python3 scripts/style-check.py --files README.md src/iter.rs
+python3 scripts/style-check.py --self-test     # the checker's own test cases
 ```
 
-The checker reads prose only. It skips code inside a fenced block, and it blanks
-every inline code span before it matches, because an identifier is exempt from
-the vocabulary rules. It joins each paragraph before it blanks, so a code span
-broken across two lines is still one span. A line that carries
-`ste-exception(<n>)` is exempt from rule `<n>`.
+The checker reads these files:
+
+* the `///` and `//!` lines of `src/`, `derive/src/` and `plan/src/`;
+* the `///` and `//!` lines and the whole-line `//` comments of `examples/`,
+  `tests/` and `benches/`, one level deep;
+* `README.md`, `HAZARDS.md`, `CHANGELOG.md`, `derive/README.md`,
+  `plan/README.md` and `docs/*.md`, except this file, which quotes the words it
+  bans.
+
+In those files, the checker reads prose only. It skips fenced code blocks, HTML
+comments, lines that start with `<`, and link reference definitions
+(`[name]: path`). A `//` comment line is code, not prose, when it ends in `;`,
+`{` or `}`, or when it contains `);` or ` // `. A `//` comment line is also code
+when it starts with `let `, `fn `, `use `, `pub `, `impl `, `error[`, `|`, `=`,
+`-->`, `.`, `#[` or `<`. A banner such as `// ---- name ----` is not prose. An
+indented `//` line outside a list item is quoted output, not prose.
+
+The checker divides prose into units. A unit is a paragraph, a list item with
+its continuation lines, one table cell, a heading or a footnote. A unit ends at a
+blank line, at a fence line, or at a Rust line that is not a comment. It also
+ends where `//!`, `///` and `//` change. The checker joins the lines of each
+unit. Then it blanks every inline code span and every link target, because an
+identifier is exempt from the vocabulary rules. A code span broken across two
+lines is still one span. Every rule reads this joined, blanked text.
+
+For rule 1, the checker divides each unit into sentences. A sentence ends at
+`.`, `!` or `?`, after any closing `)`, `"`, `*`, `_` or `]`, and before
+whitespace. The next sentence can start with any character. The abbreviations
+of rule 12, "cf." and "viz." do not end a sentence. A quotation that ends in
+`.`, `!` or `?` and continues in lowercase does not end a sentence. A code span
+is one word. A token with no letter and no digit, such as `—` or `=`, is not a
+word. A sentence that starts with an imperative verb from the checker's list
+(`IMPERATIVES`) is an instruction, and its limit is 20 words. The limit of every
+other sentence is 25 words. A finding gives the line where the sentence starts.
+
+The checker also matches words for rules 4, 5, 9, 10, 12, 13, 14 and 18. Rule 9
+checks only "promise" and "wall" from the table in section 4. Rule 14 checks
+"-ize", "-ization" and "-yze" words, and "behavior" and "canceled". It does not
+check "size", "prize" or "seize".
+
+A marker `ste-exception(<n>)` exempts one sentence from rule `<n>`. The marker
+covers the sentence that starts on the marker's line or on the line directly
+after the marker. A `//` marker can continue on the next `//` lines, and it ends
+at the first line that ends in a full stop. A marker directly above a table
+covers every cell of that table. A rule 9 marker also covers a section 4 word
+that the checker reports under rule 10, such as "eats".
+
+The checker does not cover these:
+
+* rules 2, 3, 6, 7, 8, 11, 15, 16, 17, 19 and 20;
+* the words of section 4, except "promise", "wall", "eats", "seam" and
+  "doppelgänger";
+* "just" and "of course" (rule 13);
+* `//` comments in `src/`, `derive/` and `plan/`, a `//` comment after code on
+  the same line, and the `src/` files of a test crate;
+* indented code blocks with no fence, and Markdown files outside the list above.
 
 Do not check this by grep alone. A one-line grep over doc comments reports the
-`Faucet` trait, the `eat` method and every `use` line inside a doc example, none
-of which is a defect. The first version of this section did exactly that, and 30
+`Faucet` trait, the `eat` method and every `use` line inside a doc example. None
+of these is a defect. The first version of this section did exactly that, and 30
 of its 31 reports were wrong.
 
 The greps below find the words the checker keys on. They are a starting point
@@ -172,15 +229,18 @@ rg -niw 'simply|obviously|basically|essentially|roughly' --glob '**/*.rs' --glob
 rg -n 'see (above|below)' --glob '**/*.rs' --glob '**/*.md'
 
 # Rule 14: spelling
-rg -niw 'behavior|canceled|normalize' --glob 'src/**/*.rs' --glob 'docs/*.md'
+rg -niw 'behaviors?|canceled|\w+(iz|yz)(e|es|ed|ing|ation|ations)' --glob 'src/**/*.rs' --glob 'docs/*.md'
+
+# Rule 9: the vocabulary of section 4 that the checker keys on
+rg -niw 'promis(e|es|ed|ing)|walls?' --glob '**/*.rs' --glob '**/*.md'
 
 # Rule 10: metaphor (identifiers are exempt, so blank code spans first)
 rg -N --no-filename '^\s*//[!/]' src/ | sed 's/`[^`]*`/CODE/g' \
-  | rg -niw 'eats?|pumps?|faucets?|seams?|walls?|husks?|doppelg\w+|heartbeats?'
+  | rg -niw 'eats?|pumps?|faucets?|seams?|husks?|doppelg\w+|heartbeats?'
 
 # Rule 5 of section 5: the crate name must carry a head noun
 rg -nP '`machines`(?!\s+(crate|module))' --glob '**/*.rs' --glob '**/*.md'
 ```
 
-Every edit must keep `cargo test --workspace --features lint` at 460 passing and
-`--features experimental,lint --release` at 522.
+Every edit must keep `cargo test --workspace --features lint` and
+`cargo test --workspace --features experimental,lint --release` passing.

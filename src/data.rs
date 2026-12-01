@@ -1,7 +1,9 @@
 //! # `data` — map inside a container
 //!
 //! ```
-//! use machines::data::{map_in_place, MapFn, MapOnce};
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::data::{map_in_place, MapFn, MapOnce};
 //! assert_eq!(Some(2).fmap_once(|x| x + 1), Some(3)); // at most one call: FnOnce
 //! assert_eq!(vec![1, 2].fmap(|x| x * 10), vec![10, 20]); // many calls: Fn
 //! let mut xs = [1, 2, 3];
@@ -17,9 +19,12 @@
 //! # Laws
 // ste-exception(4): the gloss for "graded functor" is quoted from docs/style.md, section 4.
 //! [`MapOnce`] and [`MapFn`] are graded functors. A functor is graded by how many times it
-//! calls the closure. Identity and composition hold pointwise for each one
-//! (`agda/Holes.agda`: `map-id`, `map-∘`, `map-shape`). [`Zip`] is the monoidal presentation
-//! of an applicative, with no boxes.
+//! calls the closure. That grading is argued, not proved. For a pure map of a container, the
+//! identity and composition laws, and that a map keeps the shape, are proved (`Holes.map-id`,
+//! `Holes.map-∘`, `Holes.map-shape`). [`Zip`] is read as the monoidal
+//! presentation of an applicative, with no boxes. That reading is argued, not proved. The
+//! tests `zip_associativity_and_bounds` and `pointed_units` check associativity and the unit
+//! on a few values.
 //!
 //! # Limits
 //! This module holds the graded consuming functors, the lawful in-place map, and the
@@ -117,8 +122,12 @@ pub trait MapOnce<A>: MapFn<A> {
 /// Functor whose map runs in sequence, and may run many times.
 ///
 /// The `Fn` grade requires that the captures survive repeated calls, which
-/// is a comonoid condition on the environment. It requires that the
-/// closure keep no state of its own.
+/// is a comonoid condition on the environment. `Fn` calls the closure
+/// through a shared reference, and it does not prevent interior
+/// mutability: a closure that owns a `Cell` can count its calls. So the
+/// laws hold only for a closure whose answer depends on its argument
+/// alone. The crate requires that separately, and the compiler does not
+/// check it.
 ///
 /// # Laws
 /// Identity and composition, as in [`MapOnce`].
@@ -165,22 +174,32 @@ impl<A> MapOnce<A> for Box<A> {
     }
 }
 functor_seq!(alloc::collections::VecDeque<A> => alloc::collections::VecDeque<B>);
-/// The crate's `Vec`: each item mapped once, in order; the result claims what this one did,
-/// since a map keeps every guarantee. `cata`'s holes map through it.
-impl<A, G> MapFn<A> for crate::collections::Vec<A, G> {
-    type Output<B> = crate::collections::Vec<B, G>;
-    fn fmap<B>(self, f: impl Fn(A) -> B) -> crate::collections::Vec<B, G> {
-        crate::collections::Vec::<A, G>::remapped(self.into_items().into_iter().map(f).collect())
+/// The crate's `Vec`: each item mapped once, in order. The result claims what this one did,
+/// with the keys forgotten ([`Rekeyed`](crate::execution::Rekeyed)), as the crate's `map`
+/// does. `f` may change a pair's key, and an order per key spoke of the old keys.
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{collections::{BTreeMap, HashMap}, data::MapFn};
+/// let pairs = Vec::from_stream(HashMap::from([(1u32, 10u32), (2, 20)]));
+/// let one_key = pairs.fmap(|(_, v)| (0u32, v));
+/// // error: this stream has no order that is the same on every run, and this consumer needs one
+/// let last: BTreeMap<u32, u32> = one_key.into_iter().collect();
+/// ```
+impl<A, G: crate::execution::Clauses> MapFn<A> for crate::collections::Vec<A, G> {
+    type Output<B> = crate::collections::Vec<B, crate::execution::Rekeyed<G>>;
+    fn fmap<B>(self, f: impl Fn(A) -> B) -> Self::Output<B> {
+        crate::collections::Vec::<A, G>::rekeyed(self.into_items().into_iter().map(f).collect())
     }
 }
 impl<A> MapFn<A> for Vec<A> {
     type Output<B> = Vec<B>;
     /// # Hazard
-    /// This map may reuse the allocation, and the crate does not promise
+    /// This map may reuse the allocation, and the crate does not declare
     /// that it does. `self` is owned, so it is unique, and where the
     /// source and target layouts match, the call compiles to std's
     /// in-place collect. That reuse depends on unstable std internals
-    /// (specialization), so it is observed behaviour, not a contract. Do
+    /// (the `specialization` feature), so it is observed behaviour, not a contract. Do
     /// not write code that needs it. A canary test pins the observation,
     /// and a failure on a future toolchain is information, not a bug.
     /// A pointer comparison across a transfer of ownership raises a
@@ -191,15 +210,18 @@ impl<A> MapFn<A> for Vec<A> {
     }
 }
 
-/// Maps a slice in place: the endo-map transport of a pure `fmap`, which
-/// `&mut`'s proof of uniqueness licenses.
+/// Maps a slice in place: the endo-map transport of a pure `fmap`, for an
+/// `f` that reads no other state.
 ///
 /// # Laws
 /// `map_in_place(&mut xs, f)` ≡
-/// `xs = take(xs).fmap(|mut a| { f(&mut a); a })`. A mutation through a
-/// unique reference is observationally a pure function on values, and
-/// RustHorn's prophecy-pair model of `&mut` is the formal statement of
-/// that.
+/// `xs = take(xs).fmap(|mut a| { f(&mut a); a })`, where `f` reads no
+/// state but its argument and lets nothing escape. A unique borrow alone
+/// proves neither. An `f` that adds a counter from a static `AtomicU32`
+/// maps two equal slices `[0]` to `[0]` and `[1]`. Under the condition, a
+/// change through a unique reference is a function of the value alone.
+/// RustHorn's prophecy-pair model of `&mut` states that formally (argued
+/// here, not proved).
 ///
 /// # Design
 /// A Pearlite annotation discharges this law in Creusot. The laws stay in
@@ -229,6 +251,9 @@ pub fn map_in_place<A>(xs: &mut [A], f: impl Fn(&mut A)) {
 
 /// The unit of an applicative: `pure : A -> F<A>`, the identity for
 /// [`Zip`] up to the unit isomorphism `F<((), A)> ≅ F<A>`.
+///
+/// # Laws
+/// The unit law is argued, not proved. The test `pointed_units` checks it for `Option`.
 ///
 /// # Design
 /// This trait is split from [`Zip`], because not every lawful `Zip` has a
@@ -263,8 +288,8 @@ pub trait Pointed<A> {
 /// Widening `Rhs` to a type parameter breaks that scoping, so the trait
 /// keeps it associated.
 ///
-/// Two directions stay deferred, and both are additive. `traverse` is
-/// deferred by decision, in two shapes. One is a concrete `try_map`
+/// Two directions stay deferred, and both are additive. The crate defers
+/// `traverse` by decision, in two shapes. One is a concrete `try_map`
 /// family. The other is the brand-generic `traverse::<F, _, _>`, which is
 /// witnessed compiling on stable. It pays a mandatory annotation at every
 /// call, because a concrete value has several brand decompositions and no
@@ -318,7 +343,7 @@ impl<A> Pointed<A> for Vec<A> {
     }
 }
 
-/// The cartesian product: the list applicative. It materializes |a|·|b|
+/// The cartesian product: the list applicative. It materialises |a|·|b|
 /// pairs, so its duplication cost stands in the bounds rather than out of
 /// sight. The impl duplicates `A` once per column, and each row duplicates
 /// the whole `other` vector. That is `Vec<B>: Comonoid`, which is
@@ -393,8 +418,8 @@ impl<A, B, const N: usize> Zip<A, B> for [A; N] {
 /// # Laws
 /// In the vocabulary of the semigroupoids tradition, this instance is
 /// `Apply`, and not `Applicative`. A lawful `pure` is the infinite
-/// repetition, which a strict finite carrier cannot represent. The unit is
-/// absent by theorem, not by omission.
+/// repetition, which a strict finite carrier cannot represent (argued, not
+/// proved). So the crate leaves out the unit on purpose.
 pub struct ZipVec<A>(
     /// The public field is the interface, which is the carrier exception
     /// that [`crate::machines::Pair`] also takes. The wrapper is a `Vec`
@@ -453,7 +478,7 @@ mod tests {
     }
 
     /// A canary, not a law: a failure on a future toolchain is
-    /// information, that std's in-place specialization changed, and not a
+    /// information, that std's in-place specialisation changed, and not a
     /// bug in this crate.
     #[test]
     fn inplace_reuse_canary() {

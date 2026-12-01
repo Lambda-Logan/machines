@@ -1,7 +1,9 @@
 //! # `execution` — the contract a stream declares about how it runs
 //!
 //! ```
-//! use machines::{collections::HashSet, fold::{Last, Sum}, prelude::*, vec};
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::{collections::HashSet, fold::{Last, Sum}};
 //! // `vec!` carries the list contract: it declares an order, so it has a last item.
 //! assert_eq!(vec![2u32, 2, 87].into_iter().fold(Last(0)), Last(87));
 //! // A set declares no order, and a total requires none.
@@ -64,16 +66,16 @@
 //! `Idempotent`, `AnyOrder`, `AnyEnding` and `AnyExit` accept every stream. So
 //! [`Any`] = `Needs<Idempotent, AnyOrder, AnyEnding, AnyExit>` requires nothing, and
 //! [`Strict`] = `Needs<RepeatsMatter, ConsistentOrder, AnyEnding, AnyExit>` requires each
-//! item once, in order. The finiteness of a requirement is the set of behaviours it accepts:
-//! `AlwaysEnds`, a stream that ends; `EndsOrStalls`, one that ends or waits; `NeverEnds`, one
-//! that never ends.
+//! item once, in order. The finiteness of a requirement is the set of behaviours it accepts.
+//! `AlwaysEnds` accepts a stream that ends. `EndsOrStalls` accepts one that ends or waits,
+//! and `NeverEnds` accepts one that never ends.
 //!
 //! Contracts with a name of their own:
 //!
 //! * [`Plain`] — the list contract: what arrays and `vec!` provide.
 //! * [`Text`] — the same, for texts.
 //! * [`Stutters`] — in order, and repeats are noise.
-//! * [`ByHand`] — a hand-written `Vec`, which claims nothing.
+//! * [`ByHand`] — a hand-written `Vec`: it ends, and it declares nothing of repeats or order.
 //!
 //! Requirements with a name of their own:
 //!
@@ -110,8 +112,8 @@
 //!    the arrival, and the sorted stream declares `ConsistentOrder`.
 //! 2. Hold an order from the start. A `BTreeSet` or a `BTreeMap` declares `ConsistentOrder`,
 //!    where a `HashSet` or a `HashMap` declares `AnyOrder`.
-//! 3. Keep the stream unordered, and ask for an answer that requires no order: a total, a
-//!    count, a set, `max`, `min`, `any`, `all`, or `Vec::from_stream`.
+//! 3. Keep the stream unordered, and ask for an answer that requires no order. Examples are
+//!    a total, a count, a set, `max`, `min`, `any`, `all` and `Vec::from_stream`.
 //!
 //! The first two fixes cost work at run time. The third costs nothing, and it is the right
 //! fix wherever the order was never part of the answer.
@@ -123,30 +125,40 @@
 //! ## Laws
 //!
 //! A contract is a set of equations on sequences, and a stream's meaning is its class under
-//! them. The four corners of idempotence × order are free algebras. The free monoid is the
-//! list, the free commutative monoid is the bag, and the free semilattice is the set. Those
-//! are three of the four corners: the list contract (Haskell's `[a]`), the bag and the set.
-//! The fourth corner is words with each run squashed to one, which is not a band
-//! (`agda/Square.agda`: `list-corner`, `bag-corner`, `set-corner`, `stutter-exact`,
-//! `not-a-band`).
+//! them. The free monoid is the list, the free commutative monoid is the bag, and the free
+//! semilattice is the set. Those are three of the four corners of idempotence × order: the
+//! list contract (Haskell's `[a]`), the bag and the set. The fourth corner is words with each
+//! run squashed to one, which is not a band (`Square.not-a-band`). `Square.list-corner` and
+//! `Square.set-exact` give the classes of the list and the set. `Square.bag-corner` proves only
+//! that two blocks commute. `Square.stutter-exact` gives the classes of the fourth corner over
+//! lists of naturals; for other items, it is argued. That the first three are free is argued,
+//! not proved.
 //!
-//! [`Satisfies`] is the refinement order, compared clause by clause. Idempotence and order
-//! are chains. Finiteness is the powerset lattice of {ends, stalls, never} under inclusion
-//! ([`Fin`]). The exit clause is two bits ([`Exits`]). Every meet is total ([`lattice`]).
+//! [`Satisfies`] is the refinement order: one contract refines another when it is at least as
+//! strong in every clause. So it is the product of four orders, one per clause. Idempotence
+//! is a chain. Unkeyed order is a chain, and keyed orders ([`Per`]) can be incomparable: no
+//! order holds between `Per<AnyOrder, ConsistentOrder>` and `Per<ConsistentOrder, AnyOrder>`.
+//! `Meet` models one level of `Per`; nested `Per` is argued. Finiteness is the powerset
+//! lattice of {ends, stalls, never} under
+//! inclusion ([`Fin`]). The exit clause is two bits ([`Exits`]). Every meet is total
+//! ([`lattice`]; `Lattice.meet-exact`, `Lattice.needMeet-exact`).
 //!
 //! An adapter's effect on finiteness is a relation on atoms. Its image is what the adapter
 //! provides. Its universal preimage is what it requires. The two form a Galois
-//! connection: an adapter's output contract and its input requirement determine each other
-//! (`image_and_preimage_are_adjoint`).
+//! connection: an adapter's output contract and its input requirement determine each other.
+//! `Lattice.galois` proves it for every relation. The test `image_and_preimage_are_adjoint`
+//! checks it on the crate's types.
 //!
 //! Chaining two streams gives no behaviour that neither of them gives. So a requirement met
 //! by each stream is met by the chain, and [`Plain`] is the unit of chaining. In every clause
-//! but finiteness the converse holds too (`agda/Meet.agda`: `each⇒chained-meets`,
-//! `chained-meets⇒each`, `plain-is-unit`; the proof models finiteness as the old three-point
-//! chain, and the exit clause without `SoFar`). A chain whose first stream stalls or never
-//! ends hides the second (`Meet.chained-not-meet`), and `Plain` is therefore not the top of
-//! the order: a server requires a stream that never ends, which `Plain` does not declare
-//! (`Meet.plain-is-not-top`).
+//! but finiteness the converse holds too (`Meet.each⇒chained-meets`,
+//! `Meet.chained-meets⇒each`, `Meet.plain-is-unit`). The proof models finiteness as the
+//! powerset of the three atoms (`Lattice.Fin`). It models the exit clause as two bits
+//! (`Lattice.Given`), and `SoFar` is the point `Lattice.prefixG`.
+//!
+//! A chain whose first stream stalls or never ends hides the second
+//! (`Meet.chained-not-meet`). So `Plain` is not the top of the order. A server requires a
+//! stream that never ends, and `Plain` does not declare one (`Meet.plain-is-not-top`).
 //!
 //! The traits at the end of this module compute what two streams provide together
 //! ([`Chained`], [`Zipped`], [`Merged`], [`Flattened`], [`Interleaved`], [`Joined`]).
@@ -157,13 +169,15 @@
 
 use core::marker::PhantomData as P;
 
-/// The contract vocabulary is the crate's own: every trait of this module that computes or
-/// compares contracts has this private supertrait, so no type outside the crate can declare
+/// The contract vocabulary is the crate's own. Every trait of this module that computes or
+/// compares contracts has this private supertrait. So no type outside the crate can declare
 /// itself a contract, or declare one contract stronger than another. A contract is stated
 /// only where the crate's traits make it a law: implementing [`crate::iter::Iterator`],
 /// [`crate::iter::IntoIterator`] or [`crate::machines::MutatedBy`].
-/// ```compile_fail
-/// use machines::execution::*;
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::execution::*;
 /// struct Mine;
 /// impl Clauses for Mine {
 ///     type Idempotence = RepeatsMatter;
@@ -172,8 +186,30 @@ use core::marker::PhantomData as P;
 ///     type ExitPolicy = CanExitEarly;
 /// }
 /// ```
+/// A relation between contracts is the crate's on both sides. A type outside the crate is
+/// not a clause that a requirement accepts:
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::execution::*;
+/// struct MyOrder;
+/// impl OrderMetBy<MyOrder> for ConsistentOrder {}
+/// ```
+/// Nor is a keyed level built on one a contract:
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::execution::*;
+/// struct MyOrder;
+/// type Mine = Provides<RepeatsMatter, Per<Per<MyOrder, MyOrder>, MyOrder>, AlwaysEnds, CanExitEarly>;
+/// fn contract<G: Clauses>() {}
+/// contract::<Mine>();
+/// ```
 pub(crate) mod sealed {
     pub trait Sealed {}
+    /// The given side of a relation is the crate's too.
+    pub trait Over<Given> {}
+    impl<N: Sealed, Given: Sealed> Over<Given> for N {}
     macro_rules! sealed { ($($t:ty),*) => { $(impl Sealed for $t {})* } }
     sealed!(
         super::RepeatsMatter,
@@ -207,39 +243,49 @@ pub(crate) mod sealed {
 /// # Laws
 /// A contract is a point of a product of four orders, one per clause, and [`Satisfies`] is
 /// that product order. The clauses are independent: a meet is taken clause by clause, and
-/// every meet is total ([`lattice::GivenMeet`], [`lattice::NeedMeet`]). The contract a state
-/// may claim is exactly the set of equations its step keeps[^p1].
+/// every meet is total ([`lattice::GivenMeet`], [`lattice::NeedMeet`]). In the idempotence
+/// and order clauses, the contract a state may claim is exactly the set of equations its step
+/// keeps[^p1]. For a stream of pairs, the order across keys is free exactly when steps for
+/// different keys commute[^p2].
 ///
-/// [^p1]: Proved in `agda/`: `Square.exact`.
+/// [^p1]: Proved in `agda/`: `Square.Laws.exact`.
+/// [^p2]: Proved in `agda/`: `Square.Keyed.keyed-sound`, `Square.Keyed.keyed-complete`.
 pub struct Execution<Idempotence, Consistency, Finiteness, ExitPolicy>(
     P<(Idempotence, Consistency, Finiteness, ExitPolicy)>,
 );
 
 /// Every item arrives once.
 ///
-/// Declare it where each event reaches the stream one time: an array, a `vec!`, the rows of a
-/// query that cannot redeliver. Require it where a second arrival changes the answer: a
-/// count, a total, a product, a position. Without it, a count includes a retried delivery
-/// twice, and a total comes out too large.
+/// Declare it where each event reaches the stream one time. Examples are an array, a `vec!` and the
+/// rows of a query that cannot redeliver. Require it where a second arrival changes the answer: a
+/// count, a total, a product, a position. Without it, a count includes a retried delivery twice,
+/// and a total comes out too large.
 ///
 /// A consumer that requires `RepeatsMatter` refuses a stream that declares [`Idempotent`]:
-/// ```compile_fail
-/// use machines::{execution::*, iter::{declare, Iterator}};
-/// let ids = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([7u32, 7, 9], "DB rows");
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
+/// // It stands for a set's members, from a source that may deliver one twice.
+/// let ids = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([7u32, 7, 9], "a literal array: each of its three items arrives once, in its written order; `Idempotent, AnyOrder` is weaker");
 /// // error: items of this stream may arrive more than once (a count of a set's rows)
 /// let n = ids.count();
 /// ```
 ///
 /// # Laws
 /// With [`ConsistentOrder`], `RepeatsMatter` is the list corner. Two arrivals are the same
-/// exactly when they are equal, so the stream is the free monoid, and the free monoid is the
-/// list[^p1]. With [`AnyOrder`] it is the bag corner, which is the free commutative monoid,
-/// and the free commutative monoid is the bag[^p2]. It is the stronger of the two idempotence
-/// values: it satisfies both requirements, where `Idempotent` satisfies only its own
-/// ([`IdempotenceMetBy`]).
+/// exactly when they are equal[^p1]. So the classes are the lists, and the list is the free
+/// monoid. A step extends in exactly one way to an action of the lists[^p2]: that is the
+/// universal property of the free monoid, in action form. With [`AnyOrder`] it is the bag
+/// corner, and its classes form a commutative monoid[^p3]. That those classes are the bags,
+/// the free commutative monoid, is argued, not proved.
+///
+/// It is the stronger of the two idempotence values: it satisfies both requirements, where
+/// `Idempotent` satisfies only its own ([`IdempotenceMetBy`]).
 ///
 /// [^p1]: Proved in `agda/`: `Square.list-corner`.
-/// [^p2]: Proved in `agda/`: `Square.bag-corner`.
+/// [^p2]: Proved in `agda/`: `Action.feed-unique`.
+/// [^p3]: Proved in `agda/`: `Square.bag-corner`.
 pub struct RepeatsMatter;
 /// A step may be retried: its item arrives again, right after itself.
 ///
@@ -252,33 +298,41 @@ pub struct RepeatsMatter;
 /// ([`AnyOrder`]). With that, a repeat may come at any later point: under `Idempotent` and
 /// `AnyOrder`, an earlier copy of what comes later is the same arrival[^p1].
 /// ```
-/// use machines::{execution::*, iter::declare, prelude::*};
-/// let _ = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u8], "a set").max();
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
+/// let _ = declare::<Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u8], "a literal array, each item once in its written order: `Idempotent, AnyOrder` is weaker").max();
 /// ```
 ///
 /// # Laws
 /// With [`AnyOrder`], `Idempotent` is the set corner. Two arrivals are the same exactly when
-/// they have the same members, so the stream is the free semilattice, and the free
-/// semilattice is the set[^p2]. With [`ConsistentOrder`] it is the stuttering corner, which
-/// is words with each run squashed to one. That corner is not a band[^p3]. It is the weaker
-/// of the two idempotence values, so every stream meets a requirement of `Idempotent`
-/// ([`IdempotenceMetBy`]).
+/// they have the same members[^p2]. So the classes are the finite sets. That the set is the
+/// free semilattice is argued, not proved. With [`ConsistentOrder`] it is the stuttering
+/// corner, which is words with each run squashed to one. That is proved over lists of
+/// naturals, and argued for other items. That corner is not a band[^p3].
+///
+/// It is the weaker of the two idempotence values, so every stream meets a requirement of
+/// `Idempotent` ([`IdempotenceMetBy`]).
 ///
 /// [^p1]: Proved in `agda/`: `Square.absorb`.
-/// [^p2]: Proved in `agda/`: `Square.set-corner`.
-/// [^p3]: Proved in `agda/`: `Square.stutter-exact`, `Square.not-a-band`.
+/// [^p2]: Proved in `agda/`: `Square.set-exact`.
+/// [^p3]: Proved in `agda/`: `Square.stutter-exact` (over lists of naturals),
+///     `Square.not-a-band`.
 pub struct Idempotent;
 /// The same order on every run.
 ///
-/// Declare it where the order comes from the content and not from an arrival: an array, a
-/// `vec!`, a `BTreeSet`, a `BTreeMap`, the bytes of a file. The order need not be sorted. It
+/// Declare it where the order comes from the content and not from an arrival. Examples are
+/// an array, a `vec!`, a `BTreeSet`, a `BTreeMap` and the bytes of a file. The order need not
+/// be sorted. It
 /// must only be the same on every run. Require it where the answer reads the order: `first`,
 /// `last`, `position`, `step_by`, `skip`, a running fold. Without it, the answer changes
 /// between runs, and no test reliably catches it.
 ///
 /// `step_by` requires `ConsistentOrder`, and a `HashSet` declares [`AnyOrder`]:
-/// ```compile_fail
-/// use machines::{collections::HashSet, prelude::*};
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::collections::HashSet;
 /// let ids = HashSet::from([1u32, 2, 3, 4]);
 /// // error: this stream has no order that is the same on every run
 /// let _ = ids.into_iter().step_by(2);
@@ -287,10 +341,14 @@ pub struct Idempotent;
 /// # Laws
 /// The order clause is a two-element chain, and `ConsistentOrder` is its stronger value: it
 /// satisfies both requirements ([`OrderMetBy`]). With [`RepeatsMatter`] it names the list
-/// corner, the free monoid[^p1]. `Per<ConsistentOrder, ConsistentOrder>` is this same value,
-/// read on a stream of pairs ([`Per`]).
+/// corner, where two arrivals are the same only when they are equal[^p1]. A step extends in
+/// exactly one way to an action of the lists[^p2]. That the list is the free monoid is
+/// argued, not proved.
+/// `Per<ConsistentOrder, ConsistentOrder>` is this same value, read on a stream of pairs
+/// ([`Per`]).
 ///
 /// [^p1]: Proved in `agda/`: `Square.list-corner`.
+/// [^p2]: Proved in `agda/`: `Action.feed-unique`.
 pub struct ConsistentOrder;
 /// No order that is the same on every run.
 ///
@@ -302,13 +360,14 @@ pub struct ConsistentOrder;
 ///
 /// # Laws
 /// `AnyOrder` is the weaker value of the order chain, so every stream meets a requirement of
-/// `AnyOrder` ([`OrderMetBy`]). With [`RepeatsMatter`] it names the bag corner, the free
-/// commutative monoid[^p1]; with [`Idempotent`] the set corner, the free semilattice[^p2].
-/// A stop that an arrival places in an `AnyOrder` stream leaves [`SoFar`], not a prefix
-/// ([`Cutting`]).
+/// `AnyOrder` ([`OrderMetBy`]). With [`RepeatsMatter`] it names the bag corner, whose
+/// classes form a commutative monoid[^p1]. With [`Idempotent`] it names the set corner, whose
+/// classes are exactly the finite sets[^p2]. That these are the free commutative monoid and
+/// the free semilattice is argued, not proved. A stop that an arrival places in an `AnyOrder`
+/// stream leaves [`SoFar`], not a prefix ([`Cutting`]).
 ///
 /// [^p1]: Proved in `agda/`: `Square.bag-corner`.
-/// [^p2]: Proved in `agda/`: `Square.set-corner`.
+/// [^p2]: Proved in `agda/`: `Square.set-exact`.
 pub struct AnyOrder;
 /// Consistency of a stream of pairs: across keys, and within one key.
 /// `WithinKey` may itself be a `Per`: one answer per level.
@@ -329,20 +388,25 @@ pub struct Per<AcrossKeys, WithinKey>(P<(AcrossKeys, WithinKey)>);
 /// A fold reads to the end ([`Ends`] = {ends, stalls}), so it refuses what may go on for ever.
 /// `filter` of a stream that never ends never ends either: it stalls or goes on.
 /// ```compile_fail,E0277
-/// use machines::{iter::forever, prelude::*};
-/// let evens = forever(0u32, |n| (n, n + 1), "the naturals").filter(|n| n % 2 == 0);
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::iter::forever;
+/// let evens = forever(0u32, |n| (n, n.wrapping_add(1)), "the step reads only its seed and always returns: 0, 1, 2, ..., wrapping at `u32::MAX`").filter(|n| n % 2 == 0);
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = evens.count();
 /// ```
 /// Taken first, it ends, or stalls if nothing more passes, and a fold reads it:
 /// ```
-/// use machines::{iter::forever, prelude::*};
-/// let evens = forever(0u32, |n| (n, n + 1), "the naturals").filter(|n| n % 2 == 0);
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::iter::forever;
+/// let evens = forever(0u32, |n| (n, n.wrapping_add(1)), "the step reads only its seed and always returns: 0, 1, 2, ..., wrapping at `u32::MAX`").filter(|n| n % 2 == 0);
 /// assert_eq!(evens.take(3).count(), 3);
 /// ```
 /// `cycle` of a stream that ends goes on for ever unless it is empty:
 /// ```compile_fail,E0277
-/// use machines::{prelude::*, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
 /// // error: this stream may give items for ever, and this consumer reads to the end
 /// let _ = vec![1u8, 2].into_iter().cycle().count();
 /// ```
@@ -350,12 +414,14 @@ pub struct Per<AcrossKeys, WithinKey>(P<(AcrossKeys, WithinKey)>);
 /// ([`Refused`], [`GivenEnding`]).
 ///
 /// # Laws
-/// Finiteness is the powerset lattice of {ends, stalls, never} under inclusion, so it has
-/// eight values and every meet and join is total ([`lattice::Intersection`],
-/// [`lattice::Union`]). An adapter's effect on it is a relation on the three atoms
-/// ([`lattice::Rel`]). The image of that relation is what the adapter provides. Its
-/// universal preimage is what the adapter requires. The two form a Galois connection, so each
-/// one determines the other (`image_and_preimage_are_adjoint`).
+/// Finiteness is the powerset lattice of {ends, stalls, never} under inclusion. So it has
+/// eight values, and every meet and join is total ([`lattice::Intersection`],
+/// [`lattice::Union`]; `Lattice.meet-exact`, `Lattice.join-exact`).
+///
+/// An adapter's effect on it is a relation on the three atoms ([`lattice::Rel`]). The image of that
+/// relation is what the adapter provides. Its universal preimage is what the adapter requires. The
+/// two form a Galois connection, so each one determines the other. `Lattice.galois` proves it for
+/// every relation, and the test `image_and_preimage_are_adjoint` checks it on the crate's types.
 pub struct Fin<Halts, Stalls, Endless>(P<(Halts, Stalls, Endless)>);
 /// The atom "gives `None` after finitely many items", in the first slot of [`Fin`].
 pub struct Halts;
@@ -376,23 +442,26 @@ pub type NeverEnds = Fin<No, No, Endless>;
 ///
 /// A claim may declare it, and whoever reads the stream then meets what it requires:
 /// ```
-/// use machines::{execution::*, iter::declare, prelude::*};
-/// let any = declare::<Provides<RepeatsMatter, ConsistentOrder, AnyEnding, CanExitEarly>, _>([1u8], "a claim");
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
+/// let any = declare::<Provides<RepeatsMatter, ConsistentOrder, AnyEnding, CanExitEarly>, _>([1u8], "a literal array: it ends, and `AnyEnding` is weaker");
 /// assert_eq!(any.first(), Some(1));
 /// ```
 pub type AnyEnding = Fin<Halts, Stalls, Endless>;
 /// {ends, stalls}: it ends, or after its last item a call does not return. What reading to the
 /// end accepts ([`Ends`]): it returns, or waits on what the stream waits on.
 ///
-/// What a source gives whose code the crate cannot see: another crate's iterator
-/// ([`crate::iter::from_unseen`]), std's `from_fn` and `successors`, `unfold`'s step, a channel's senders, a reader of the operating
-/// system, a directory. Whatever such a source does after its last item that is not `None` is
-/// counted as a stall: from here the end it waits for does not come, whether the other side
-/// blocks or goes on for ever. `Endless` is given only where it is known (`forever`,
-/// `RangeFrom`, `iter::repeat`, `repeat_with`, a listener's connections, and these through
-/// `from_std`), so a fold refuses what is known to
-/// go on for ever and reads what is not known to (`take(n)` of a source is still `EndsOrStalls`,
-/// which no server accepts).
+/// It is what a source gives whose code the crate cannot see. Examples are another crate's
+/// iterator ([`crate::iter::from_unseen`]), std's `from_fn` and `successors`, `unfold`'s step,
+/// a channel's senders, a reader of the operating system, and a directory. The crate counts
+/// as a stall whatever such a source does after its last item that is not `None`. From here,
+/// the end it waits for does not come, whether the other side blocks or goes on for ever.
+///
+/// The crate gives `Endless` only where it is known: `forever`, `RangeFrom`, `iter::repeat`,
+/// `repeat_with`, a listener's connections, and these through `from_std`. So a fold refuses
+/// what is known to go on for ever, and it reads what is not known to. `take(n)` of a source
+/// is still `EndsOrStalls`, which no server accepts.
 pub type EndsOrStalls = Fin<Halts, Stalls, No>;
 /// {ends, never}: every call returns: it ends or goes on for ever. What `cycle` gives of a
 /// stream that ends (it ends only if empty).
@@ -409,7 +478,9 @@ pub type AlwaysStalls = Fin<No, Stalls, No>;
 ///
 /// A fold's yields are an answer only whole, so no reader of them may stop early:
 /// ```compile_fail,E0277
-/// use machines::{fold::sum, prelude::*, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::fold::sum;
 /// let mut totals = vec![3u32, 1].into_iter().through(sum());
 /// // error: only the whole of this stream is an answer, and this consumer reads part of it
 /// let _ = totals.by_ref().any(|t| t > 3);
@@ -420,17 +491,21 @@ pub type AlwaysStalls = Fin<No, Stalls, No>;
 /// truncatable, whole" where a stream declares it, and "whole required" where a consumer
 /// requires it. For a fold's yields the crate computes the bits rather than choosing them.
 /// [`lattice::Folded`] drops the truncatable bit and keeps the whole bit of the input, and
-/// [`lattice::Unfolded`] is its universal preimage (`the_exit_clause_is_two_bits`).
+/// [`lattice::Unfolded`] is its universal preimage (`Lattice.folded-galois`; the test
+/// `the_exit_clause_is_two_bits`). A fold's answer requires the whole stream, because the
+/// last item of a prefix is not the last item of the stream (`ExitPolicy.last-prefix-wrong`).
 pub struct MustFinish;
-/// The exit clause. Where a stream declares it, every prefix is an answer, so whoever reads
-/// it may stop early and nothing downstream is wrong: `[2, 2]` is a valid answer of
+/// The exit clause. Where a stream declares it, every prefix is an answer. So whoever reads
+/// it may stop early, and nothing downstream is wrong: `[2, 2]` is a valid answer of
 /// `[2, 2, 87]`. Where a consumer requires it, the consumer may stop reading early (`first`,
 /// `take`, `any`), so it refuses [`MustFinish`] and reads [`SoFar`].
 ///
 /// `all` requires `CanExitEarly`, because it may stop at the first no. So it reads a part
 /// that an arrival cut short ([`SoFar`]):
 /// ```
-/// use machines::{collections::HashSet, prelude::*};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::collections::HashSet;
 /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
 /// assert!(parsed.into_iter().until_err().all(|n| n > 3)); // every `Ok` read is above 3
 /// ```
@@ -439,7 +514,9 @@ pub struct MustFinish;
 /// `CanExitEarly` is both bits of [`Exits`] set: truncatable, and whole. It is therefore the
 /// strongest value a stream can declare, and it satisfies every requirement but [`Refused`].
 /// The meet of the requirements `CanExitEarly` and [`MustFinish`] is [`EveryPrefix`]
-/// ([`lattice::ExitStricter`], `the_exit_clause_is_two_bits`).
+/// ([`lattice::ExitStricter`]; `Lattice.needMeet-exact`, `Lattice.rust-exit₁`; the test
+/// `the_exit_clause_is_two_bits`). A reader that stops early reads a prefix, and the first
+/// item of a non-empty prefix is the first item of the stream (`ExitPolicy.first-prefix-exact`).
 pub struct CanExitEarly;
 /// The exit clause, declared only: what has arrived so far of another stream, cut where a
 /// stop fell in no fixed order. The `Ok`s of an unordered stream before its first `Err`
@@ -453,19 +530,25 @@ pub struct CanExitEarly;
 /// ([`CanExitEarly`] in its requirement: `any`, `all`). Its finiteness is what the stop
 /// leaves, as in order.
 ///
-/// Law: for a consumer whose answer on a part is right and does not depend on order, the part
-/// before the first stop in any arrival order is one such part.
+/// Law: take a consumer whose answer on a part is right and does not depend on order. Then
+/// the part before the first stop, in any arrival order, is one such part. In every arrival
+/// of the input's class, the cut is a part of that class (`Couplings.Cut.cut-is-a-part`).
+/// Two arrivals of one class may cut to different parts (`Couplings.cut-depends-on-arrival`).
+/// So the cut keeps the truncatable bit and drops the whole bit (`Couplings.cutting-bits`).
 ///
 /// Which `Err` cut it is not read back (`UntilErr::end` requires an order): in no order it is
 /// an arrival's choice. In order, `all_then_end` gives both:
 /// ```
-/// use machines::{prelude::*, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
 /// let parsed = vec![Ok(4u32), Ok(5), Err('x'), Ok(1)];
 /// assert_eq!(parsed.into_iter().until_err().all_then_end(|n| n > 3), (true, Err('x')));
 /// ```
 /// A consumer that reads to the end refuses it, by the exit clause:
 /// ```compile_fail,E0277
-/// use machines::{collections::HashSet, prelude::*};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::collections::HashSet;
 /// let parsed = HashSet::from([Ok(4u32), Ok(5), Err('x')]);
 /// // error: this stream is a part of a stream with no order (`SoFar`), and this consumer needs the whole
 /// let n = parsed.into_iter().until_err().count();
@@ -486,9 +569,11 @@ pub struct EveryPrefix;
 /// order feeds something that requires one. A claim may not declare it, because no stream
 /// gives it ([`GivenEnding`]):
 /// ```compile_fail,E0277
-/// use machines::{execution::*, iter::declare};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
 /// // error: `Refused` is no behaviour at all: no stream gives it
-/// let _ = declare::<Provides<RepeatsMatter, ConsistentOrder, Refused, CanExitEarly>, _>([1u8], "a claim");
+/// let _ = declare::<Provides<RepeatsMatter, ConsistentOrder, Refused, CanExitEarly>, _>([1u8], "a literal array: it ends, so `Refused` is false of it");
 /// ```
 pub struct Refused;
 
@@ -496,19 +581,30 @@ pub struct Refused;
 ///
 /// You never name these types in application code. The crate computes a clause in bits, and
 /// reads the bits back as one of the named values you do write ([`AlwaysEnds`],
-/// [`MustFinish`], ...). Read this module in two cases: where generic code must state what
-/// the crate computes, and where you check a law.
+/// [`MustFinish`], ...). Read this module where generic code must state what the crate
+/// computes, and where you check a law.
 ///
 /// # Laws
 /// A clause is a few bits ([`Yes`], [`No`], with `And`, `Or`, `Not`), and each named value is
-/// what one combination of bits reads as. The bits are computed and not tabulated, so every
-/// meet and every image is total: there is no table of pairs, and no pair is left out.
+/// what one combination of bits reads as. The crate computes the bits and does not tabulate
+/// them. So every meet and every image is total: there is no table of pairs, and no pair is
+/// left out.
+///
 /// Finiteness is the powerset lattice of three atoms under inclusion, so [`Union`] is its
-/// join and [`Intersection`] its meet. The exit clause is two bits, so [`ExitAnd`] is the
-/// weaker of two declarations and [`ExitStricter`] the meet of two requirements. An adapter
-/// is a relation on the atoms ([`Rel`]), and [`Image`] with [`Preimage`] form a Galois
-/// connection: `Image<R, F> ⊆ N` exactly when `F ⊆ Preimage<R, N>`
-/// (`image_and_preimage_are_adjoint`).
+/// join and [`Intersection`] its meet (`Lattice.join-exact`, `Lattice.meet-exact`). The exit
+/// clause is two bits, so [`ExitAnd`] is the weaker of two declarations and [`ExitStricter`]
+/// the meet of two requirements (`Lattice.givenAnd-exact`, `Lattice.needMeet-exact`). An
+/// adapter is a relation on the atoms ([`Rel`]). [`Image`] with [`Preimage`] form a Galois
+/// connection: `Image<R, F> ⊆ N` exactly when `F ⊆ Preimage<R, N>`. `Lattice.galois` proves
+/// it for every relation, and the test `image_and_preimage_are_adjoint` checks it here.
+///
+/// [`Union`]: lattice::Union
+/// [`Intersection`]: lattice::Intersection
+/// [`ExitAnd`]: lattice::ExitAnd
+/// [`ExitStricter`]: lattice::ExitStricter
+/// [`Rel`]: lattice::Rel
+/// [`Image`]: lattice::Image
+/// [`Preimage`]: lattice::Preimage
 pub mod lattice {
     use super::*;
     /// A bit that is set.
@@ -642,8 +738,9 @@ pub mod lattice {
     pub type GivenExit<T, W> = <T as Bit>::GivenExit<W>;
     /// The exit value a consumer requires, from its requirement bits; `X`, nothing meets it.
     pub type NeedExit<T, W, X> = <X as Bit>::NeedExit<T, W>;
-    /// What two streams give together, read as one (`chain`, `zip`, `merge`, side by side):
-    /// a part is an answer of both only if it is of each, and so for the whole.
+    /// What two streams give together, read as one: `chain`, `zip`, `merge`, side by side. A
+    /// part is an answer of both only if it is an answer of each, and so for the whole
+    /// (`Lattice.givenAnd-exact`).
     pub type ExitAnd<A, B> = GivenExit<
         And<<A as Exits>::Truncatable, <B as Exits>::Truncatable>,
         And<<A as Exits>::Whole, <B as Exits>::Whole>,
@@ -654,8 +751,9 @@ pub mod lattice {
         Or<<A as Exits>::NeedsWhole, <B as Exits>::NeedsWhole>,
         Or<<A as Exits>::Refuses, <B as Exits>::Refuses>,
     >;
-    /// A fold's yields over a stream that gives `E`: provisional answers, so a part of them is
-    /// none; whole, they are an answer exactly when the input was.
+    /// A fold's yields over a stream that gives `E`. They are provisional answers, so a part of
+    /// them is no answer. Whole, they are an answer exactly when the input was
+    /// (`Lattice.folded-galois`).
     pub type Folded<E> = GivenExit<No, <E as Exits>::Whole>;
     /// What a stream must declare before a fold so that its yields meet `N`: the universal
     /// preimage of [`Folded`]. A requirement that may stop early is met by no fold's yields.
@@ -664,8 +762,9 @@ pub mod lattice {
         <N as Exits>::NeedsWhole,
         Or<<N as Exits>::Refuses, <N as Exits>::NeedsTruncatable>,
     >;
-    /// A stream cut where a stop fell in no fixed order: it is a part, and a part of it is
-    /// still a part (`SoFar`, if the input may be stopped).
+    /// A stream cut where a stop fell in no fixed order. It is a part, and a part of it is
+    /// still a part: `SoFar`, if the input may be stopped (`Couplings.Cut.cut-is-a-part`,
+    /// `Couplings.Cut.cut-prefix`, `Couplings.cutting-bits`).
     pub type Parted<E> = GivenExit<<E as Exits>::Truncatable, No>;
 
     // The finiteness clause: a set of behaviours, one bit per atom.
@@ -684,11 +783,11 @@ pub mod lattice {
     /// The behaviours of `F` that a bit lets through: `F` if `B`, else none.
     pub type Gate<B, F> = Set<And<B, H<F>>, And<B, S<F>>, And<B, E<F>>>;
 
-    /// An adapter's finiteness, as a relation on atoms: what the output may do when the input
-    /// halts (`FromHalts`), stalls (`FromStalls`) or is endless (`FromEndless`). Both the
-    /// image ([`Image`], what the output gives) and the universal preimage ([`Preimage`], what
-    /// the input must declare for a requirement to hold after) are made from it, so the two
-    /// cannot drift.
+    /// An adapter's finiteness, as a relation on atoms. It states what the output may do when
+    /// the input halts (`FromHalts`), stalls (`FromStalls`) or is endless (`FromEndless`). The
+    /// crate makes both the image ([`Image`], what the output gives) and the universal
+    /// preimage ([`Preimage`]) from it, so the two cannot drift. The preimage is what the input
+    /// must declare for a requirement to hold after the adapter.
     pub struct Rel<FromHalts, FromStalls, FromEndless>(P<(FromHalts, FromStalls, FromEndless)>);
     /// What [`Rel`] states, read.
     pub trait Relation: sealed::Sealed {
@@ -714,18 +813,20 @@ pub mod lattice {
     /// in `N`. `Image<R, F> ⊆ N` exactly when `F ⊆ Preimage<R, N>`.
     pub type Preimage<R, N> = Set<Subset<Hs<R>, N>, Subset<Ss<R>, N>, Subset<Es<R>, N>>;
 
-    /// `take(n)`, and a machine that stops after `n`: an end ends; a stall may come before
-    /// the `n`-th item or not; an endless stream gives its `n` items and ends.
+    /// `take(n)`, and a machine that stops after `n`. An end ends. A stall may come before the
+    /// `n`-th item or not. An endless stream gives its `n` items and ends.
     pub type Taking = Rel<AlwaysEnds, EndsOrStalls, AlwaysEnds>;
-    /// `filter`, and whatever drops items: an end ends, a stall stalls, and an endless stream
-    /// may keep giving or stall searching for the next item it keeps; it never ends.
+    /// `filter`, and whatever drops items. An end ends, and a stall stalls. An endless stream
+    /// may keep giving, or stall in its search for the next item it keeps; it never ends.
     pub type Filtering = Rel<AlwaysEnds, AlwaysStalls, StallsOrEndless>;
-    /// A machine that may stop (`take_while`, `until_err`, `Find`, a dead state, a server's
-    /// shutdown): an end ends; a stall may come before the stop or not; an endless stream ends
-    /// at the stop. Whether the stop comes is the step's, which the crate cannot see, so a stop
-    /// that does not come is counted as a stall, as for a source ([`EndsOrStalls`]): a fold
-    /// reads a server's or a search's yields over a stream that never ends, and a server is not
-    /// fed them, since they may end.
+    /// A machine that may stop: `take_while`, `until_err`, `Find`, a dead state, a server's
+    /// shutdown. An end ends. A stall may come before the stop or not. An endless stream ends
+    /// at the stop.
+    ///
+    /// Whether the stop comes is the step's, which the crate cannot see. So the crate counts a
+    /// stop that does not come as a stall, as for a source ([`EndsOrStalls`]). A fold therefore
+    /// reads a server's or a search's yields over a stream that never ends. The crate does not
+    /// feed them to a server, since they may end.
     pub type Stopping = Rel<AlwaysEnds, EndsOrStalls, EndsOrStalls>;
     /// `cycle`: an empty stream ends, any other that ends goes on for ever; a stall stalls.
     pub type Cycling = Rel<NeverStalls, AlwaysStalls, NeverEnds>;
@@ -735,18 +836,18 @@ pub mod lattice {
     /// `a.chain(b)`: `a`, then `b` if `a` ends.
     pub type Chained<A, B> =
         Set<And<H<A>, H<B>>, Or<S<A>, And<H<A>, S<B>>>, Or<E<A>, And<H<A>, E<B>>>>;
-    /// `a.zip(b)`: it ends when either does, a stall on either side stalls it, and it is
-    /// endless only when both are (`a` is read first, so `b` ending first also ends it).
+    /// `a.zip(b)`: it ends when either does, and a stall on either side stalls it. It is
+    /// endless only when both are. `zip` reads `a` first, so `b` ending first also ends it.
     pub type Zipped<A, B> = Set<Or<H<A>, H<B>>, Or<S<A>, S<B>>, And<E<A>, E<B>>>;
-    /// Two streams read in turn until both end (`merge`, a tee, two machines side by side
-    /// that each go on until they stop: `machines::Pair`): it ends when both do, stalls when
-    /// either does, and is endless when one is and the other ends or is endless too.
+    /// Two streams read in turn until both end: `merge`, a tee, or two machines side by side
+    /// that each go on until they stop (`machines::Pair`). It ends when both do, and it stalls
+    /// when either does. It is endless when one is endless and the other ends or is endless too.
     pub type Merged<A, B> =
         Set<And<H<A>, H<B>>, Or<S<A>, S<B>>, Or<And<E<A>, Or<H<B>, E<B>>>, And<E<B>, H<A>>>>;
     /// `flat_map`: each item of `O` read as a stream of `I`, to its end. It ends if the outer
-    /// stream does (an empty one does whatever the inner streams do); it stalls where either
-    /// stalls, or where an endless outer stream gives only empty streams; it is endless where an
-    /// inner stream is, or an endless outer stream keeps giving items.
+    /// stream does (an empty one does whatever the inner streams do). It stalls where either
+    /// stalls, or where an endless outer stream gives only empty streams. It is endless where an
+    /// inner stream is, or where an endless outer stream keeps giving items.
     pub type Flattened<O, I> =
         Set<H<O>, Or<S<O>, Or<S<I>, And<E<O>, H<I>>>>, Or<E<I>, And<E<O>, H<I>>>>;
 
@@ -767,7 +868,7 @@ pub mod lattice {
     >;
     /// The meet of two requirements, clause by clause: what meets both. Total, as
     /// [`GivenMeet`]. A keyed order reads as what it requires at every level
-    /// (`AfterRekey::Says`), so it is exact on orders that state nothing per key, and never
+    /// (`AfterRekey::Says`). So it is exact on orders that state nothing per key, and never
     /// weaker than either requirement.
     pub type NeedMeet<A, B> = Execution<
         <U<A> as IdempotenceClause>::Stricter<U<B>>,
@@ -785,9 +886,11 @@ use lattice::{Bit, Yes};
 /// wherever the stream is next read. Without it the blanket `Idempotent: IdempotenceMetBy<G>`
 /// takes anything.
 /// ```compile_fail,E0277
-/// use machines::{execution::*, iter::declare, prelude::*};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
 /// // error: `AnyOrder` is not an idempotence clause
-/// let _ = declare::<Provides<AnyOrder, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u8], "swapped").max();
+/// let _ = declare::<Provides<AnyOrder, AnyOrder, AlwaysEnds, CanExitEarly>, _>([1u8], "a literal array, each item once in its written order").max();
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an idempotence clause",
@@ -825,8 +928,22 @@ impl IdempotenceClause for Idempotent {
     note = "a `Vec` filled by hand (`Vec<T, ByHand>`) and `iter::from_unseen` say items may repeat; `iter::declare` says otherwise only if the source really gives each item once"
 )]
 pub trait IdempotenceMetBy<Given>: sealed::Sealed {}
-/// The order clause of the contract order: `Need: OrderMetBy<Given>`. It exists for its error
-/// message; use [`Satisfies`].
+/// The order clause of the contract order: `Need: OrderMetBy<Given>`. It has a trait for
+/// each error message; use [`Satisfies`].
+pub trait OrderMetBy<Given>: sealed::Sealed + sealed::Over<Given> {}
+impl<N: OrderMetAtAll + OrderAsNeeded<G>, G> OrderMetBy<G> for N {}
+/// An order requirement that accepts some order: not [`Refused`]. It exists for its error
+/// message.
+#[diagnostic::on_unimplemented(
+    message = "no stream meets this consumer's order clause (`Refused`)",
+    label = "an order was given up before this consumer, and this consumer reads in order",
+    note = "`EachSide` and `each_key` make streams in no order that is the same on every run, so what follows them may not read in order (`last`, `first`, `find`): read it in no order (`max`, `any`, a total, a set), or give it an order first (`.sorted()`)"
+)]
+pub trait OrderMetAtAll: sealed::Sealed {}
+impl OrderMetAtAll for AnyOrder {}
+impl OrderMetAtAll for ConsistentOrder {}
+impl<K, V> OrderMetAtAll for Per<K, V> {}
+/// The order clause when the requirement accepts some order. It exists for its error message.
 #[diagnostic::on_unimplemented(
     message = "this stream has no order that is the same on every run, and this consumer needs one",
     label = "needs `{Self}`; the stream gives `{Given}`",
@@ -834,7 +951,7 @@ pub trait IdempotenceMetBy<Given>: sealed::Sealed {}
     note = "keyed (`Per<..>`): collecting pairs into a map keeps the last value per key, which needs each key's values in order; to merge them instead, fold into a map of summaries (`fold::FoldFrom::unit()`)",
     note = "stopping at the first refusal (`try_fold`, `try_folding`) also needs an order: which item is refused first depends on it"
 )]
-pub trait OrderMetBy<Given>: sealed::Sealed {}
+pub trait OrderAsNeeded<Given>: sealed::Sealed + sealed::Over<Given> {}
 /// The finiteness clause of the contract order: `Need: EndingMetBy<Given>`, which holds when
 /// `Given ⊆ Need`. Each atom has its own trait for its own error message; use [`Satisfies`].
 pub trait EndingMetBy<Given>: sealed::Sealed {}
@@ -940,17 +1057,19 @@ pub trait ExitMetAtAll: sealed::Sealed {}
 impl ExitMetAtAll for No {}
 macro_rules! met { ($tr:ident: $($a:ident <= $b:ident),*) => { $(impl $tr<$b> for $a {})* } }
 met!(IdempotenceMetBy: RepeatsMatter <= RepeatsMatter);
-met!(OrderMetBy: ConsistentOrder <= ConsistentOrder);
+met!(OrderAsNeeded: ConsistentOrder <= ConsistentOrder);
 // The weakest requirement of each clause accepts every value of it, by one impl each, so that
 // generic code over a contract with that clause unknown still meets it.
 impl<G> IdempotenceMetBy<G> for Idempotent {}
-impl<G> OrderMetBy<G> for AnyOrder {}
-impl<K, V> OrderMetBy<ConsistentOrder> for Per<K, V> {}
-impl<K: OrderMetBy<K2>, V: OrderMetBy<V2>, K2, V2> OrderMetBy<Per<K2, V2>> for Per<K, V> {}
+impl<G: sealed::Sealed> OrderAsNeeded<G> for AnyOrder {}
+impl<K, V> OrderAsNeeded<ConsistentOrder> for Per<K, V> {}
+// The keyed impls are stated on `OrderMetBy`, so that generic code that bounds the public
+// relation componentwise reaches them.
+impl<K: OrderMetBy<K2>, V: OrderMetBy<V2>, K2, V2> OrderAsNeeded<Per<K2, V2>> for Per<K, V> {}
 /// `Per<AnyOrder, AnyOrder>` is `AnyOrder`.
-impl<K: OrderMetBy<AnyOrder>, V: OrderMetBy<AnyOrder>> OrderMetBy<AnyOrder> for Per<K, V> {}
+impl<K: OrderMetBy<AnyOrder>, V: OrderMetBy<AnyOrder>> OrderAsNeeded<AnyOrder> for Per<K, V> {}
 /// `Per<ConsistentOrder, ConsistentOrder>` is `ConsistentOrder`.
-impl<K, V> OrderMetBy<Per<K, V>> for ConsistentOrder where
+impl<K, V> OrderAsNeeded<Per<K, V>> for ConsistentOrder where
     ConsistentOrder: OrderMetBy<K> + OrderMetBy<V>
 {
 }
@@ -994,15 +1113,17 @@ impl<K: And<K2>, V: And<V2>, K2, V2> And<Per<K2, V2>> for Per<K, V> {
 /// # Laws
 /// Contracts are a lattice, clause by clause, ordered by [`Satisfies`]. `Stricter` is its
 /// meet on requirements. [`And`], with [`lattice::Union`] and [`lattice::ExitAnd`], is the
-/// weaker of two declarations. A requirement met by each of two streams is met by one stream
-/// and then the other, because [`Chained`] gives no behaviour that neither of them gives. So
-/// a stream folded in segments carries no record of what came before
-/// (`iter::Iterator::fold`), and [`Plain`] is the unit of chaining. In every clause but
-/// finiteness the converse holds too[^p1].
+/// weaker of two declarations.
 ///
-/// [^p1]: Proved in `agda/`: `Meet.each⇒chained-meets` and `Meet.chained-meets⇒each`, for
-/// idempotence, order and the exit clause without `SoFar`; its finiteness is the old
-/// three-point chain. `Meet.plain-is-unit` proves the unit.
+/// Take a requirement that each of two streams meets. One stream and then the other meets it too,
+/// because [`Chained`] gives no behaviour that neither gives. So a stream folded in segments
+/// carries no record of what came before (`iter::Iterator::fold`), and [`Plain`] is the unit of
+/// chaining. In every clause but finiteness the converse holds too[^p1].
+///
+/// [^p1]: Proved in `agda/`: `Meet.each⇒chained-meets` in every clause, and
+/// `Meet.chained-meets⇒each` in idempotence, order and exit. The model's finiteness is the
+/// powerset of three atoms (`Lattice.Fin`). Its exit clause is two bits (`Lattice.Given`),
+/// and `SoFar` is the point `Lattice.prefixG`. `Meet.plain-is-unit` proves the unit.
 pub trait Stricter<B>: sealed::Sealed {
     /// The stricter requirement.
     type Out;
@@ -1056,8 +1177,9 @@ where
 /// A consistency that does not mention keys, so `map` keeps it.
 #[diagnostic::on_unimplemented(
     message = "the consistency of this stream is stated per key, and `map` may change the key",
-    label = "use `map_values` to keep the keys, or `rekey` to give up what was stated per key",
-    note = "in generic code, pin the order: `I::Contract: Clauses<Consistency = ConsistentOrder>` (or `AnyOrder`); `NotKeyed` holds exactly where `rekey` changes nothing"
+    label = "use `map_values(f)` to keep the keys, or `rekey(f)` to give up what was stated per key",
+    note = "`rekey(f)` is `map(f)` for entries whose keys may change: write `.rekey(f)` where `.map(f)` was",
+    note = "in generic code, pin the order: `I::Contract: Clauses<Consistency = ConsistentOrder>` (or `AnyOrder`); `NotKeyed` holds exactly where `rekey(f)` changes nothing"
 )]
 pub trait NotKeyed: sealed::Sealed {}
 impl NotKeyed for AnyOrder {}
@@ -1089,7 +1211,7 @@ pub trait AfterRekey: sealed::Sealed {
     /// The weakest the stream must be before the values change so that `Revalued` holds.
     type Unrevalued: AfterRekey;
     /// The weakest the stream must be before a machine that forgets the order, so that
-    /// `Self` holds after it: `AnyOrder` stays, and anything that requires an order is
+    /// `Self` holds after it. `AnyOrder` stays, and anything that requires an order is
     /// [`Refused`].
     type Unordered: AfterRekey;
 }
@@ -1166,8 +1288,11 @@ impl<V: AfterRekey> AfterRekey for Per<AnyOrder, V> {
     type Unordered = Refused;
 }
 /// Keyed levels answer the weakest or the strongest: safe, and possibly stricter than they
-/// must be.
-impl<K, W, V> AfterRekey for Per<Per<K, W>, V> {
+/// must be. Each level must be an order clause itself.
+impl<K, W, V: AfterRekey> AfterRekey for Per<Per<K, W>, V>
+where
+    Per<K, W>: AfterRekey,
+{
     type Out = AnyOrder;
     type Before = ConsistentOrder;
     type Says = ConsistentOrder;
@@ -1209,8 +1334,10 @@ impl<U: IdempotenceClause, C: AfterRekey, F: Ending, E: Exits> Clauses for Execu
 /// A stream that declares each item once, in no fixed order, answers a count, a total and a
 /// largest:
 /// ```
-/// use machines::{execution::*, iter::{declare, Iterator}};
-/// let readings = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading each");
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
+/// let readings = || declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "a literal array, each item once in its written order: `AnyOrder` is weaker");
 /// assert_eq!(readings().count(), 3);
 /// assert_eq!(readings().sum::<u64>(), 8);
 /// assert_eq!(readings().max(), Some(4));
@@ -1218,13 +1345,21 @@ impl<U: IdempotenceClause, C: AfterRekey, F: Ending, E: Exits> Clauses for Execu
 ///
 /// # Laws
 /// `Provides` and [`Needs`] are one type, [`Execution`], so a contract is the same object on
-/// both sides of a check. That is what makes an adapter's two sides adjoint. What the adapter
-/// provides is the image of what its input provides. What it requires is the universal
-/// preimage of what its output must meet. The two form a Galois connection
-/// (`image_and_preimage_are_adjoint`). A stream may declare a contract exactly when its step
-/// keeps that contract's equations[^p1].
+/// both sides of a check. That lets an adapter's two sides be compared. It does not by itself
+/// make them adjoint.
 ///
-/// [^p1]: Proved in `agda/`: `Square.exact`.
+/// In the finiteness clause, what an adapter provides is the image of what its input
+/// provides along a relation. What it requires is the universal preimage of what its output
+/// must meet. For a relation stated exactly, the two form a Galois connection.
+/// `Lattice.galois` proves it for every relation on the finiteness powerset. The test
+/// `image_and_preimage_are_adjoint` checks it on the crate's types. An adapter that requires
+/// more than the preimage is sound and not adjoint (`machines::ContractMorphism`). In the idempotence and
+/// order clauses, a state may claim a contract exactly when its step keeps that contract's
+/// equations[^p1]. For order across keys, the equation is that steps for different keys
+/// commute[^p2].
+///
+/// [^p1]: Proved in `agda/`: `Square.Laws.exact`.
+/// [^p2]: Proved in `agda/`: `Square.Keyed.keyed-sound`, `Square.Keyed.keyed-complete`.
 pub type Provides<Idempotence, Consistency, Finiteness, ExitPolicy> =
     Execution<Idempotence, Consistency, Finiteness, ExitPolicy>;
 /// What something takes: the contract on the taking side.
@@ -1235,9 +1370,11 @@ pub type Provides<Idempotence, Consistency, Finiteness, ExitPolicy> =
 /// nothing at all.
 ///
 /// `last` requires an order ([`InOrder`]), and a bag declares none:
-/// ```compile_fail
-/// use machines::{execution::*, iter::{declare, Iterator}};
-/// let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "one reading each");
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::declare};
+/// let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1], "a literal array, each item once in its written order: `AnyOrder` is weaker");
 /// // error: this stream has no order that is the same on every run (the last of a bag)
 /// let n = readings.last();
 /// ```
@@ -1246,33 +1383,37 @@ pub type Provides<Idempotence, Consistency, Finiteness, ExitPolicy> =
 /// [`Satisfies`] orders requirements, and that order has all meets. [`Stricter`] is the meet,
 /// clause by clause, and it is total ([`lattice::NeedMeet`]). So two consumers fed from one
 /// input have a single stricter requirement, and the compiler computes it rather than taking
-/// it on trust. A requirement met by each of two streams is met by their chain, and
-/// [`Plain`] is the unit of chaining[^p1].
+/// it on trust. A requirement that each of two streams meets is met by their chain. [`Plain`]
+/// is the unit of chaining[^p1].
 ///
 /// [^p1]: Proved in `agda/`: `Meet.each⇒chained-meets`, `Meet.plain-is-unit`.
 pub type Needs<Idempotence, Consistency, Finiteness, ExitPolicy> =
     Execution<Idempotence, Consistency, Finiteness, ExitPolicy>;
 /// The list contract: what arrays and `vec!` provide.
 ///
-/// It is the strongest contract a finite stream declares: every item arrives once, in the
-/// same order on every run, the stream ends, and every prefix is an answer. Start here. A
+/// It is the strongest contract a finite stream declares. Every item arrives once, in the
+/// same order on every run. The stream ends, and every prefix is an answer. Start here. A
 /// literal, an array and a `vec!` carry `Plain`, so every method reads them. A stream loses
 /// clauses only where a real source or a real adapter takes them away.
 /// ```
-/// use machines::{fold::Last, iter::{IntoIterator, Iterator}};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::fold::Last;
 /// assert_eq!(IntoIterator::into_iter([2u32, 2, 87]).fold(Last(0)), Last(87));
 /// ```
 ///
 /// # Laws
 /// `Plain` is the list corner of the idempotence × order square. Two arrivals are the same
-/// exactly when they are equal, so the stream is the free monoid[^p1]. The free monoid is the
-/// list. `Plain` is also the unit of chaining: `a.chain(b)` under `Plain` on either side
-/// gives the other side's contract unchanged[^p2]. It is not the top of the whole order,
-/// because a server requires a stream that never ends, which `Plain` does not declare[^p3].
+/// exactly when they are equal[^p1]. So the classes are the lists. The list is the free
+/// monoid: a step extends in exactly one way to an action of the lists[^p4]. `Plain` is
+/// also the unit of chaining: `a.chain(b)` under `Plain` on either side gives the other
+/// side's contract unchanged[^p2]. It is not the top of the whole order, because a server
+/// requires a stream that never ends, which `Plain` does not declare[^p3].
 ///
 /// [^p1]: Proved in `agda/`: `Square.list-corner`.
 /// [^p2]: Proved in `agda/`: `Meet.plain-is-unit`.
 /// [^p3]: Proved in `agda/`: `Meet.plain-is-not-top`.
+/// [^p4]: Proved in `agda/`: `Action.feed-unique`.
 pub type Plain = Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, CanExitEarly>;
 /// Requires nothing: repeats, any order, any ending, and it reads to the end.
 pub type Any = Needs<Idempotent, AnyOrder, AnyEnding, AnyExit>;
@@ -1282,12 +1423,15 @@ pub type Strict = Needs<RepeatsMatter, ConsistentOrder, AnyEnding, AnyExit>;
 /// reading to the end asks: the last step of a fold, which reads what its machine yields to
 /// the end (`machines::Machine::fold_wrapped`).
 pub type Ends = Needs<Idempotent, AnyOrder, EndsOrStalls, MustFinish>;
-/// A contract that meets [`Ends`], stated by its bits, so that generic code can carry it as
-/// one bound (`I::Contract: MeetsEnds`): the stream does not go on for ever, and it is whole.
+/// A contract that meets [`Ends`], stated by its bits. Generic code can carry it as one bound
+/// (`I::Contract: MeetsEnds`). A contract meets it when its stream does not go on for ever and
+/// is whole.
 /// Rust implies the bits of a supertrait's associated types, so a bound on this is a bound on
 /// both.
 /// ```
-/// use machines::{execution::*, prelude::*, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::execution::*;
 /// fn biggest<I: IntoIterator<Item = u32>>(xs: I) -> Option<u32>
 /// where
 ///     I::Contract: MeetsEnds,
@@ -1301,8 +1445,8 @@ pub trait MeetsEnds:
 {
 }
 impl<G: Clauses<Finiteness: Ending<Endless = No>, ExitPolicy: Exits<Whole = Yes>>> MeetsEnds for G {}
-/// `N`, and [`Ends`]: their meet. Total, and exact on every order, because `Ends` asks
-/// nothing of repeats or order, so `N`'s clauses are kept as they are (a keyed one too). It
+/// `N`, and [`Ends`]: their meet. It is total, and exact on every order, because `Ends` asks
+/// nothing of repeats or order. So `N`'s clauses stay as they are, a keyed one too. It
 /// is what a state requires as a sink (`&mut state`), which reads to the end and never
 /// stops.
 pub type AndEnds<N> = Execution<
@@ -1312,17 +1456,19 @@ pub type AndEnds<N> = Execution<
     lattice::ExitStricter<<N as Clauses>::ExitPolicy, MustFinish>,
 >;
 /// Requires each item once, in any order: what a count or a total requires. It is the bag
-/// corner, which is the free commutative monoid; the free commutative monoid is the bag
-/// (`agda/`: `Square.bag-corner`).
+/// corner, whose classes form a commutative monoid (`agda/`: `Square.bag-corner`). That they
+/// are the bags, the free commutative monoid, is argued, not proved.
 pub type Counted = Needs<RepeatsMatter, AnyOrder, AnyEnding, AnyExit>;
 /// Requires an order, where a repeat may be noise: what `last` requires. It is exactly the
-/// requirement of the corner [`Stutters`] names (an order, repeats as noise), and it asks
+/// requirement of the corner [`Stutters`] names: an order, with repeats as noise. It asks
 /// nothing of ending or exit, so that corner has no second name as a requirement.
 pub type InOrder = Needs<Idempotent, ConsistentOrder, AnyEnding, AnyExit>;
 /// The stuttering corner, declared: order matters and repeats are noise.
 /// `[2, 2, 87]` = `[2, 87]` = `[2, 87, 87, 87]`, but not `[87, 2]`: a step may be retried, so
 /// its item arrives again at once (the same event delivered again at once). Otherwise it is
-/// as [`Plain`]: it ends, and a part is an answer. Its requirement is [`InOrder`].
+/// as [`Plain`]: it ends, and a part is an answer. Its requirement is [`InOrder`]. That
+/// these are exactly its classes is proved over lists of naturals (`Square.stutter-exact`),
+/// and argued for other items.
 ///
 /// The idempotence clause stays [`Idempotent`]: with [`AnyOrder`] the corner is not
 /// stuttering but a set. This is not at-least-once redelivery after a crash. That replays a
@@ -1331,31 +1477,34 @@ pub type InOrder = Needs<Idempotent, ConsistentOrder, AnyEnding, AnyExit>;
 ///
 /// [^p1]: Proved in `agda/`: `Square.not-a-band`.
 /// ```
-/// use machines::{execution::*, fold::Last, iter::declare, prelude::*};
-/// let ids = declare::<Stutters, _>([2u32, 2, 87], "a retried step");
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, fold::Last, iter::declare};
+/// let ids = declare::<Stutters, _>([2u32, 2, 87], "a literal array, each item once in its written order: `Stutters` is weaker, and it reads the second 2 as a retry");
 /// assert_eq!(ids.fold(Last(0)), Last(87));
 /// ```
 pub type Stutters = Provides<Idempotent, ConsistentOrder, AlwaysEnds, CanExitEarly>;
 /// Requires `U` and `C`, and that a reader may stop early: what a search requires (`first`,
 /// `find`, `nth`). `MayStop<RepeatsMatter, ConsistentOrder>` is what a position requires.
 pub type MayStop<U, C> = Needs<U, C, AnyEnding, CanExitEarly>;
-/// What a container filled by hand provides: items in whatever order they were written,
-/// possibly more than once for one event, to its end; like every iterator read through
-/// [`crate::iter::from_std`] it may be read in part. A write by hand is not a step of a
-/// stream, so this is all such a container can claim, and it is the contract under which
-/// the crate's containers offer `push`, `insert`, `sort` and the rest
-/// ([`crate::collections`]).
+/// What a container filled by hand provides. Its items come in whatever order they were
+/// written, possibly more than once for one event, to its end. Like every iterator read
+/// through [`crate::iter::from_std`], it may be read in part.
+///
+/// A write by hand is not a step of a stream, so this is all such a container can claim. It is
+/// the contract under which the crate's containers offer `push`, `insert`, `sort` and the
+/// rest ([`crate::collections`]).
 pub type ByHand = Provides<Idempotent, AnyOrder, AlwaysEnds, CanExitEarly>;
-/// What reading a text provides: every piece once, in the text's order, to its end, and a
-/// part is an answer (the first word, the first three lines). That a text's order is its
-/// content is a policy, argued in [`crate::std_iters`]; every reader of a text in memory
-/// (`str`, `String`, `char`, paths) provides this, so this alias is the one place where it
-/// is decided.
+/// What reading a text provides: every piece once, in the text's order, to its end. A part
+/// is an answer, for example the first word or the first three lines. That a text's order is
+/// its content is a policy, argued in [`crate::std_iters`]. Every reader of a text in memory
+/// (`str`, `String`, `char`, paths) provides this. So this alias is the one place where the
+/// crate decides it.
 pub type Text = Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, CanExitEarly>;
 /// What a map of summaries requires of its pairs when one summary requires `G`: consistency
 /// only within a key[^p1].
 ///
-/// [^p1]: Proved in `agda/`: `Keyed.key-order-irrelevant`.
+/// [^p1]: Proved in `agda/`: `Keyed.MapOfStates.key-order-irrelevant`.
 pub type Keyed<G> = Needs<
     <G as Clauses>::Idempotence,
     Per<AnyOrder, <G as Clauses>::Consistency>,
@@ -1624,31 +1773,35 @@ stable!(std::ffi::OsStr std::ffi::OsString std::time::Instant std::time::SystemT
     std::io::ErrorKind);
 
 /// An equality where equal means "cannot be told apart": what a hashed set or map requires of
-/// the keys it is fed. Of equal keys it keeps the first to arrive, so where equal keys can be
-/// told apart (equal up to case), which one is kept depends on the arrival. A B-tree asks
+/// the keys it is fed. Of equal keys it keeps the first to arrive. So where equal keys can be
+/// told apart (equal up to case), the arrival decides which one it keeps. A B-tree asks
 /// [`StableOrd`] for the same reason, and every `StableOrd` type is `StableEq` (a supertrait:
 /// an `impl StableOrd` comes with an `impl StableEq`).
 /// ```
-/// use machines::{collections::HashSet, execution::*, iter::declare, prelude::*};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{collections::HashSet, execution::*, iter::declare};
 /// type Bag = Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>;
-/// let names: HashSet<&str> = declare::<Bag, _>(["a", "A", "a"], "one reading each").collect();
+/// let names: HashSet<&str> = declare::<Bag, _>(["a", "A", "a"], "a literal array: each of its three items arrives once, in its written order; `AnyOrder` is weaker").collect();
 /// assert_eq!(names.len(), 2);
 /// ```
 /// A key equal up to case is refused. `["A", "a"]` and `["a", "A"]` are one bag, and the set
 /// keeps `"A"` or `"a"` by the arrival:
 /// ```compile_fail,E0277
-/// use machines::{collections::HashSet, execution::*, iter::declare, prelude::*};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{collections::HashSet, execution::*, iter::declare};
 /// #[derive(Debug, Clone, Copy)]
 /// struct Ci(&'static str);
 /// impl PartialEq for Ci { fn eq(&self, o: &Self) -> bool { self.0.eq_ignore_ascii_case(o.0) } }
 /// impl Eq for Ci {}
-/// impl std::hash::Hash for Ci { fn hash<H: std::hash::Hasher>(&self, h: &mut H) { self.0.to_ascii_lowercase().hash(h) } }
+/// impl ::machines::mtd::hash::Hash for Ci { fn hash<H: ::machines::mtd::hash::Hasher>(&self, h: &mut H) { self.0.to_ascii_lowercase().hash(h) } }
 /// type Bag = Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>;
 /// // error: `Ci` has no equality under which equal means "cannot be told apart"
-/// let x: HashSet<Ci> = declare::<Bag, _>([Ci("A"), Ci("a")], "one reading each").collect();
+/// let x: HashSet<Ci> = declare::<Bag, _>([Ci("A"), Ci("a")], "a literal array: each of its two items arrives once, in its written order; `AnyOrder` is weaker").collect();
 /// ```
-/// Law: `a == b` implies that no function of the value tells `a` from `b`; then a set of a
-/// bag is the same set in every arrival order.
+/// Law: `a == b` implies that no function of the value tells `a` from `b`. Then a set of a
+/// bag is the same set in every arrival order. This is argued, not proved in `agda/`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no equality under which equal means \"cannot be told apart\"",
     label = "needs `StableEq`",
@@ -1665,7 +1818,7 @@ impl StableEq for core::any::TypeId {}
 ///
 /// This is the one bound the design rests on. `Given: Satisfies<Need>` holds when the
 /// contract `Given` is at least as strong as the contract `Need`, in all four clauses. Every
-/// method that asks something of its input carries this bound, so a wrong pair is a compile
+/// method that asks something of its input carries this bound. So a wrong pair is a compile
 /// error and not a wrong answer at run time. A stronger contract never hurts: a stream may
 /// declare more than its reader requires.
 ///
@@ -1676,7 +1829,9 @@ impl StableEq for core::any::TypeId {}
 /// A server requires a stream that never ends, and `forever` declares one. [`Any`] requires
 /// nothing, so it accepts both that stream and a `vec!`:
 /// ```
-/// use machines::{execution::*, iter::{forever, IntoIterator}, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, iter::forever};
 /// fn needs_endless<I: IntoIterator>(_: I) where I::Contract: Satisfies<Needs<Idempotent, AnyOrder, NeverEnds, AnyExit>> {}
 /// fn needs_nothing<I: IntoIterator>(_: I) where I::Contract: Satisfies<Any> {}
 /// needs_endless(forever(0u8, |n| (n, n), "every step gives the seed"));
@@ -1685,7 +1840,9 @@ impl StableEq for core::any::TypeId {}
 /// ```
 /// A stream that may end does not meet that requirement:
 /// ```compile_fail,E0277
-/// use machines::{execution::*, iter::IntoIterator, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::execution::*;
 /// fn needs_endless<I: IntoIterator>(_: I) where I::Contract: Satisfies<Needs<Idempotent, AnyOrder, NeverEnds, AnyExit>> {}
 /// needs_endless(vec![1u8]); // this stream may end, and this consumer needs one that never ends
 /// ```
@@ -1694,20 +1851,25 @@ impl StableEq for core::any::TypeId {}
 ///
 /// # Laws
 /// `Satisfies` is the refinement order on contracts: the product of the four clause orders,
-/// compared componentwise. Idempotence and order are two-element chains. Finiteness is the
+/// compared componentwise. Idempotence is a two-element chain. Unkeyed order is a two-element
+/// chain, and keyed orders ([`Per`]) can be incomparable. Finiteness is the
 /// powerset lattice of {ends, stalls, never} under inclusion. A requirement is met when the
 /// declared set is inside the required one ([`Fin`]). The exit clause is two bits
-/// ([`Exits`]). Every meet is total ([`lattice`]). Four traits report the order, one clause
-/// each: [`IdempotenceMetBy`], [`OrderMetBy`], [`EndingMetBy`] and [`ExitMetBy`].
+/// ([`Exits`]).
+///
+/// Every meet is total ([`lattice`]; `Lattice.meet-exact`, `Lattice.needMeet-exact`). Four traits
+/// report the order, one clause each: [`IdempotenceMetBy`], [`OrderMetBy`], [`EndingMetBy`] and
+/// [`ExitMetBy`].
 ///
 /// The order is sound rather than a matter of taste. A contract is a set of equations on
-/// sequences, and a state may declare a contract exactly when its step keeps those
-/// equations[^p1]. A requirement met by each of two streams is met by their chain, and
-/// [`Plain`] is the unit of chaining. In every clause but finiteness the converse holds
-/// too[^p2]. `Plain` is not the top of the order, because a server requires a stream that
-/// never ends[^p3].
+/// sequences. In the idempotence and order clauses, a state may declare a contract exactly
+/// when its step keeps those equations[^p1]. A requirement that each of two streams meets is
+/// met by their chain. [`Plain`] is the unit of chaining. In every clause but finiteness the
+/// converse holds too[^p2]. `Plain` is not the top of the order, because a server requires a
+/// stream that never ends[^p3].
 ///
-/// [^p1]: Proved in `agda/`: `Square.exact`.
+/// [^p1]: Proved in `agda/`: `Square.Laws.exact`; per key, `Square.Keyed.keyed-sound` and
+/// `Square.Keyed.keyed-complete`.
 /// [^p2]: Proved in `agda/`: `Meet.each⇒chained-meets`, `Meet.chained-meets⇒each`,
 /// `Meet.plain-is-unit`.
 /// [^p3]: Proved in `agda/`: `Meet.plain-is-not-top`.
@@ -1811,13 +1973,16 @@ where
 }
 
 /// `flat_map`: each item becomes a stream, read to its end before the next item.
-/// No retries if neither has any; consistent if both are consistent as a whole (a
-/// consistency stated per key is not kept); ends if both end; may be cut short if both
-/// may. A retry of an outer item repeats all of its inner items, a retry of several steps,
-/// so if the outer stream may repeat, the order is not kept ([`RetryBlocks`]). Proved for the
-/// value a state folds to[^p1]. The type-level computation is tested, not proved.
+/// It has no retries if neither has any. It is consistent if both are consistent as a whole,
+/// and it drops a consistency stated per key. It ends if both end, and it may be cut short if
+/// both may.
 ///
-/// [^p1]: Proved in `agda/`: `Updates.flattened-any-order`, `Updates.flattened-retry`, `Updates.block-retry-needs-order`.
+/// A retry of an outer item repeats all of its inner items, a retry of several steps. So if
+/// the outer stream may repeat, the stream keeps no order ([`RetryBlocks`]). The proof covers
+/// the value a state folds to[^p1]. The type-level computation is tested, not proved.
+///
+/// [^p1]: Proved in `agda/`: `Updates.Flattened.flattened-any-order`,
+/// `Updates.Flattened.flattened-retry`, `Updates.block-retry-needs-order`.
 #[diagnostic::on_unimplemented(
     message = "what `{Self}` and `{B}` give together (`flat_map` or `flatten`) is not known here",
     label = "these two contracts are not combined here",
@@ -1849,8 +2014,9 @@ where
     >;
 }
 
-/// The order left when each step gives a block of items: a retried step repeats its whole
-/// block, which moves items, so a stream that may repeat keeps no order.
+/// The order left when each step gives a block of items. A retried step repeats its whole
+/// block, which moves items. So a stream that may repeat keeps no order
+/// (`Updates.block-retry-needs-order`).
 pub trait RetryBlocks<C>: sealed::Sealed {
     /// The order after.
     type Order: AfterRekey;
@@ -1898,8 +2064,8 @@ where
 
 /// `join`: every pair of values that share a key. The pairs are the same in every arrival
 /// order; their order is not. A retried row repeats only its own pairs, so the pairs may
-/// repeat exactly when a side may ([`And`]): under `AnyOrder`, a repeat anywhere is the same
-/// arrival[^p1], so the join of two sets is a set. Tested on two arrival orders
+/// repeat exactly when a side may ([`And`]). Under `AnyOrder`, a repeat anywhere is the same
+/// arrival[^p1]. So the join of two sets is a set. Tested on two arrival orders
 /// (`join_pairs_do_not_depend_on_arrival`), not proved.
 ///
 /// [^p1]: Proved in `agda/`: `Square.absorb`.

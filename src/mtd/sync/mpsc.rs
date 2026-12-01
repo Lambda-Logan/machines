@@ -1,37 +1,63 @@
 //! # `mpsc` — std's channels, read as streams with contracts
 //!
-//! A channel is written to and then drained: senders on any thread put items in, and the
-//! receiver reads them out. Each sent item is received once (std delivers exactly once), and
-//! each sender's items keep their order, but items from different senders arrive in the order
-//! of a race, and a [`Sender`] is `Clone`, so nothing here can see how many senders there
-//! are. What is true of every channel, then: every item once, in no promised order, and it
-//! ends when every sender is gone, which may not happen. That is what [`Receiver`] provides.
+//! Senders on any thread put items into a channel, and the receiver reads them out. std
+//! delivers each sent item exactly once, so the receiver gets each item once. Each sender's
+//! items keep their order. Items from different senders arrive in the order of a race. A
+//! [`Sender`] is `Clone`, so nothing here can see how many senders there are.
 //!
-//! std's own `Receiver` gets no contract: no std type that is written to does. These are
-//! std's, with the same methods, and `into_std` leaves the contract behind.
+//! So every channel gives every item once, in an order that nothing declares. Its stream ends when every
+//! sender is gone, which may not happen. That is what [`Receiver`] provides: [`Arrivals`],
+//! the bag contract with an ending that may stall. This is a claim, argued from std's
+//! documentation of `mpsc`, and the module makes it in one place.
+//!
+//! std's own `Receiver` has no contract, because no std type that code writes to has one.
+//! These types are std's, with the same methods, and `into_std` leaves the contract behind.
 //!
 //! | method | what it gives |
 //! |---|---|
 //! | `recv`, `try_recv`, `recv_timeout` | one item by hand, as it arrived |
-//! | `iter`, `into_iter`, `&receiver` | every item once, in no promised order, until every sender is gone (may end) |
-//! | `try_iter` | the same, until nothing is waiting (may end: a fast sender can keep it going) |
+//! | `iter`, `into_iter`, `&receiver` | every item once, in no declared order, until every sender is gone (may end) |
+//! | `try_iter` | what is waiting now: a part a race chose ([`Waiting`]), so `any` reads it and `count` does not |
 //!
-//! A count does not need an order:
+//! A count does not require an order:
 //! ```
-//! use machines::mtd::{fold::count, machines::Machine, sync::mpsc::channel};
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::{fold::count, sync::mpsc::channel};
 //! let (tx, rx) = channel();
 //! let other = tx.clone();
-//! std::thread::spawn(move || other.send(1u32).unwrap()).join().unwrap();
+//! ::machines::mtd::thread::spawn(move || other.send(1u32).unwrap()).join().unwrap();
 //! tx.send(2).unwrap();
 //! drop(tx);
 //! assert_eq!(count().fold_wrapped(rx), Some(2));
 //! ```
-//! A list built from a channel has no first item, since which item came first was a race:
-//! ```compile_fail
-//! use machines::mtd::{sync::mpsc::channel, vec::Vec};
+//! A list built from a channel has no first item, because which item came first was a race:
+//! ```compile_fail,E0277
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::sync::mpsc::channel;
 //! let (tx, rx) = channel::<u32>();
 //! drop(tx);
 //! Vec::from_stream(rx).first();
+//! ```
+//! What `try_iter` gives is a part, cut where a race left the channel empty. So a count of it
+//! is refused, and a search reads it:
+//! ```compile_fail,E0277
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::{fold::count, sync::mpsc::channel};
+//! let (tx, rx) = channel::<u32>();
+//! tx.send(1).unwrap();
+//! // error: this stream is a part of a stream with no order (`SoFar`), and this consumer needs the whole
+//! let _ = count().fold_wrapped(rx.try_iter());
+//! ```
+//! ```
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::sync::mpsc::channel;
+//! let (tx, rx) = channel::<u32>();
+//! tx.send(1).unwrap();
+//! assert!(rx.try_iter().any(|n| n == 1));
 //! ```
 
 use crate::execution::*;
@@ -41,23 +67,24 @@ use std::time::Duration;
 
 pub use std_mpsc::{RecvError, RecvTimeoutError, SendError, TryRecvError, TrySendError};
 
-/// What a channel gives: every item once, in no promised order; it ends when every sender is
+/// What a channel gives: every item once, in no declared order. It ends when every sender is
 /// gone.
 pub type Arrivals = Provides<RepeatsMatter, AnyOrder, EndsOrStalls, CanExitEarly>;
+/// What `try_iter` gives: the items waiting now. It stops where the channel is empty, and a
+/// race chose that point. So it is a part ([`SoFar`]): a search reads it, a count does not.
+pub type Waiting = Provides<RepeatsMatter, AnyOrder, EndsOrStalls, SoFar>;
 
 /// Every item, until every sender is gone.
 pub type Iter<'a, T> = crate::iter::Iter<std_mpsc::Iter<'a, T>, Arrivals>;
 /// Every item waiting now.
-pub type TryIter<'a, T> = crate::iter::Iter<std_mpsc::TryIter<'a, T>, Arrivals>;
+pub type TryIter<'a, T> = crate::iter::Iter<std_mpsc::TryIter<'a, T>, Waiting>;
 /// Every item, until every sender is gone, the receiver taken.
 pub type IntoIter<T> = crate::iter::Iter<std_mpsc::IntoIter<T>, Arrivals>;
 
-/// The one claim this module makes, made once: std delivers every sent item exactly once,
-/// and the senders race, so nothing is said of order; the stream ends when every sender is
-/// gone, which may not happen.
-fn arrivals<I: core::iter::IntoIterator>(
-    items: I,
-) -> crate::iter::Iter<I::IntoIter, Arrivals> {
+/// The one claim this module makes. std delivers every sent item exactly once, and the
+/// senders race, so the claim declares no order. The stream ends when every sender is gone,
+/// which may not happen.
+fn arrivals<I: core::iter::IntoIterator>(items: I) -> crate::iter::Iter<I::IntoIter, Arrivals> {
     crate::iter::declare::<Arrivals, _>(
         items,
         "std's channel gives each sent item once (no retries), in an order no reader can rely on \
@@ -159,7 +186,11 @@ impl<T> Receiver<T> {
     }
     /// Every item waiting now.
     pub fn try_iter(&self) -> TryIter<'_, T> {
-        arrivals(self.0.try_iter())
+        crate::iter::declare::<Waiting, _>(
+            self.0.try_iter(),
+            "as `arrivals`, but it stops where the channel is empty now, a point a race chose: \
+             a part of the channel's items, not the whole",
+        )
     }
     /// The std value. It carries no contract.
     pub fn into_std(self) -> std_mpsc::Receiver<T> {
@@ -189,6 +220,7 @@ impl<'a, T> IntoIterator for &'a Receiver<T> {
 mod tests {
     use super::*;
     use crate::fold::{sum, Sum};
+    use crate::iter::Iterator;
     use crate::machines::Machine;
 
     #[test]
@@ -201,10 +233,7 @@ mod tests {
         let (tx, rx) = sync_channel(1);
         tx.try_send(3u8).unwrap();
         assert!(tx.try_send(4).is_err());
-        assert_eq!(
-            (rx.try_recv(), sum().fold_wrapped(rx.try_iter())),
-            (Ok(3), None)
-        );
+        assert_eq!((rx.try_recv(), rx.try_iter().any(|_| true)), (Ok(3), false));
         drop(tx);
         assert!(rx.recv().is_err());
     }

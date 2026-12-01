@@ -1,34 +1,45 @@
 //! `#[derive(Recursive)]` generates a fold that borrows the tree.
 //!
-//! The fold lends each payload as `&'a P`, so a payload needs no `Clone`
-//! and no `Comonoid`. The tree is still usable after the fold. `Pair`
-//! therefore works on a payload that no code can duplicate.
+//! The fold lends each payload by reference (`ExprLayer::Lit` holds a
+//! `&'a i64`), so a payload needs no `Clone` and no `Comonoid`. The tree is
+//! still usable after the fold. `Pair` therefore works on a payload that no
+//! code can duplicate.
 //!
 //! `deref_holes!` accepts your own pointer type as a child position. It
 //! needs one `Deref` impl and one macro call.
 //!
 //! Rust is affine: a value may be dropped, and it may not be copied for
-//! free. Copying is therefore a capability, and `base::Comonoid` names it:
-//! a `Comonoid` type can copy a value on purpose, and the copy is unique
-//! where it exists (`Comonoid.dup-unique`). A borrowed fold asks for no
-//! copy at all, so it needs neither. Two algebras also run in one
-//! traversal, and the law that allows it holds for every pair of algebras
-//! that read `&Env` (`Hylo.banana`).
+//! free. Copying is therefore a capability, and `base::Comonoid` names it.
+//! A `Comonoid` type can copy a value on purpose. A lawful copy, one that
+//! keeps the counit laws, is unique where it exists (`Comonoid.dup-unique`). A borrowed fold asks for no copy at
+//! all, so it needs neither.
+//!
+// ste-exception(10): "banana-split" is the law's name in the literature and in `agda/`; a paraphrase loses the citation.
+//! Two algebras also run in one traversal, by the banana-split law
+//! (`Hylo.banana`). The law holds for every pair of algebras that read
+//! `&Env` (`FoldEnv.bananaV`, `FoldEnv.bananaR`).
+//!
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them. The derive is not std's, so `mtd` does not hold it. It is at the
+//! crate root, behind the `derive` feature: `::machines::Recursive`.
+//! `deref_holes!` is in `mtd::cata`, beside the `Holes` trait it implements.
+//!
+//! Run it with `cargo run --example calc2 --features derive`.
 //!
 //! Prerequisites: `calc.rs`.
 
-use machines::cata::FoldAlg;
-use machines::collections::Vec;
-use machines::deref_holes;
-use machines::fold::sum;
-use machines::machines::Machine;
-use machines::vec;
-use machines_derive::Recursive;
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
 
-// A user's own pointer type: implement Deref, invoke the macro, done —
-// the derive accepts it as a hole with no further ceremony.
+use ::machines::mtd::cata::{deref_holes, FoldAlg};
+use ::machines::mtd::fold::sum;
+use ::machines::mtd::ops::Deref;
+
+// A user's own pointer type: implement `Deref`, and invoke the macro once.
+// The derive then accepts the type as a hole.
 pub struct P<T>(Box<T>);
-impl<T> std::ops::Deref for P<T> {
+impl<T> Deref for P<T> {
     type Target = T;
     fn deref(&self) -> &T {
         &self.0
@@ -36,7 +47,7 @@ impl<T> std::ops::Deref for P<T> {
 }
 deref_holes! { [T] P<T> }
 
-#[derive(Recursive)]
+#[derive(::machines::Recursive)]
 enum Expr {
     Lit(i64),
     Add(Box<Expr>, Box<Expr>),
@@ -85,7 +96,7 @@ impl FoldAlg<Expr, ()> for Show {
 // folded with `Pair`. Both algebras read `&Opaque`, and nothing is copied.
 pub struct Opaque(pub u8);
 
-#[derive(Recursive)]
+#[derive(::machines::Recursive)]
 enum Tagged {
     Tip(Opaque),
     Two(Box<Tagged>, Box<Tagged>),

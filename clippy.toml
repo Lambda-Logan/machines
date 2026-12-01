@@ -1,5 +1,5 @@
 # What application code written against mtd may not call or hold, and what to use
-# instead. See mtd's README ("Lints") for how to adopt it and what it cannot catch.
+# instead. See docs/mtd.md, section "Lints", for how to adopt it and what it cannot catch.
 
 disallowed-methods = [
   # std's Iterator: every method. The crate's `Iterator` has std's names with std's meanings,

@@ -102,7 +102,7 @@ only), and `direct` (the body as written, each wait blocking while it pumps the 
 `direct(bin, |cx, pump| p::direct(cx, pump, args))` runs the term;
 `traced(p::start(args), bin)` runs the machine. On the same deterministic bin they must agree
 on the answer, every request in order, the world afterwards, and the clock. This is
-`agda/Defun.agda`'s `code-simulates`, checked per plan by test, not proved for the macro. It
+`Defun.code-simulates` (`agda/Defun.agda`), checked per plan by test, not proved for the macro. It
 checks the lowering, not the independence grouping, which rests on the kind and resource
 claims.
 

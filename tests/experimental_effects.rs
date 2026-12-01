@@ -1,16 +1,16 @@
-//! This suite tests the effect loops of `nonblocking::experimental`: that logic requiring
-//! an order reads one order on every schedule, that logic taking answers as they arrive
-//! reads many, and that a repeat, a cap, a stall and real threads change no answer.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
+//! This suite tests the effect loops of `nonblocking::experimental`. Logic that requires an
+//! order reads one order on every schedule. Logic that takes answers as they arrive reads
+//! many. A repeat, a cap, a stall and real threads change no answer.
+// This file uses std's iterators and collections, not the crate's. The experimental module
+// takes and gives the crate's lists, which carry their contracts. This file builds them with
+// `machines::vec!`, and reads them in std with `into_std`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
+use core::ops::ControlFlow::{self, Continue};
 use machines::execution::Strict;
 use machines::machines::BlackboxMachine;
 use machines::nonblocking::experimental::*;
 use machines::push_based::{ended, Faucet};
-use core::ops::ControlFlow::{self, Continue};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -22,15 +22,15 @@ mod app;
 /// two more.
 struct Journal(Vec<u32>);
 impl BlackboxMachine<u32> for Journal {
-    type Yields = Vec<u32>;
+    type Yields = machines::collections::Vec<u32>;
     type Footnote = Vec<u32>;
     type Contract = Strict;
-    fn step(&mut self, n: u32) -> ControlFlow<(), Vec<u32>> {
+    fn step(&mut self, n: u32) -> ControlFlow<(), Self::Yields> {
         self.0.push(n);
         Continue(if n < 30 {
-            vec![2 * n + 1, 3 * n]
+            machines::vec![2 * n + 1, 3 * n]
         } else {
-            vec![]
+            machines::vec![]
         })
     }
     fn end(self) -> Vec<u32> {
@@ -74,8 +74,8 @@ fn logic_that_needs_order_sees_one_order_whatever_finishes_first() {
 
 #[test]
 fn the_same_logic_given_answers_as_they_arrive_sees_many_orders() {
-    // No loop of this module admits it (it needs order, and arrivals have none), so it is
-    // driven here by hand: each answer as it arrives. The journal then depends on the race.
+    // No loop of this module admits it: it requires order, and arrivals have none. So this
+    // test drives it by hand, each answer as it arrives. The journal then depends on the race.
     let journals: BTreeSet<_> = (0..300)
         .map(|seed| {
             let mut bin = Inline::new(|r: u32| r, Pick::Seeded(seed));
@@ -84,7 +84,7 @@ fn the_same_logic_given_answers_as_they_arrive_sees_many_orders() {
             // allow(loop): the unordered run the adapter exists to prevent, written out.
             while let Some(n) = bin.next() {
                 if let Continue(more) = logic.step(n) {
-                    more.into_iter().for_each(|m| bin.start(m));
+                    more.into_std().into_iter().for_each(|m| bin.start(m));
                 }
             }
             logic.end()
@@ -203,16 +203,19 @@ fn an_app_of_two_machines_gives_one_answer_on_every_schedule() {
 
 #[test]
 fn map_async_is_map() {
-    let xs: Vec<u32> = (1..=40).collect();
-    let want: Vec<u32> = xs.iter().map(|x| x * x).collect();
+    let want: Vec<u32> = (1..=40u32).map(|x| x * x).collect();
     [1, 3, 40, 1000].into_iter().for_each(|window| {
         (0..100).for_each(|seed| {
             let pulled = Rc::new(Cell::new(0usize));
             let given = Rc::new(Cell::new(0usize));
             let (p, g) = (pulled.clone(), given.clone());
             let bin = Inline::new(|(s, x): (Seq, u32)| (s, x * x), Pick::Seeded(seed));
+            // `map_async` reads the crate's streams, so this test names the crate's `Iterator`
+            // here. It gives a std iterator.
+            use machines::iter::Iterator as _;
+            let xs = machines::collections::Vec::from_stream(1..=40u32);
             let got: Vec<u32> = map_async(
-                xs.iter().copied().inspect(move |_| p.set(p.get() + 1)),
+                machines::iter::IntoIterator::into_iter(xs).inspect(move |_| p.set(p.get() + 1)),
                 bin,
                 window,
             )

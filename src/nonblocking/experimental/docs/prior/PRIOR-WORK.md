@@ -232,7 +232,7 @@ Relation key: **same** = same mathematical object; **special** = the design's pi
 
 **Prove, because I found no one who has.**
 * `ordered-is-fold-in-asking-order`. Use an abstraction map in the completion-function style; state exactly-once and order as two lemmas (Verdi's split).
-* `map-async-is-map`.
+* `Ordered.NoFeedback.map-async-is-map`.
 * The interchange law with its hypothesis: lockstep parallel commutes with handler composition **when the handlers of the two sides commute**. PolyFun records that the unrestricted law is false; state the hypothesis as the meaning of `query`.
 * `command` as barrier: the handler order for a joint request is fixed (PolyFun's `parallelSeq` does exactly this and claims nothing more).
 * `first!` needs a log: a plan with a choice node is a function of an oracle; replay is the handler that reads the oracle from the log; divergence is a mismatch of request against log entry.

@@ -1,7 +1,9 @@
 //! # `fold` — summaries that give one answer at the end
 //!
 //! ```
-//! use machines::{fold::{reduce, FoldFrom, Max, Sum}, machines::Machine, vec};
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::fold::{reduce, FoldFrom, Max, Sum};
 //! assert_eq!(FoldFrom(Sum(0u32)).fold(vec![3u32, 4]), Sum(7));         // from a start
 //! assert_eq!(reduce::<Max<u32>>().fold_wrapped(vec![0u32; 0]), None); // from the first item: none here
 //! ```
@@ -39,11 +41,11 @@
 //!
 //! | summary | what it ignores | the structure | proved in |
 //! |---|---|---|---|
-//! | `Sum` | the order | a commutative monoid, with zero as its unit | `Summaries.saturating-ignores-order`, `Summaries.checked-ignores-order` |
+//! | `Sum` | the order | a commutative monoid, with zero as its unit | the order: `Summaries.Saturating.saturating-ignores-order`, `Summaries.Checked.checked-ignores-order`; the monoid laws: argued, tested in `plus_and_times_are_a_commutative_semiring` |
 //! | `Product` | the order | a commutative monoid, with one as its unit | tested: `products_ignore_order` |
-//! | `Max`, `Min` | the order and the repeats | a semilattice: a commutative, idempotent semigroup | `Summaries.max-ignores-order-and-repeats` |
+//! | `Max`, `Min` | the order and the repeats | a semilattice: a commutative, idempotent semigroup | for `Max` over ℕ, that the order and the repeats do not count: `Summaries.max-ignores-order-and-repeats`; the semilattice laws, and `Min` as `Max` reversed: argued |
 //! | `First` | what comes after the first item | a left-zero semigroup, which keeps its left item: `x · y = x` | `Summaries.first-ignores-late` |
-//! | `Last` | nothing | a right-zero semigroup, which keeps its right item: `x · y = y` | `Summaries.last-sees-order`, `Summaries.last-sees-repeat` |
+//! | `Last` | a retry in place (an item again right after itself); it sees the order | a right-zero semigroup, which keeps its right item: `x · y = y` | the order: `Summaries.last-sees-order`; a late repeat, after another item, can change the last item: `Summaries.last-sees-repeat`; that a retry in place changes nothing: argued (`x · x = x`) |
 //!
 //! The proofs are over ℕ, in `agda/Summaries.agda`. The wrapping total is addition modulo
 //! 2ⁿ; that it ignores the order is not proved here. Nothing about [`Product`] is proved
@@ -55,9 +57,11 @@
 //! `FoldFrom`, and a tuple of summaries is `Control.Foldl`'s applicative.
 //!
 //! ```
-//! use machines::{execution::*, fold::{sum, Sum}, iter::declare, machines::Machine};
-//! // Distinct readings in no particular order: enough for a total.
-//! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "one reading per sensor");
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::{execution::*, fold::{sum, Sum}, iter::declare};
+//! // Readings that each arrive once, in no particular order: enough for a total.
+//! let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>([3u32, 1, 4], "a literal array, each item once in its written order: `AnyOrder` is weaker");
 //! assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
 //! ```
 
@@ -77,13 +81,15 @@ use core::ops::ControlFlow::{self, Break, Continue};
 ///
 /// # Laws
 /// `Max` is a semilattice: a commutative, idempotent semigroup. A semilattice ignores both
-/// the order and the repeats[^p1].
+/// the order and the repeats. Over ℕ, two streams with the same members have the same
+/// maximum[^p1]. The semilattice laws, for every [`StableOrd`] type, are argued.
 ///
 /// [^p1]: Proved in `agda/`: `Summaries.max-ignores-order-and-repeats`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Max<T>(pub T);
 /// The smallest item. It is [`Max`] with the order reversed, and it is a semilattice too.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Nothing about `Min` is proved apart from `Max`; the reversal is argued.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Min<T>(pub T);
 /// The last item, in stream order. It requires a consistent order. A retry in place cannot
 /// change it, since its step is idempotent[^p1]. A late repeat takes its place, and only a
@@ -93,12 +99,12 @@ pub struct Min<T>(pub T);
 /// `Last` is a right-zero semigroup, which keeps its right item: `x · y = y`. It is
 /// Haskell's `Data.Semigroup.Last`, beside [`First`].
 ///
-/// [^p1]: Proved in `agda/`: `Square.exact`.
+/// [^p1]: Proved in `agda/`: `Square.Laws.exact`.
 /// [^p2]: Proved in `agda/`: `Summaries.last-sees-repeat`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Last<T>(pub T);
 /// The first item, in stream order. It takes only its own kind, to merge partial answers,
-/// such as the first value per key. In a map of summaries its contract is per key: once a
+/// such as the first value per key. In a map of summaries its contract is per key. Once a
 /// key's `First` is set, later items for that key cannot change it, so that key is done.
 /// The fold still reads on, since any key may come next. To stop the whole stream, a
 /// contract must declare that keys arrive grouped, and no contract declares that yet.
@@ -109,14 +115,18 @@ pub struct Last<T>(pub T);
 ///
 /// # Examples
 /// ```
-/// use machines::{collections::BTreeMap, fold::{First, FoldFrom, Last}, prelude::*, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{collections::BTreeMap, fold::{First, FoldFrom, Last}};
 /// let seen = || vec![('a', 1u32), ('b', 2), ('a', 3)].into_iter();
 /// let firsts = FoldFrom(BTreeMap::<char, First<u32>>::new()).fold(seen().map_values(First));
 /// let lasts = FoldFrom(BTreeMap::<char, Last<u32>>::new()).fold(seen().map_values(Last));
 /// assert_eq!((firsts[&'a'], lasts[&'a'], firsts[&'b']), (First(1), Last(3), First(2)));
 /// ```
-/// ```compile_fail
-/// use machines::{fold::First, prelude::*, vec};
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::fold::First;
 // ste-exception(9): the next line quotes the message `MutatedBy` prints, which says "eats";
 // a paraphrase is not the compiler's own words.
 /// // error: `First<u32>` is not a state that eats `u32`. The first item is `xs.first()`.
@@ -127,14 +137,16 @@ pub struct Last<T>(pub T);
 /// `First` is a left-zero semigroup, which keeps its left item: `x · y = x`. It is Haskell's
 /// `Data.Semigroup.First`, beside [`Last`]. A `First` that is set is a left zero, so a later
 /// item for its key cannot change it (`Summaries.first-ignores-late`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct First<T>(pub T);
 /// The total. It takes items in any order. It counts every arrival, so a retry changes it.
 ///
 /// # Laws
-/// `Sum` is a commutative monoid, with zero as its unit. A commutative monoid ignores the
-/// order (`agda/Summaries.agda`: `saturating-ignores-order`, `checked-ignores-order`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+/// `Sum` is a commutative monoid, with zero as its unit. That is argued, and the test
+/// `plus_and_times_are_a_commutative_semiring` checks it. Its saturating and checked totals
+/// ignore the order (`Summaries.Saturating.saturating-ignores-order`,
+/// `Summaries.Checked.checked-ignores-order`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub struct Sum<N>(pub N);
 /// The product. It takes items in any order. It counts every arrival, so a retry changes
 /// it. Its unit is one, so it has no `Default`; std's `Default` for a number is zero.
@@ -142,11 +154,20 @@ pub struct Sum<N>(pub N);
 /// # Laws
 /// `Product` is a commutative monoid, with one as its unit. [`Times`] argues that each of
 /// its products ignores the order, and `products_ignore_order` tests it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Product<N>(pub N);
 /// A summary shows only what it holds.
 macro_rules! shows_what_it_holds { ($($s:ident)*) => { $(impl<T: Wysiwyg> Wysiwyg for $s<T> {})* } }
 shows_what_it_holds!(Max Min Last First Sum Product);
+/// A summary orders and compares as what it holds, so it is as stable as that ([`StableOrd`],
+/// [`StableEq`]). A map of summaries per key then sorts by key and summary.
+macro_rules! stable_as_what_it_holds {
+    ($($s:ident)*) => { $(
+        impl<T: StableEq> StableEq for $s<T> {}
+        impl<T: StableOrd> StableOrd for $s<T> {}
+    )* }
+}
+stable_as_what_it_holds!(Max Min Last First Sum Product);
 
 /// A summary takes items, and its own kind.
 macro_rules! summary {
@@ -344,7 +365,9 @@ impl<T, S: From<T> + InfalliblyMutatedBy<T>> Machine<T, S> for Reduce<S> {
 ///
 /// # Examples
 /// ```
-/// use machines::{collections::BTreeMap, fold::{FoldFrom, Last, Sum}, machines::Machine, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{collections::BTreeMap, fold::{FoldFrom, Last, Sum}};
 /// let sales = vec![("fig", 3u32), ("kale", 1), ("fig", 4)];
 /// let totals = FoldFrom(BTreeMap::<&str, Sum<u32>>::new()).fold(sales);
 /// assert_eq!(totals[&"fig"], Sum(7));
@@ -364,13 +387,17 @@ impl<S> FoldFrom<S> {
     ///
     /// # Examples
     /// ```
-    /// use machines::{collections::BTreeMap, fold::{FoldFrom, Sum}, machines::Machine, vec};
+    /// #![no_implicit_prelude]
+    /// use ::machines::mtd::prelude::*;
+    /// use ::machines::mtd::{collections::BTreeMap, fold::{FoldFrom, Sum}};
     /// let totals = FoldFrom::<BTreeMap<&str, Sum<u32>>>::unit().fold(vec![("a", 1u32), ("a", 2)]);
     /// assert_eq!(totals[&"a"], Sum(3));
     /// ```
     /// It refuses a summary that has no unit:
     /// ```compile_fail,E0277
-    /// use machines::fold::{FoldFrom, Max};
+    /// #![no_implicit_prelude]
+    /// use ::machines::mtd::prelude::*;
+    /// use ::machines::mtd::fold::{FoldFrom, Max};
     /// // error: `Max<u32>` has no unit: no value of it stands for no items
     /// let _ = FoldFrom::<Max<u32>>::unit();
     /// ```
@@ -489,7 +516,7 @@ pub fn count() -> Count {
 /// takes items in any order, and it counts every arrival, so a retry changes it.
 /// [`crate::machines::Enumerate`] is the same count, read after every item.
 ///
-/// Why a machine and not a summary: its state is a `Sum<usize>` and its answer is a
+/// Why a machine and not a summary? Its state is a `Sum<usize>` and its answer is a
 /// `usize`, so the state and the answer are different types. A summary is its own answer.
 ///
 /// # Laws
@@ -530,20 +557,24 @@ impl<T> Machine<T, usize> for Count {
 /// The first item, and it stops there. It is the machine behind `xs.first()`, for where a
 /// machine is wanted (`through`, `then`, a sink). It stops at the first item, so it may stop
 /// early. Its answer is right on any non-empty prefix, since a later item cannot change it
-/// (`first-prefix-exact`). A later repeat cannot matter either, so it requires a consistent
-/// order and nothing more.
+/// (`ExitPolicy.first-prefix-exact`). A later repeat cannot matter either, so it requires a
+/// consistent order and nothing more.
 ///
 /// # Examples
 /// ```
-/// use machines::{fold::{last, take_first, Last}, machines::Machine, vec};
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::fold::{last, take_first, Last};
 /// assert_eq!(take_first().fold_wrapped(vec![3u32, 4]), Some(3));
 /// assert_eq!(last().fold_wrapped(vec![3u32, 4]), Some(Last(4)));
 /// ```
 /// It stops as `take(1)` does. A stream that never ends therefore ends through it
 /// (`machines::Takes`), and `fold_wrapped` reads one item:
 /// ```
-/// use machines::{fold::take_first, iter::forever, machines::Machine};
-/// assert_eq!(take_first().fold_wrapped(forever(7u32, |n| (n, n + 1), "from n alone")), Some(7));
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{fold::take_first, iter::forever};
+/// assert_eq!(take_first().fold_wrapped(forever(7u32, |n| (n, n.wrapping_add(1)), "the step reads only its seed and always returns: 7, 8, 9, ..., wrapping at `u32::MAX`")), Some(7));
 /// ```
 /// Its state is the summary [`First`], which a later item does not change. Only an item
 /// makes a `First`, so `TakeFirst` has no answer for no items, and it offers no `fold`.
@@ -637,11 +668,11 @@ wrapping!(u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize);
 
 /// A `×` that gives the same product in every order, as [`Plus`] does for `+`. Floats are
 /// not included: their rounding depends on the order.
-/// * Unsigned integers stop at their maximum. A zero anywhere makes the product zero, and
-///   otherwise every factor is at least one, so a product past the maximum stays there:
-///   the answer is zero or the smaller of the exact product and the maximum, in any order.
+/// * Unsigned integers stop at their maximum. A zero anywhere makes the product zero.
+///   Otherwise every factor is at least one, so a product past the maximum stays there.
+///   The answer is zero or the smaller of the exact product and the maximum, in any order.
 /// * `Result<unsigned, Overflow>` is exact, or `Err(Overflow)`. A zero makes the product
-///   zero even after an overflow, since the exact product is then zero and fits; otherwise
+///   zero even after an overflow, since the exact product is then zero and fits. Otherwise
 ///   a too-large product stays too large. So the order cannot matter.
 /// * Signed integers wrap: multiplication modulo 2ⁿ. An overflow report depends on the
 ///   order, since the range is lopsided: in `i8`, 2 × 64 overflows, while -1 × 2 × 64 is
@@ -885,6 +916,19 @@ mod tests {
         });
         all(&|a, b, c| laws(a, b, c));
         all(&|a, b, c| laws::<Result<u8, Overflow>>(Ok(a), Ok(b), Ok(c)));
+    }
+
+    /// A pair of a key and a summary sorts by key, then by what the summary holds.
+    #[test]
+    fn summaries_sort_as_what_they_hold() {
+        fn stable<T: StableOrd>() {}
+        stable::<(&str, Sum<u32>)>();
+        stable::<(Max<u8>, Min<u8>, First<char>, Last<char>, Product<u64>)>();
+        let totals = crate::vec![("b", Sum(2u32)), ("a", Sum(9)), ("a", Sum(1))].sorted();
+        assert_eq!(
+            totals.as_slice(),
+            [("a", Sum(1)), ("a", Sum(9)), ("b", Sum(2))]
+        );
     }
 
     #[test]

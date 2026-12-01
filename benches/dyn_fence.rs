@@ -2,15 +2,15 @@
 //! itself? `Holes::map_ref` can take `&dyn Fn` or a generic `F`, and this file folds the
 //! same tree through both.
 //!
-//! It folds one binary tree of depth 21, which holds 2^22 - 1 nodes, with two algebras:
+//! It folds one binary tree of depth 21, which holds 2^22 - 1 nodes. It uses two algebras:
 //! `Count`, which counts the nodes, and `Mix`, which hashes them. The `dyn` rows use
 //! `HolesDyn`, whose `map_ref` takes `&dyn Fn`. The `gen` rows use `HolesGen`, whose
 //! `map_ref` takes a generic `F`. The `gen / dyn-Alg Count` row prices an erased algebra
-//! sent through the generic holes, which is what a caller holds after a trait object erases
+//! sent through the generic holes. A caller holds that algebra after a trait object erases
 //! the algebra's type.
 //!
 //! One fold over a whole tree is a catamorphism: each node's value comes from its children's
-//! values and from nothing else (`Hylo.banana`). Both rows of each pair run the same
+//! values and from nothing else (the definition `Hylo.foldT`). Both rows of each pair run the same
 //! catamorphism, so a difference between them is a difference in code generation.
 //!
 //! Each row prints two numbers: nanoseconds per node, and the whole fold in milliseconds.

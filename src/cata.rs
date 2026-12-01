@@ -4,10 +4,13 @@
 //! children gave. `fold` walks the tree.
 //!
 //! ```
-//! use machines::cata::{pair, FoldAlg};
-//! use machines_derive::Recursive;
+//! #![no_implicit_prelude]
+//! # #[cfg(feature = "derive")]
+//! # fn main() {
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::cata::{pair, FoldAlg};
 //!
-//! #[derive(Recursive)]
+//! #[derive(::machines::Recursive)]
 //! enum Expr {
 //!     Lit(i64),
 //!     Add(Box<Expr>, Box<Expr>),
@@ -38,6 +41,9 @@
 //! let e = Expr::Add(Box::new(Expr::Lit(2)), Box::new(Expr::Lit(3)));
 //! assert_eq!(e.fold(&(), &Eval), 5);
 //! assert_eq!(e.fold(&(), &pair(&Eval, &Depth)), (5, 1)); // two algebras, one walk
+//! # }
+//! # #[cfg(not(feature = "derive"))]
+//! # fn main() {}
 //! ```
 //!
 //! * One answer: an algebra, `tree.fold(&env, &alg)`.
@@ -52,10 +58,13 @@
 //!   so the answers read in order (`sum().fold(xs)`, `xs.join(", ")`) with no claim.
 //!
 //! ```
-//! use machines::{cata::FoldAlg, collections::Vec, fold::sum, machines::Machine, vec};
-//! use machines_derive::Recursive;
+//! #![no_implicit_prelude]
+//! # #[cfg(feature = "derive")]
+//! # fn main() {
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::{cata::FoldAlg, fold::sum};
 //!
-//! #[derive(Recursive)]
+//! #[derive(::machines::Recursive)]
 //! enum Expr {
 //!     Lit(i64),
 //!     Sum(Vec<Expr>),
@@ -72,14 +81,19 @@
 //! }
 //! let e = Expr::Sum(vec![Expr::Lit(2), Expr::Sum(vec![Expr::Lit(3), Expr::Lit(4)])]);
 //! assert_eq!(e.fold(&(), &Eval), 9);
+//! # }
+//! # #[cfg(not(feature = "derive"))]
+//! # fn main() {}
 //! ```
 //!
 //! A tree fold is a catamorphism: one fold over a whole tree, where each node's value comes
 //! from its children's values. The derive makes the pattern functor — `ExprLayer`, the
 //! one-level shape of the type with each child position replaced by a type parameter. An
-//! algebra folds one layer, and the fold is the unique map out of the initial algebra
-//! (`Hylo.banana`). [`Pair`], built by `pair`, runs two algebras in one traversal and gives
-//! what the two separate folds give.
+//! algebra folds one layer, and the fold applies it at every node, children first
+//! (`Hylo.foldT` defines this fold for a binary tree). The fold is the unique map out of the
+//! initial algebra. That uniqueness (initiality) is argued, not proved in `agda/`. [`Pair`],
+//! built by `pair`, runs two algebras in one traversal and gives what the two separate folds
+//! give (`Hylo.banana`, the banana-split law).
 //!
 //! # The three faces
 //! * [`FoldAlg`] — the bottom-up algebra over a [`Recursive`] pattern functor. It takes one
@@ -102,11 +116,12 @@
 //! consuming `into_fold` over [`RecursiveOwned`] and [`IntoFoldAlg`]: payloads move, no clone
 //! happens, and the missing [`HolesMove`] impl rejects shared structure.
 //!
-//! `embed` is [`RecursiveOwned::embed`] over [`HolesWrap`], and `reflection` is its theorem.
+//! `embed` is [`RecursiveOwned::embed`] over [`HolesWrap`], and `Hylo.reflection` is its
+//! theorem.
 //! The owned [`Pair`] is [`PairOwned`], where owned unzip meets its
-//! [`crate::base::Comonoid`] price again. One limit stays open: absorption on the consuming
-//! path. `into_fold` has no `try` variant, so a short circuit lives on the borrowed drivers
-//! today.
+//! [`crate::base::Comonoid`] price again. The consuming path short-circuits too:
+//! [`IntoFoldAlg::absorbing`] stops `into_fold` at an absorbing answer. The
+//! `hylo` example stops a fallible fold at its first error that way.
 //!
 //! # Traversal order
 //! Children fold in declaration order. Field order is part of each tree type's meaning. A
@@ -118,46 +133,52 @@
 //!   not terminate.
 //!
 //! That order is a law of each tree type, stated in prose. No fold in this module checks a
-//! contract, as a stream's fold does (a TODO in the source of [`run`]).
+//! contract, as a stream's fold does. That check is not built yet: `docs/roadmap.md`, in
+//! the repository, lists it.
 //!
 //! # What the derive refuses
 //! The derive refuses a field that holds the type itself where the derive sees no hole,
 //! because every fold skips such a field. A map's children come in no order, which a tree
 //! fold needs and does not check yet:
 //! ```compile_fail
-//! use machines_derive::Recursive;
-//! #[derive(Recursive)]
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::collections::HashMap;
+//! #[derive(::machines::Recursive)]
 //! enum Dir {
 //!     File(u64),
-//!     Folder(std::collections::HashMap<String, Dir>),
+//!     Folder(HashMap<String, Dir>),
 //! }
 //! ```
 //!
 //! # Laws
-//! The accompanying Agda corpus mechanizes the laws of the fold (`FoldEnv.agda`, `--safe`, no
+//! The accompanying Agda corpus mechanises the laws of the fold (`FoldEnv.agda`, `--safe`, no
 //! postulates). The names below are its theorem names.
 //!
-//! * **recurrence**: `fold(node) = ascend . reduce(Layer(fold)) . descend` per edge, and
-//!   `fold` is the unique such map (initiality). This holds for a strictly positive `Layer`.
+//! * **recurrence**: `fold(node) = ascend . reduce(Layer(fold)) . descend` per edge. This is
+//!   a definition, not a theorem: `FoldEnv.foldV`/`FoldEnv.foldR` with an environment, and
+//!   `Hylo.foldT` without one. That `fold` is the unique such map (initiality) is argued, not
+//!   proved in `agda/`. The argument holds for a strictly positive `Layer`.
 //!   Rust has no positivity checker. That an impl's `Layer` is a pattern functor of its tree
 //!   is checked per impl, and a `Box<dyn Fn(T) -> T>` field breaks it with no diagnostic.
-//! * **balance** (`balV`/`balR`): the bracketed driver owns the context motion, and `reduce`
-//!   is context-silent. Context evolution is therefore a function of the term alone, for
-//!   every algebra.
-//! * **banana** (`bananaV`/`bananaR`): under the same condition, [`Pair`] in one traversal
-//!   equals the two independent folds. It holds as long as nothing seen through the shared
-//!   environment changes; a `Cell` memo breaks it.
+//! * **balance** (`FoldEnv.balV`, `FoldEnv.balR`): the bracketed driver owns the context
+//!   motion, and `reduce` is context-silent. Context evolution is therefore a function of the
+//!   term alone, for every algebra.
+//! * **banana** (`FoldEnv.bananaV`, `FoldEnv.bananaR`): under the same condition, [`Pair`] in
+//!   one traversal equals the two independent folds. It holds as long as nothing seen through
+//!   the shared environment changes; a `Cell` memo breaks it.
 //! * **reflection**[^p2]: a fold with `embed` as its algebra is the identity ([`Rebuild`]).
 //!   Paired with any analysis, it gives a copy and an answer in one traversal.
 //! * **absorption**[^p3]: the short-circuiting driver equals the plain fold, given the
 //!   annihilation law. One short-circuiting [`Pair`] pass equals the two counterfactual plain
 //!   folds. That equation is what gives the single runnable pass over affine codata its
 //!   meaning: today, a [`PairOwned`] consuming pass. [`Pair`] inherits annihilation under the
-//!   both-components predicate (`pair-annihilates`).
-//! * **absorption and motion** is a theorem pair[^p4]. `naive-leaks` is a counterexample: a
-//!   `Break` that skips the restore corrupts the environment. The guarded driver restores the
-//!   frame on the bubble path. `balG` and `agree` show that it keeps balance on every path,
-//!   and that it equals the strict fold under annihilation.
+//!   both-components predicate (`Hylo.pair-annihilates`).
+//! * **absorption and motion** is a theorem pair[^p4]. `AbsorbEnv.naive-leaks` is a
+//!   counterexample: a `Break` that skips the restore corrupts the environment. The guarded
+//!   driver restores the frame on the bubble path. `AbsorbEnv.balG` and `AbsorbEnv.agree` show
+//!   that it keeps balance on every path, and that it equals the strict fold under
+//!   annihilation.
 //! * **guarded restoration**: that theorem pair is a hard constraint on future `#[scope]`
 //!   codegen, and on every hand-written bracketed driver. [`ScopeGuard`] states the
 //!   obligation it puts on a driver, in that type's `# Hazard` section. The face for it is
@@ -168,22 +189,26 @@
 //! * **two-sorted absorption**: mutual recursion has its own face (`#[recursive_family]`,
 //!   `examples/mutual.rs`). It has two-hole layers, a family algebra trait, and scoped
 //!   drivers balanced across the sort boundary and through a panic. Two-sorted absorption is
-//!   an either-bubble plus a generated `Absorb` trait. It is sound under bubble-form
-//!   annihilation (`TwoAbsorb.agda`, T-X). The mechanization is what establishes that: a
-//!   cross-sort bubble needs promotes that act as sections on absorbed values.
+//!   an either-bubble plus a generated `Absorb` trait. It equals the plain mutual fold under
+//!   bubble-form annihilation (`TwoAbsorb.Fold.Agree.agreeV`, `TwoAbsorb.Fold.Agree.agreeR`).
+//!   The hypothesis, `TwoAbsorb.Fold.Laws`, requires its laws for every bubble, not only for
+//!   the bubbles that the driver absorbs. At each hole, the reduce of a bubble's reading at that sort
+//!   gives the bubble's reading at the node's sort. So across sorts, each promote acts as a
+//!   section on every bubble. A version for absorbed bubbles only is argued, not proved.
 //! * **frame content**: content from a sibling fold reaches a frame through `scope_prev` with
 //!   [`ScopedEnvWith`], chosen over interior mutability. Absent from the two-sorted face, by
 //!   promotion doctrine: owned mutual drivers, single-sort `scope_prev`, and the family
 //!   positivity lint.
-//! * **context silence** (`collapseV`, `balance-fails`, `pair-not-banana`): a `reduce` that
-//!   mutates the environment is legal, and it forfeits balance and breaks [`Pair`]. The
-//!   first algebra's mutation reaches the second algebra's reads. Witnessed both ways: a
-//!   context-silent state algebra collapses to the pure model and transports every law; a
-//!   one-frame mutation is a counterexample to both laws.
-//! * **well-scopedness** (`safeV`/`safeR`): a resolution-style algebra that looks a name up
-//!   with a default gives a junk answer on ill-scoped input. On well-scoped input a checked
-//!   (`Option`-valued) algebra never fails, and it agrees with the total one. State the
-//!   hypothesis, or ship the check.
+//! * **context silence** (`FoldEnv.collapseV`, `FoldEnv.balance-fails`,
+//!   `FoldEnv.pair-not-banana`): a `reduce` that mutates the environment is legal, and it
+//!   forfeits balance and breaks [`Pair`]. The first algebra's mutation reaches the second
+//!   algebra's reads. Witnessed both ways: a context-silent state algebra collapses to the
+//!   pure model and transports every law; a one-frame mutation is a counterexample to both
+//!   laws.
+//! * **well-scopedness** (`FoldEnv.safeV`, `FoldEnv.safeR`): a resolution-style algebra that
+//!   looks a name up with a default gives a junk answer on ill-scoped input. On well-scoped
+//!   input a checked (`Option`-valued) algebra never fails, and it agrees with the total one.
+//!   State the hypothesis, or ship the check.
 //!
 // ste-exception(20): rule 20's heading list has no place for design justification, and this
 // module's decisions must stay on the page, below the practical text, under a marked heading.
@@ -198,7 +223,7 @@
 //! resolve, typecheck, evaluate — needs exactly that.
 //!
 //! The escape is carrier enrichment: fold into `Env -> B`. That is the exponential this crate
-//! declines to port. What ships instead is its defunctionalization, in two faces.
+//! declines to port. What ships instead is its defunctionalisation, in two faces.
 //!
 //! * [`Recursor`] and [`Recursor2`] — the general face: the algebra takes the unfolded node,
 //!   the recurse-continuations, the environment and the borrowed node together. The
@@ -213,7 +238,7 @@
 //!
 //! The [`Recursive::unzip`] bound is where this crate differs from a port of the
 //! construction out of a cartesian closed category. The port hides a `Clone`, and the bound
-//! names the [`crate::base::Comonoid`] price.
+//! names the [`crate::base::Comonoid`] price. This comparison is argued, not proved.
 //!
 //! ## Coming from recursion-schemes
 //! This module's names, against Kmett's `recursion-schemes`:
@@ -226,12 +251,14 @@
 //! * `Base t` = [`Recursive::Layer`].
 //! * `makeBaseFunctor` = `#[derive(Recursive)]`, with the `F`-suffix convention traded for a
 //!   `Layer` namespace.
-//! * Two algebras in one traversal is [`Pair`] as the combinator, and `banana` as the theorem.
-//! * `cataA` = carrier enrichment, which is what the `Env` parameter defunctionalizes. The two
-//!   are proved pointwise equal (`agreeV`/`agreeR`).
+//! * Two algebras in one traversal is [`Pair`] as the combinator, and `Hylo.banana` as the
+//!   theorem.
+//! * `cataA` = carrier enrichment, which is what the `Env` parameter defunctionalises. For the
+//!   resolution pass, `FoldEnv.agreeV`/`FoldEnv.agreeR` prove the two pointwise equal. For
+//!   other algebras the equality is argued, not proved.
 //! * `hylo` and `refold` = [`Thunk`] holes: the coalgebra lives in the data. The saving is
 //!   that the intermediate tree is never built in full, and it is measured, not assumed.
-//! * `embed` = [`RecursiveOwned`], with `cata embed = id` as `reflection` and [`Rebuild`].
+//! * `embed` = [`RecursiveOwned`], with `cata embed = id` as `Hylo.reflection` and [`Rebuild`].
 //! * `zygo` = [`Zygo`], named because a consumer (a regex compiler) named it first.
 //!
 //! What he ships that this module does not attempt: the rest of the distributive-law tower
@@ -273,7 +300,7 @@
 //! derive's.
 //!
 //! Past two sorts, hand-write the `RecursorN` trait, and know the cost first. A hand-written
-//! trait inherits neither the generated laws nor the mechanized balance and agreement
+//! trait inherits neither the generated laws nor the mechanised balance and agreement
 //! theorems. The other route is an interning effect run through interior mutability inside a
 //! [`FoldAlg`] environment. That route hides an affine effect behind a shared borrow, and the
 //! crate declines to make it convenient.
@@ -289,10 +316,10 @@
 //!   the seed-first presentation, and its dual on the `machines` module's side, one `wrap`
 //!   away given [`RecursiveOwned::embed`].
 //!
-//! [^p1]: Proved in `agda/`: `TreeFold.foldl-is-cata`.
-//! [^p2]: Proved in `agda/`: `reflection`, `copy-and-analyze` in `Hylo.agda`.
-//! [^p3]: Proved in `agda/`: `absorb-sound`, `pair-short` in `Hylo.agda`.
-//! [^p4]: Proved in `agda/`: `AbsorbEnv.agda`.
+//! [^p1]: Proved in `agda/`: `TreeFold.ListFold.foldl-is-cata`.
+//! [^p2]: Proved in `agda/`: `Hylo.reflection`, `Hylo.copy-and-analyze`.
+//! [^p3]: Proved in `agda/`: `Hylo.absorb-sound`, `Hylo.pair-short`.
+//! [^p4]: Proved in `agda/`: `AbsorbEnv.naive-leaks`, `AbsorbEnv.balG`, `AbsorbEnv.agree`.
 
 /// Single-sorted recursor: the general fold face over a tree type `N`
 /// with ambient environment `Env`.
@@ -318,13 +345,16 @@
 /// both[^p1].
 ///
 /// Two algebras that each have an environment of their own do
-/// pair. Two writers that share one environment pair only when their
-/// writes commute[^p2]. That is the rule a tuple of states follows when it
-/// takes the stricter of two contracts ([`crate::machines::MutatedBy`] for
-/// `(A, B)`).
+/// pair[^p2]. Two writers that share one environment pair when their writes
+/// commute[^p3]. Writes that do not commute can fail to pair[^p4]. That is
+/// the rule a tuple of states follows when it takes the stricter of two
+/// contracts ([`crate::machines::MutatedBy`] for `(A, B)`).
 ///
 /// [^p1]: Proved in `agda/`: `TreeFold.descent-order-observable`.
-/// [^p2]: Proved in `agda/`: `TreeFold.banana-apart`, `TreeFold.shared-not-banana`, `TreeFold.shared-commutative`.
+/// [^p2]: Proved in `agda/`: `TreeFold.banana-apart`.
+/// [^p3]: Proved in `agda/`: `TreeFold.Commutative.shared-commutative`, for writers that only
+/// add to a commutative monoid.
+/// [^p4]: Proved in `agda/`: `TreeFold.shared-not-banana`.
 pub trait Recursor<N: ?Sized, Env: ?Sized> {
     /// The fold's result type at each node.
     type Out;
@@ -338,8 +368,8 @@ pub trait Recursor<N: ?Sized, Env: ?Sized> {
 /// # Hazard
 /// The fold does not terminate on a cyclic structure, and a shared
 /// subtree costs one fold per path to it. Keep the reachable structure
-/// finite and acyclic, or put a fuel check or a visited check in `step`,
-/// on the descent side (`examples/walls.rs` runs the fuel check). Test a
+/// finite and acyclic. Otherwise, put a fuel check or a visited check in
+/// `step`, on the descent side. `examples/walls.rs` runs the fuel check. Test a
 /// shared structure for the fold count, and a cyclic one under a fuel
 /// bound.
 ///
@@ -350,18 +380,16 @@ pub trait Recursor<N: ?Sized, Env: ?Sized> {
 /// re-folded once per parent: the worst case is O(paths), which is
 /// exponential in the depth.
 ///
-/// Memoize by node identity in `Env` if that bites. That advice is
+/// Memoise by node identity in `Env` if that bites. That advice is
 /// specific to this face, whose `Env` is `&mut`.
 /// The bracketed [`FoldAlg`] face hands an algebra `&Env`, which is what
 /// makes [`Pair`] unconditional. A memo there requires interior mutability
 /// inside `Env`, so the cost is relocated, not retired. If you need a
 /// memo, you want this face.
-// TODO: a contract for tree folds. Every fold of a tree (`run`, `run1` and `run2`, and the
+// No contract covers a tree fold. Every fold of a tree (`run`, `run1` and `run2`, and the
 // folds over a `Recursive` type by `FoldAlg`, `IntoFoldAlg` and `Pair`) reads the children in
-// the order the type declares them, and nothing is checked: a tree is not read as a stream,
-// so no algebra states what it needs of that order, or of each child arriving once, and a
-// child kept in a keyed container has no order to give. A tree fold must state its need, and
-// a tree type what it provides, as `MutatedBy::Contract` and a stream's contract do.
+// the order the type declares them. Nothing checks what an algebra requires of that order,
+// or of each child arriving once. `docs/roadmap.md` records the open work.
 pub fn run<N: ?Sized, Env: ?Sized, A>(alg: &A, env: &mut Env, node: &N) -> A::Out
 where
     A: Recursor<N, Env> + ?Sized,
@@ -375,7 +403,8 @@ where
 /// sort boundary and threads the same environment across it.
 ///
 /// # Laws
-/// The algebra is an algebra for an endofunctor on the product category.
+/// The algebra is read as an algebra for an endofunctor on the product category. That
+/// reading is argued, not proved.
 ///
 /// # Design
 /// One limit is open: absorption is single-sorted. A bubbled value has one
@@ -442,8 +471,11 @@ use core::ops::ControlFlow;
 ///
 /// # Laws
 /// Lambek's lemma says the initial algebra is an isomorphism, so the tree
-/// is `Layer<Tree>`. Only the destructor side of that isomorphism is
-/// needed here, and it lives in the per-IR bracketed driver.
+/// is `Layer<Tree>`. The lemma is a standard result, argued here and not
+/// proved in `agda/`. `Hylo.reflection` proves one consequence: a fold
+/// with the constructors as its algebra is the identity. Only the
+/// destructor side of that isomorphism is needed here, and it lives in
+/// the per-IR bracketed driver.
 ///
 /// # Design
 /// The GAT appears on this face only, and [`Recursor`] does not pay it.
@@ -482,16 +514,17 @@ pub trait Recursive {
 /// container.
 ///
 /// `#[recursive(hole)]` is for the remaining case: an opaque field type
-/// with no syntactic `Self` inside it, such as a newtyped id or a handle.
+/// that does not name the enum, such as a newtyped id or a handle.
 /// The derive's classifier cannot infer its `Hole` impl.
 ///
 /// # Examples
 /// std's `Vec` is not a hole container; the crate's is:
 /// ```compile_fail,E0277
-/// use machines_derive::Recursive;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
 /// // error: `Vec<Expr>` does not hold recursive children of `Expr`: import the crate's `Vec`
-/// #[derive(Recursive)]
-/// enum Expr { Lit(i64), Sum(std::vec::Vec<Expr>) }
+/// #[derive(::machines::Recursive)]
+/// enum Expr { Lit(i64), Sum(::std::vec::Vec<Expr>) }
 /// ```
 ///
 /// # Design
@@ -710,40 +743,65 @@ impl<T, W: Holes<T>> HolesIn<T, ()> for W {
 /// interface of call-by-need. A shaped container (`Vec`, `Option`) falls
 /// outside it, because `Deref` says nothing about shape. Call-by-name
 /// ([`Thunk`](crate::cata::Thunk)) falls outside it too, because
-/// `&self -> &Target` has nowhere for an unmemoized value to live.
-/// `LazyCell` memoizes for that reason: `Deref` forces it to.
+/// `&self -> &Target` has nowhere for an unmemoised value to live.
+/// `LazyCell` memoises for that reason: `Deref` forces it to.
+///
+/// # Examples
+/// The macro's own names start with `__Machines`, so a pointer's parameters can use any
+/// other names. Here they are `A`, `B`, `P`, `S` and `U`.
+/// ```
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::cata::deref_holes;
+/// use ::machines::mtd::marker::PhantomData;
+/// use ::machines::mtd::ops::Deref;
+/// struct Tagged<T, A, B, P, S, U>(T, PhantomData<(A, B, P, S, U)>);
+/// impl<T, A, B, P, S, U> Deref for Tagged<T, A, B, P, S, U> {
+///     type Target = T;
+///     fn deref(&self) -> &T {
+///         &self.0
+///     }
+/// }
+/// deref_holes! { [T, A, B, P, S, U] Tagged<T, A, B, P, S, U> }
+/// ```
 #[macro_export]
 macro_rules! deref_holes {
     ([$($g:tt)*] $ty:ty) => {
         impl<$($g)*> $crate::cata::Hole<T> for $ty {
-            type Mapped<U> = U;
-            fn unzip_with<P, A, B>(m: P, split: &dyn Fn(P) -> (A, B)) -> (A, B) {
+            type Mapped<__MachinesU> = __MachinesU;
+            fn unzip_with<__MachinesP, __MachinesA, __MachinesB>(
+                m: __MachinesP,
+                split: &dyn ::core::ops::Fn(__MachinesP) -> (__MachinesA, __MachinesB),
+            ) -> (__MachinesA, __MachinesB) {
                 split(m)
             }
         }
         impl<$($g)*> $crate::cata::Holes<T> for $ty {
-            fn map_ref_until_with<S: ?Sized, B, U>(
+            fn map_ref_until_with<__MachinesS: ?::core::marker::Sized, __MachinesB, __MachinesU>(
                 &self,
-                s: &mut S,
-                f: &dyn Fn(&mut S, &T) -> core::ops::ControlFlow<B, U>,
-            ) -> core::ops::ControlFlow<B, U> {
+                s: &mut __MachinesS,
+                f: &dyn ::core::ops::Fn(&mut __MachinesS, &T) -> ::core::ops::ControlFlow<__MachinesB, __MachinesU>,
+            ) -> ::core::ops::ControlFlow<__MachinesB, __MachinesU> {
                 f(s, self)
             }
         }
     };
 }
 
+/// [`deref_holes!`] is exported at the crate's root, as every exported `macro_rules!` is; it
+/// is here too, beside [`Holes`], so `machines::mtd::cata::deref_holes` names it.
+pub use crate::deref_holes;
+
 // Boxed child: the canonical single-child pointer.
 deref_holes! { [T] alloc::boxed::Box<T> }
-// Call-by-need child: forced on first fold, retained (deref forces).
-// `LazyCell` is 1.80 = the crate floor (witnessed both directions) —
-// `lazy` and accept the higher floor only if you actually fold need-cells.
+// A child made on demand: the first fold makes it, and the cell keeps it (a deref makes it).
+// `LazyCell` came in Rust 1.80, which is the crate's lowest supported version.
 deref_holes! { [T, F: FnOnce() -> T] core::cell::LazyCell<T, F> }
-// Shared child (single-threaded). Recomputes per parent — memoize by
-// node identity in the `Env` if that bites. Limit: the reachable structure
-// must be finite and acyclic; the fold does not terminate on a knot.
+// A shared child, on one thread. The fold folds it again for each parent; to fold it once,
+// keep its answer in the `Env`, keyed by the node's address. The structure that a fold can
+// reach must be finite and have no cycle: on a cycle, the fold does not end.
 deref_holes! { [T] alloc::rc::Rc<T> }
-// Shared child (thread-safe). Same recompute and acyclicity caveats.
+// A shared child, across threads. The same two limits apply.
 #[cfg(target_has_atomic = "ptr")]
 deref_holes! { [T] alloc::sync::Arc<T> }
 // Thread-safe call-by-need (std + lazy).
@@ -793,8 +851,8 @@ pub trait HolesMove<T>: Hole<T> {
 // * shape: `map_move` visits each child exactly once, in order, preserving
 //   the container's shape; where a `Holes` impl also exists, `map_move`
 //   over a container must agree with `map_ref` up to ownership (same
-//   values, same order — witnessed by fold/into_fold agreement in the
-//   test suite, unmechanized).
+//   values, same order). The tests check that `fold` and `into_fold`
+//   agree; no proof in `agda/` covers it.
 // * try/plain coherence: a never-breaking `f` makes `try_map_move` equal
 //   `Continue(map_move(f'))`.
 // * abandonment: on `Break`, the remaining children drop unconsumed, and
@@ -820,9 +878,15 @@ fn into_vec<B, U, G>(
     }
 }
 
+/// What a `Vec` of children must give: each child once, in an order, and a stop allowed.
+type InPositions =
+    crate::execution::MayStop<crate::execution::RepeatsMatter, crate::execution::ConsistentOrder>;
 /// A node's children in a `Vec`, each moved once, in order; the mapped `Vec` claims what this
-/// one did, since a map keeps every guarantee.
-impl<T, G> HolesMove<T> for crate::collections::Vec<T, G> {
+/// one did. The children are positions, so `G` must give each once, in an order, and allow
+/// a stop ([`Holes`] for a `Vec` gives the reason).
+impl<T, G: crate::execution::Satisfies<InPositions>> HolesMove<T>
+    for crate::collections::Vec<T, G>
+{
     fn map_move<U>(self, f: &dyn Fn(T) -> U) -> crate::collections::Vec<U, G> {
         crate::collections::Vec::<T, G>::remapped(self.into_items().into_iter().map(f).collect())
     }
@@ -882,7 +946,7 @@ impl<T> HolesMove<T> for Thunk<T> {
 /// structure is constructible and not consumable. [`Thunk`] moves, and it
 /// wraps only at `'static`, because a forced value in a thunk's place must
 /// own its captures. `LazyCell` does neither, because no pre-forced
-/// constructor exists for it: that is `Deref`'s memoization contract
+/// constructor exists for it: that is `Deref`'s memoisation contract
 /// again. `Deref` implies none of this. Reading says nothing about
 /// building, so `deref_holes!` does not generate an impl of this trait.
 // # Laws (HolesWrap) — the construction contract
@@ -893,7 +957,7 @@ impl<T> HolesMove<T> for Thunk<T> {
 // * with `unzip_with`: `wrap` distributes — wrapping then splitting
 //   equals splitting then wrapping each side.
 // * reflection is the composite law: these are what `cata embed = id`
-//   (`reflection`, Hylo.agda) quantifies over per container.
+//   (`Hylo.reflection`) quantifies over per container.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not hold recursive children of `{T}` that can be built (`embed`, a rewrite)",
     label = "a field that holds children must be a hole container",
@@ -909,7 +973,7 @@ pub trait HolesWrap<T>: Hole<T> {
 //   under `f` (wrapping then reading is reading) — for collapsing
 //   pointers this is `f(&t)`; for shaped containers, shape-congruent.
 // * reflection: composed through a full layer, wrap chains are exactly
-//   what makes `cata embed = id` (`reflection`, Hylo.agda; [`Rebuild`]).
+//   what makes `cata embed = id` (`Hylo.reflection`; [`Rebuild`]).
 // * codata caveat: `Thunk::wrap` produces a value that is forced already,
 //   behind a `Thunk` type. That is lawful, and it does not preserve
 //   laziness; `Rebuild` states the two caveats.
@@ -918,7 +982,9 @@ impl<T> HolesWrap<T> for alloc::boxed::Box<T> {
         alloc::boxed::Box::new(m)
     }
 }
-impl<T, G> HolesWrap<T> for crate::collections::Vec<T, G> {
+impl<T, G: crate::execution::Satisfies<InPositions>> HolesWrap<T>
+    for crate::collections::Vec<T, G>
+{
     fn wrap(m: crate::collections::Vec<T, G>) -> Self {
         m
     }
@@ -958,14 +1024,14 @@ pub trait RecursiveOwned: Recursive {
     /// free. The split lends the payloads to the continuation, which is
     /// the analysis side. It then moves them into the returned owned
     /// layer, which is the transformation side. Nothing is duplicated. The
-    /// `Comonoid` bound this signature seems to need never materializes,
+    /// `Comonoid` bound this signature seems to need never materialises,
     /// because the pair is biased instead of symmetric. A pair of two
     /// transformations does need real payload duplication, and that stays
     /// user-level, with the copy at the leaf that wants it.
     ///
     /// This is machinery, not API: it exists to serve [`PairOwned`], so
     /// call that instead. It is hidden from the documentation, because a
-    /// public generic that carries an HRTB is a compatibility promise
+    /// public generic that carries an HRTB is a compatibility commitment
     /// nobody asked for. A user who reads `for<'x>` in an error message is
     /// reading a design defect.
     #[doc(hidden)]
@@ -992,7 +1058,8 @@ pub trait RecursiveOwned: Recursive {
 /// depth or a saved length that `exit` truncates to.
 ///
 /// # Laws
-/// The snapshot token is the model `AbsorbEnv.agda` mechanizes.
+/// `AbsorbEnv.agda` mechanises this token: its environment is a depth, and
+/// its frame is the saved depth that the driver restores on the way out.
 pub trait ScopedEnv {
     /// Restoration token captured on entry.
     type Frame;
@@ -1006,8 +1073,8 @@ pub trait ScopedEnv {
 /// The snapshot model, stated here so that no newtype is needed to reach
 /// it: hand-written, it is an `E0117` orphan wrapper every time.
 ///
-/// A scope stack is a `Vec`, and a frame is a length snapshot, which is
-/// what `AbsorbEnv.agda` mechanizes. You write such a stack by hand, with
+/// A scope stack is a `Vec`, and a frame is a length snapshot: the saved
+/// depth that `AbsorbEnv.agda` mechanises. You write such a stack by hand, with
 /// a `push` on entry and a cut on exit. It is therefore a `Vec` that
 /// claims nothing about the arrival ([`crate::collections::Writable`]:
 /// `Vec<T, ByHand>`).
@@ -1051,13 +1118,13 @@ pub trait ScopedEnvWith<I: ?Sized>: ScopedEnv {
 /// Restores a scope's frame on every exit path, the unwind path included.
 ///
 /// # Laws
-/// This type is the theorem, made borrow-checkable: frame restoration
-/// belongs on the unwind path. `naive-leaks` (`AbsorbEnv.agda`) shows that
-/// a `Break` which skips the restore corrupts the environment. `balG` and
-/// `agree` show that the guarded driver is balanced on every path, and
-/// equal to the strict fold under annihilation. A `Drop` guard is the only
-/// shape that covers all three exits (normal, `Break`, panic) with one
-/// code path.
+/// `AbsorbEnv.naive-leaks` shows that a `Break` which skips the restore
+/// corrupts the environment. `AbsorbEnv.balG` and `AbsorbEnv.agree` show
+/// that the guarded driver is balanced on a normal exit and on `Break`,
+/// and equal to the strict fold under annihilation. The model has no
+/// panic. On a panic, `tests/witnesses.rs` tests the restore, and nothing
+/// proves it. A `Drop` guard covers all three exits (normal, `Break`,
+/// panic) with one code path (argued).
 ///
 /// # Hazard
 /// A driver that leaves a scope without restoring its frame corrupts the
@@ -1090,7 +1157,7 @@ impl<'e, E: ScopedEnv + ?Sized> ScopeGuard<'e, E> {
     /// leaks on exit, and the environment keeps a binding it must not
     /// keep.
     /// Take the frame before you mutate the environment. The guard
-    /// restores whatever frame it is handed, which is what `brkAb` proves;
+    /// restores whatever frame it is handed, which is what `AbsorbEnv.brkAb` proves;
     /// which frame that is stays your obligation. Use
     /// [`ScopedEnvWith::enter_with`] where the frame carries content,
     /// because it packages the ordering as one step.
@@ -1122,7 +1189,7 @@ impl<'e, E: ScopedEnv + ?Sized> Drop for ScopeGuard<'e, E> {
 ///
 /// # Laws
 /// `t.into_fold(&e, &PairOwned(Rebuild, g)) == (t, t.fold(&e, &g))`: the
-/// copy-and-analyze law[^p1]. The identity rewrite, paired with any
+/// `Hylo.copy-and-analyze` law[^p1]. The identity rewrite, paired with any
 /// analysis, gives the tree back beside the analysis, in one pass. Every
 /// pair of a rewrite and an analysis is a perturbation of it.
 ///
@@ -1136,7 +1203,7 @@ impl<'e, E: ScopedEnv + ?Sized> Drop for ScopeGuard<'e, E> {
 /// the bound, as the crate prices it elsewhere, so this is not a
 /// refusal.
 ///
-/// [^p1]: Proved in `agda/`: `copy-and-analyze` in `Hylo.agda`.
+/// [^p1]: Proved in `agda/`: `Hylo.copy-and-analyze`.
 #[must_use = "an algebra does nothing until a tree is folded with it"]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PairOwned<F, G>(F, G);
@@ -1186,7 +1253,7 @@ where
 /// search alone does: a pair with the identity forfeits termination by
 /// annihilation.
 ///
-/// [^p1]: Proved in `agda/`: `reflection` in `Hylo.agda`.
+/// [^p1]: Proved in `agda/`: `Hylo.reflection`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Rebuild;
 
@@ -1203,7 +1270,7 @@ impl<R: RecursiveOwned, Env: ?Sized> IntoFoldAlg<R, Env> for Rebuild {
 /// itself, reuses them with no clone. That is what closes the gap between
 /// analyses and transformations for a consumer's rewrite passes.
 pub trait IntoFoldAlg<R: RecursiveOwned + ?Sized, Env: ?Sized> {
-    /// The synthesized result (for rewrites: the tree type itself).
+    /// The synthesised result (for rewrites: the tree type itself).
     type Out;
     /// Reduce one owned layer of already-folded children.
     fn reduce(&self, env: &Env, layer: R::LayerOwned<Self::Out>) -> Self::Out;
@@ -1226,8 +1293,8 @@ pub trait IntoFoldAlg<R: RecursiveOwned + ?Sized, Env: ?Sized> {
 }
 
 /// A node's children in a `Vec`: split each once, in order, both sides claiming what this
-/// one did.
-impl<T, G> Hole<T> for crate::collections::Vec<T, G> {
+/// one did. The split may change a pair's key, so `G` must be in order, as for [`Holes`].
+impl<T, G: crate::execution::Satisfies<InPositions>> Hole<T> for crate::collections::Vec<T, G> {
     type Mapped<U> = crate::collections::Vec<U, G>;
     fn unzip_with<P, A, B>(
         m: crate::collections::Vec<P, G>,
@@ -1242,7 +1309,59 @@ impl<T, G> Hole<T> for crate::collections::Vec<T, G> {
     }
 }
 
-impl<T, G> Holes<T> for crate::collections::Vec<T, G> {
+/// A node's children in a `Vec`, each read once, in order, with a state and a stop. A call
+/// counts its children, reads them in order and may stop at one. So `G` must give each
+/// child once (`RepeatsMatter`), in an order (`ConsistentOrder`), and allow a stop. A map
+/// keeps such a `G`, keys and all. The default `Vec<T>` is one:
+/// ```
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::cata::Holes;
+/// let kids = vec![1u32, 2, 3];
+/// let mut seen = 0;
+/// let doubled = kids.map_ref_with(&mut seen, &|n, x| { *n += 1; x * 2 });
+/// assert_eq!((seen, doubled), (3, vec![2, 4, 6]));
+/// ```
+/// A `Vec` that may hold a retry is not one:
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{cata::Holes, execution::Stutters};
+/// let kids: Vec<u32, Stutters> = vec![2u32, 87].into_iter().collect();
+/// // error: items of this stream may arrive more than once, and this consumer sees each arrival
+/// let _ = Holes::map_ref(&kids, &|x| *x);
+/// ```
+/// nor a bag, whose first child depends on the arrival:
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{cata::Holes, collections::HashSet, execution::*};
+/// use ::machines::mtd::ops::ControlFlow;
+/// let kids: Vec<u32, Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>> = HashSet::from([1u32, 2]).into_iter().collect();
+/// // error: this stream has no order that is the same on every run, and this consumer needs one
+/// let _ = Holes::try_map_ref(&kids, &|x| ControlFlow::<u32, u32>::Break(*x));
+/// ```
+/// nor a `Vec` of which only the whole is an answer:
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{cata::HolesMove, execution::*, fold::sum};
+/// use ::machines::mtd::ops::ControlFlow;
+/// let ys: Vec<_, Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds, MustFinish>> = vec![3u32, 1].into_iter().through(sum::<u32>()).collect();
+/// // error: only the whole of this stream is an answer, and this consumer reads part of it
+/// let _ = HolesMove::try_map_move(ys, &|_| ControlFlow::<u32, u32>::Break(0));
+/// ```
+/// nor a `Vec` whose order is stated per key, since a map may change the keys:
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{cata::HolesMove, execution::*};
+/// type KeyedList = Provides<RepeatsMatter, Per<AnyOrder, ConsistentOrder>, AlwaysEnds, CanExitEarly>;
+/// let xs: Vec<(u8, u32), KeyedList> = vec![(1u8, 10u32), (2, 20)].into_iter().collect();
+/// // error: this stream has no order that is the same on every run, and this consumer needs one
+/// let _ = HolesMove::map_move(xs, &|(_, v)| (0u8, v));
+/// ```
+impl<T, G: crate::execution::Satisfies<InPositions>> Holes<T> for crate::collections::Vec<T, G> {
     fn map_ref_until_with<S: ?Sized, B, U>(
         &self,
         s: &mut S,
@@ -1296,11 +1415,11 @@ impl<T> Holes<T> for Option<T> {
 /// A force is affine: each thunk runs once, and the type system enforces
 /// it, because a force happens only through a by-value move. Two passes
 /// over the same codata must therefore fuse, and [`PairOwned`] is the
-/// combinator that fuses them. Fusion is not an optimization here. After
+/// combinator that fuses them. Fusion is not an optimisation here. After
 /// the first pass the tree no longer exists, so fusion is the only way to
 /// run a second pass.
 ///
-/// For call-by-need, where the value is memoized and the subtree is
+/// For call-by-need, where the value is memoised and the subtree is
 /// retained, use a `LazyCell` or `LazyLock` hole instead.
 ///
 /// # Laws
@@ -1342,7 +1461,7 @@ impl<T> Thunk<T> {
 
 impl<T> Hole<T> for Thunk<T> {
     type Mapped<U> = U;
-    fn unzip_with<P, A, B>(m: P, split: &dyn Fn(P) -> (A, B)) -> (A, B) {
+    fn unzip_with<P, A, B>(m: P, split: &dyn ::core::ops::Fn(P) -> (A, B)) -> (A, B) {
         split(m)
     }
 }
@@ -1353,7 +1472,7 @@ impl<T> Hole<T> for Thunk<T> {
 // consuming-only like `Thunk`, `HolesWrap` at
 // `T: Send + 'static`.
 
-/// A memoization slot with no producer stored in it. It folds as a child
+/// A memoisation slot with no producer stored in it. It folds as a child
 /// that may be absent (`Mapped<U> = Option<U>`), because a cell with no
 /// thunk in it cannot be forced.
 impl<T> Hole<T> for core::cell::OnceCell<T> {
@@ -1390,11 +1509,12 @@ impl<T> Holes<T> for core::cell::OnceCell<T> {
 ///
 /// # Laws
 /// A read-only `&Env` is the context silence condition, and balance and
-/// `banana` hold under it. The module's `# Laws` section states both. An
-/// algebra that must mutate the environment belongs in a [`Recursor`]
-/// step instead, and it forfeits [`Pair`] knowingly.
+/// banana (`FoldEnv.bananaV`, `FoldEnv.bananaR`) hold under it. The
+/// module's `# Laws` section states both. An algebra that must mutate the
+/// environment belongs in a [`Recursor`] step instead, and it forfeits
+/// [`Pair`] knowingly.
 pub trait FoldAlg<R: Recursive + ?Sized, Env: ?Sized> {
-    /// The synthesized result.
+    /// The synthesised result.
     type Out;
     /// Reduce one layer of already-folded children. Payloads arrive
     /// borrowed, and to keep one is the algebra's decision and the
@@ -1414,15 +1534,16 @@ pub trait FoldAlg<R: Recursive + ?Sized, Env: ?Sized> {
     /// canonical instance is `|x| *x == zero`, since zero annihilates
     /// `⊗`, and a feasibility algebra over such a carrier has exactly
     /// this shape. The sense is unrelated to
-    /// [`crate::machines::MutatedBy`], which is a sink: the algebra
-    /// action of the free–forgetful adjunction.
+    /// [`crate::machines::MutatedBy`], which is a sink. A sink is read as
+    /// the algebra action of the free–forgetful adjunction; that reading is
+    /// argued, not proved.
     ///
     /// # Laws
     /// Annihilation: if `absorbing(x)`, then for any layer that holds `x`
     /// in a hole, the intended `reduce` equals `x`, so skipping it is
     /// sound[^p1].
     ///
-    /// [^p1]: Proved in `agda/`: `absorb-sound`, `pair-short` in `Hylo.agda`.
+    /// [^p1]: Proved in `agda/`: `Hylo.absorb-sound`, `Hylo.pair-short`.
     fn absorbing(&self, _out: &Self::Out) -> bool {
         false
     }
@@ -1515,11 +1636,12 @@ where
 ///
 /// # Laws
 /// `fold(Pair(f, g)) = (fold(f), fold(g))`, because a [`FoldAlg`] cannot
-/// change the environment (Agda: `bananaV`/`bananaR`, and
-/// `pair-not-banana` for why the restriction is required). Both algebras
-/// see the same `&Env` and the same payloads, so the law holds when
-/// nothing seen through them changes. An environment with interior
-/// mutability, such as a `Cell` memo that one algebra writes, breaks it.
+/// change the environment (Agda: `FoldEnv.bananaV`, `FoldEnv.bananaR`,
+/// and `FoldEnv.pair-not-banana` for why the restriction is required).
+/// Both algebras see the same `&Env` and the same payloads, so the law
+/// holds when nothing seen through them changes. An environment with
+/// interior mutability, such as a `Cell` memo that one algebra writes,
+/// breaks it.
 ///
 /// # Design
 /// The product exists at two grades in this crate, and each grade carries
@@ -1559,7 +1681,7 @@ where
 /// Reduces a layer for a zygomorphism ([`Zygo`]): each child carries a
 /// helper algebra's answer beside this algebra's own.
 pub trait ZygoAlg<R: Recursive + ?Sized, Env: ?Sized, A> {
-    /// The synthesized result.
+    /// The synthesised result.
     type Out;
     /// Reduce one layer: each child is the helper's result and this algebra's.
     fn reduce<'a>(&self, env: &Env, layer: R::Layer<'a, (A, Self::Out)>) -> Self::Out
@@ -1588,10 +1710,13 @@ pub trait ZygoAlg<R: Recursive + ?Sized, Env: ?Sized, A> {
 /// fold. A regex compiler meets the same shape: at a repetition it asks
 /// whether the child matches the empty string.
 /// ```
-/// use machines::cata::{FoldAlg, Zygo, ZygoAlg};
-/// use machines_derive::Recursive;
+/// #![no_implicit_prelude]
+/// # #[cfg(feature = "derive")]
+/// # fn main() {
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::cata::{FoldAlg, Zygo, ZygoAlg};
 ///
-/// #[derive(Recursive)]
+/// #[derive(::machines::Recursive)]
 /// enum Expr {
 ///     Lit(i64),
 ///     Add(Box<Expr>, Box<Expr>),
@@ -1635,6 +1760,9 @@ pub trait ZygoAlg<R: Recursive + ?Sized, Env: ?Sized, A> {
 /// let e = Expr::Add(Box::new(Expr::Mul(Box::new(Expr::Add(lit(1), lit(2))), lit(3))), lit(4));
 /// let (_, (_, text)) = e.fold(&(), &Zygo(Precedence, Show));
 /// assert_eq!(text, "(1 + 2) * 3 + 4");
+/// # }
+/// # #[cfg(not(feature = "derive"))]
+/// # fn main() {}
 /// ```
 #[must_use = "an algebra does nothing until a tree is folded with it"]
 #[derive(Debug, Clone, Copy, Default)]
@@ -1890,10 +2018,12 @@ mod tests {
     // (statements/expressions) exercises the cross-sort continuation
     // threading and the dyn face.
     enum Stmt {
+        // The algebra counts a `Say` and does not read its number.
         Say(#[allow(dead_code)] u32),
         If(Box<Ex>, Box<Stmt>),
     }
     enum Ex {
+        // The test builds no `Lit`: the algebra's arm for it stays, to cover every variant.
         #[allow(dead_code)]
         Lit(u32),
         Block(Box<Stmt>),

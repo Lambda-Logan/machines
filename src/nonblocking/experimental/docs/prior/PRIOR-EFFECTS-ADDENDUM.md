@@ -485,9 +485,9 @@ but has no schedules; AEff's semantics is nondeterministic and non-confluent, wi
 only; choice trees and Bahr and Hutton keep every interleaving in the tree; Program Adverbs
 validates commutativity by a set of both orders; Bauer and Pretnar prove a sequential swap for
 distinct references and remark that it allows running in parallel, without defining that.
-`Plans.exec-is-seq` remains without a published counterpart in this set; its hypothesis is
-Kammar and Plotkin's Swap condition on Q × Q, and Theorem 13 is the published reason that
-checking it on pairs of query operations suffices.
+`Plans.Core.Sound.exec-is-seq` remains without a published counterpart in this set; its
+hypothesis is Kammar and Plotkin's Swap condition on Q × Q, and Theorem 13 is the published
+reason that checking it on pairs of query operations suffices.
 
 ## 10. Still unread, and why
 

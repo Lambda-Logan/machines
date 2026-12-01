@@ -17,8 +17,9 @@ pub trait SinBin<Req, Arr> {
     fn start(&mut self, req: Req);
     /// The next arrival, waiting for it; `None` when nothing is outstanding.
     fn next(&mut self) -> Option<Arr>;
-    /// Best effort: `req` is no longer wanted. `true`: it will not run, or its answer will not
-    /// be given. `false` (the default): it may still run, and its answer may still come.
+    /// Tells the bin, on a best effort, that the loop no longer wants `req`. `true`: `req` does
+    /// not run, or `next` does not give its answer. `false` (the default): it may still run,
+    /// and its answer may still come.
     fn cancel(&mut self, _req: &Req) -> bool {
         false
     }
@@ -60,7 +61,7 @@ impl<Req: Send + 'static, Arr: Send + 'static> SinBin<Req, Arr> for Threads<Req,
     }
 }
 
-/// Which finished effect arrives next, for an [`Inline`] sin bin: a schedule chosen on
+/// Which finished effect arrives next, for an [`Inline`] sin bin. The schedule is chosen on
 /// purpose, so a test can try many arrival orders on one thread.
 #[derive(Clone, Copy)]
 pub enum Pick {

@@ -1,5 +1,8 @@
 //! The bracketed pattern over a hash-consed arena: a handle IR, with
-//! `Recursive` written by hand, as the `Holes` routing note requires.
+//! `Recursive` written by hand.
+//!
+//! The `cata::Hole` documentation requires this form, in its section
+//! "Owning and denoting".
 //!
 //! A handle denotes its child, and it does not own it. It therefore
 //! implements the two traits a handle can implement: `Hole` for the shape,
@@ -9,18 +12,27 @@
 //! arena, `unzip` reads the shape alone, and [`Pair`] needs no extra code.
 //!
 //! A fold over the arena is still a catamorphism: each node's answer comes
-//! from its children's answers, and the handle states only where a child
-//! lives (`Hylo.banana`). `unzip` reads the shape alone, so two algebras
-//! pair in one traversal with no condition on either one.
+//! from its children's answers. The handle states only where a child
+//! lives. `Hylo.foldT` defines this fold on a model tree. That a fold over
+//! shared handles equals `Hylo.foldT` over the tree they denote is argued,
+//! not proved. `unzip` reads the shape alone, so two algebras pair in one
+//! traversal with no condition on either one (`Hylo.banana`).
 //!
-//! Prerequisites: `calc.rs`, and the `cata` module documentation.
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them.
+//!
+//! Run it with `cargo run --example arena`.
+//!
+//! Prerequisites: `calc.rs`, `mutual.rs` for `ScopedEnv`, and the `cata`
+//! module documentation.
 
-use machines::cata::{FoldAlg, Hole, HolesIn, Recursive, ScopeGuard};
-use machines::collections::Vec;
-use machines::execution::ByHand;
-use machines::iter::Iterator;
-use machines::vec;
-use core::ops::ControlFlow;
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::cata::{FoldAlg, Hole, HolesIn, Recursive, ScopeGuard, ScopedEnv};
+use ::machines::mtd::execution::ByHand;
+use ::machines::mtd::ops::ControlFlow;
 
 /// the handle: a child is an index; the nodes live in the arena
 #[derive(Clone, Copy)]
@@ -36,8 +48,10 @@ pub enum RelNode {
 
 pub struct Arena(pub Vec<RelNode>);
 
-/// The binders in scope: a stack written by hand, so it claims nothing about the arrival;
-/// each holds its depth, and the deepest is the largest.
+/// The binders in scope, as a stack written by hand.
+///
+/// A stack written by hand claims nothing about the arrival. Each binder holds its depth,
+/// and the deepest is the largest.
 pub type Binders = Vec<u32, ByHand>;
 
 impl Arena {
@@ -201,7 +215,7 @@ where
             // snapshot first, and push the binding after it. The balance
             // assertion in `main` fails where the push comes first.
             // `ScopedEnvWith::enter_with` packages this order as one call.
-            let saved = machines::cata::ScopedEnv::enter(env);
+            let saved = ScopedEnv::enter(env);
             let depth = env.iter().copied().max().unwrap_or(0) + 1;
             env.push(depth); // the binding enters inside the frame
             let mut g = ScopeGuard::from_frame(&mut *env, saved);

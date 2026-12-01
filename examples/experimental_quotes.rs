@@ -5,23 +5,30 @@
 //! can be put in asking order. The loop records the run instead, and `replay` gives the same
 //! answer from the log.
 //!
-//! The answer depends on the arrival order, which no contract states. That is why `BestQuote`
-//! declares `Strict` and the loop needs a log: a recorded run's answer is a function of its
-//! log, so the log carries the arrival order that the contract cannot. The same file writes
+//! The answer depends on the arrival order, which no contract states. So `BestQuote` declares
+//! `Strict`, and the loop requires a log. A recorded run's answer is a function of its log,
+//! so the log carries the arrival order that the contract cannot. The same file writes
 //! the logic twice, once as a machine and once as a `plan!`, and the tests compare them.
+//!
+//! This file is written as an application is: against `machines::mtd`, in place of std. The
+//! `#![no_implicit_prelude]` and `use` lines below do that, and `docs/mtd.md` explains them.
+//!
+//! Run it with `cargo run --example experimental_quotes --features experimental`.
 //!
 //! Prerequisites: `experimental_plans.rs`, and the `nonblocking::experimental` module
 //! documentation.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
-#![allow(dead_code)] // the test crate reads this file too
-use machines::execution::Strict;
-use machines::machines::BlackboxMachine;
-use machines::nonblocking::experimental::*;
-use machines::push_based::{ended, Faucet};
-use core::ops::ControlFlow::{self, Break, Continue};
+
+#![no_implicit_prelude]
+#![allow(dead_code)] // the test crate reads this file too, and not `main`
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::convert::Infallible;
+use ::machines::mtd::execution::Strict;
+use ::machines::mtd::iter::once;
+use ::machines::mtd::machines::{BlackboxMachine, MutatedBy};
+use ::machines::mtd::nonblocking::experimental::*;
+use ::machines::mtd::ops::ControlFlow::{self, Break, Continue};
+use ::machines::mtd::push_based::{ended, Faucet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Supplier(pub u32);
@@ -81,11 +88,12 @@ impl BlackboxMachine<Ev> for BestQuote {
             Ev::Begin => {
                 let quotes = (1..=self.suppliers).map(|n| Req::Quote(Supplier(n)));
                 let timer = Req::Timer(self.deadline);
-                Continue(if self.timer_first {
-                    core::iter::once(timer).chain(quotes).collect()
+                let asked: Vec<Req> = if self.timer_first {
+                    once(timer).chain(quotes).collect()
                 } else {
-                    quotes.chain(core::iter::once(timer)).collect()
-                })
+                    quotes.chain(once(timer)).collect()
+                };
+                Continue(asked)
             }
             Ev::Got(Got::Timer(_)) => Break(()),
             Ev::Got(Got::Quote((s, price))) => {
@@ -99,7 +107,7 @@ impl BlackboxMachine<Ev> for BestQuote {
                 if self.answered == self.suppliers {
                     Break(())
                 } else {
-                    Continue(vec![])
+                    Continue(Vec::new())
                 }
             }
         }
@@ -112,6 +120,20 @@ impl BlackboxMachine<Ev> for BestQuote {
     }
 }
 
+/// A column of a [`Table`], drawn from the generator once per slot, in slot order.
+struct Drawn<T, F>(Rng, Vec<T>, F);
+impl<T, F: Fn(&mut Rng) -> T> MutatedBy<u32> for Drawn<T, F> {
+    // Each draw moves the generator, so the column depends on the order of the slots and on
+    // how many there are: `Strict`. A range gives each slot once, in order.
+    type Contract = Strict;
+    type Error = Infallible;
+    fn try_eat(&mut self, _slot: u32) -> Result<(), Infallible> {
+        let drawn = (self.2)(&mut self.0);
+        self.1.eat(drawn);
+        Ok(())
+    }
+}
+
 /// A market of five: supplier `n` answers after `latency[n]` with `price[n]` (or is down).
 pub struct Table {
     pub latency: Vec<u64>,
@@ -119,17 +141,16 @@ pub struct Table {
 }
 impl Table {
     pub fn new(seed: u64) -> Self {
-        let mut r = Rng::new(seed);
-        let latency = (0..=5).map(|_| 1 + 2 * r.below(200)).collect(); // odd: never a tie with 200
-        let price = (0..=5)
-            .map(|_| {
-                if r.below(6) == 0 {
-                    Err(Down)
-                } else {
-                    Ok(100 + r.below(900))
-                }
-            })
-            .collect();
+        let odd = |r: &mut Rng| 1 + 2 * r.below(200); // odd: never a tie with 200
+        let Drawn(r, latency, _) = (0..=5u32).fold(Drawn(Rng::new(seed), vec![], odd));
+        let up = |r: &mut Rng| {
+            if r.below(6) == 0 {
+                Err(Down)
+            } else {
+                Ok(100 + r.below(900))
+            }
+        };
+        let Drawn(_, price, _) = (0..=5u32).fold(Drawn(r, vec![], up));
         Table { latency, price }
     }
     /// What the deadline gives: the best price among the suppliers that answered in time.
@@ -176,11 +197,11 @@ pub fn recorded(t: &Table, seed: u64, log: &mut Log<Req, Got>) -> (Option<(Suppl
 }
 
 plan! {
-    /// The same logic as a plan: start the timer and every quote, then take answers as they
-    /// come until the timer is the one that came.
+    /// The same logic as a plan. It starts the timer and every quote. Then it takes answers
+    /// as they come, until the timer is the one that came.
     pub fn best_quote(n: u32, deadline: Ms) -> Option<(Supplier, u64)> in Req, Got {
         let timer: Handle<Ms> = spawn!(deadline);
-        let quotes: Vec<Handle<Supplier>> = (1..=n).map(|s| spawn!(Supplier(s))).collect();
+        let quotes: Vec<Handle<Supplier>> = spawn!(1..=n, Supplier);
         call!(collect(timer, quotes, None))
     }
 
@@ -231,7 +252,7 @@ pub fn recorded_plan(
 
 fn main() {
     let t = Table::new(3);
-    let mut log = Vec::new();
+    let mut log = Log::new();
     let (best, at) = recorded(&t, 0, &mut log);
     println!(
         "latencies {:?}\nprices {:?}",

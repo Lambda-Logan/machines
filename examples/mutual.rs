@@ -3,28 +3,42 @@
 //!
 //! Bindings flow from the sibling fold into the frame, and every algebra
 //! still reads `&Env`. No algebra reaches a binding through interior
-//! mutability: a `Cell` or a `RefCell` hides a write from the type that
-//! declares the scope, so this file writes every frame through `ScopedEnv`.
+//! mutability. A `Cell` or a `RefCell` hides a write from the type that
+//! declares the scope. This file therefore writes every frame through
+//! `ScopedEnv`.
 //!
-//! A two-sorted fold over `Val` and `Rel` is a catamorphism on each sort:
-//! a node's answer comes from its children's answers and from the
-//! environment at that node, and from nothing else (`Hylo.banana`).
+//! A two-sorted fold over `Val` and `Rel` is a catamorphism on each sort.
+//! A node's answer comes from its children's answers and from the
+//! environment at that node, and from nothing else. `FoldEnv.foldV` and
+//! `FoldEnv.foldR` define this fold on a model of the two sorts. Take the
+//! resolver algebra (`FoldEnv.resolveAlg`). There, the fold that threads
+//! the environment equals a plain catamorphism per sort, and its answer is
+//! a function of the environment (`FoldEnv.agreeV`, `FoldEnv.agreeR`). For
+//! any other algebra, that agreement is argued, not proved. So is that
+//! each is the only such fold.
 //! `FoldEnv.WSV` states when a value is well scoped, and `FoldEnv.safeV`
 //! proves that a well-scoped value resolves.
 //!
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them. The attribute reaches the nested module `ir`, and the import does
+//! not, so `ir` imports the prelude again.
+//!
+//! Run it with `cargo run --example mutual --features derive`.
+//!
 //! Prerequisites: `calc2.rs`, and the `cata` module documentation.
 
-use machines::cata::{ScopedEnv, ScopedEnvWith};
-use machines::collections::Vec;
-use machines::execution::ByHand;
-use machines::iter::{IntoIterator, Iterator};
-use machines::vec;
-use machines_derive::recursive_family;
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
 
-#[recursive_family]
+use ::machines::mtd::cata::{ScopedEnv, ScopedEnvWith};
+use ::machines::mtd::execution::ByHand;
+
+#[::machines::recursive_family]
 mod ir {
-    use machines::collections::Vec;
+    use ::machines::mtd::prelude::*;
     pub enum Val {
+        // The example builds no `Lit`, and its algebras keep an arm for one.
         #[allow(dead_code)]
         Lit(i64),
         Col(String),
@@ -35,6 +49,7 @@ mod ir {
         Table(String),
         // The relation comes first, and its answer scopes the predicate: the order is the contract.
         Filter(Box<Rel>, #[recursive(scope_prev)] Box<Val>),
+        // The example builds no `Union`, and its algebras keep an arm for one.
         #[allow(dead_code)]
         Union(Vec<Rel>),
     }

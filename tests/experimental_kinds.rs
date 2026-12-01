@@ -1,7 +1,7 @@
 //! The three kinds, the cache rule, and cancellation of orphans.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
+// This file uses std's iterators and collections, not the crate's. The experimental module
+// takes and gives the crate's lists, which carry their contracts. This file builds them with
+// `machines::vec!`, and reads them in std with `into_std`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
 use machines::nonblocking::experimental::*;
@@ -94,7 +94,7 @@ fn sim(shop: &Shop, seed: u64) -> Sim<&Shop, Req> {
     })
 }
 fn run<P: Plan<Req = Req, Got = Got, Contract = machines::execution::Any, Races = Blind>>(
-    instances: Vec<(u32, P)>,
+    instances: machines::collections::Vec<(u32, P)>,
     bin: impl SinBin<(Seq, Req), (Seq, Got)>,
 ) -> BTreeMap<u32, P::Out>
 where
@@ -102,7 +102,8 @@ where
 {
     let (plans, asks) = Plans::start(instances);
     let out = ended::<_, (Seq, Got)>(Effects::new(bin, asks).pump_into(plans));
-    out.into_iter()
+    out.into_std()
+        .into_iter()
         .map(|(k, r)| (k, r.ok().expect("finished")))
         .collect()
 }
@@ -113,7 +114,10 @@ fn a_cache_keeps_a_query_across_a_command_no_more() {
     // (0, 0, 0) (`agda-effects`, `Tuners.Stateful.cached-visible`).
     (0..100).for_each(|seed| {
         let direct = Shop::default();
-        let want = run(vec![(0, peek_next_peek::start(0))], sim(&direct, seed));
+        let want = run(
+            machines::vec![(0, peek_next_peek::start(0))],
+            sim(&direct, seed),
+        );
         assert_eq!(want[&0], (0, 0, 1));
         let shop = Shop::default();
         let cached = Cached::new(
@@ -121,7 +125,7 @@ fn a_cache_keeps_a_query_across_a_command_no_more() {
             "the counter changes only by `Next`, so a query of it may be shared",
         );
         assert_eq!(
-            run(vec![(0, peek_next_peek::start(0))], cached),
+            run(machines::vec![(0, peek_next_peek::start(0))], cached),
             want,
             "seed {seed}"
         );
@@ -137,7 +141,9 @@ fn across_instances_no_answer_from_before_a_command_is_given_after_it() {
             "the counter changes only by `Next`, so a query of it may be shared",
         );
         let got = run(
-            (0..4).map(|k| (k, peek_next_peek::start(0))).collect(),
+            machines::collections::Vec::from_stream(machines::iter::Iterator::map(0..4u32, |k| {
+                (k, peek_next_peek::start(0))
+            })),
             cached,
         );
         // Each instance sees its own `Next` take effect: its second `Peek` is above its `Next`.
@@ -162,7 +168,7 @@ fn queries_are_shared_and_commutes_are_not() {
         "the counter changes only by `Next`, so a query of it may be shared",
     );
     let ios = cached.ios();
-    run(vec![(0, two_peeks::start(0))], cached);
+    run(machines::vec![(0, two_peeks::start(0))], cached);
     assert_eq!(
         ios.get(),
         1,
@@ -183,7 +189,7 @@ fn queries_are_shared_and_commutes_are_not() {
         2,
         "two `commute` lines run side by side"
     );
-    run(vec![(0, two_hits::start(0))], cached);
+    run(machines::vec![(0, two_hits::start(0))], cached);
     assert_eq!(ios.get(), 2, "and neither is merged into the other");
     assert_eq!(*shop.hits.borrow(), 2);
 }
@@ -193,7 +199,7 @@ fn an_orphaned_query_is_cancelled_and_what_changes_the_world_still_runs() {
     (0..100).for_each(|seed| {
         let shop = Shop::default();
         let got = run(
-            vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
+            machines::vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
             sim(&shop, seed),
         );
         assert_eq!(got[&0], 7);
@@ -231,7 +237,7 @@ fn through_a_cache_and_a_cap_an_orphaned_query_is_still_cancelled() {
             "the counter changes only by `Next`, so a query of it may be shared",
         );
         let got = run(
-            vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
+            machines::vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
             bin,
         );
         assert_eq!(got[&0], 7);
@@ -254,7 +260,7 @@ fn a_bin_that_cannot_cancel_lets_an_orphaned_query_run_and_nothing_changes() {
     [Pick::Fifo, Pick::Lifo].into_iter().for_each(|pick| {
         let shop = Shop::default();
         let got = run(
-            vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
+            machines::vec![(0, orphan::start(0, 7)), (1, orphan::start(1, 0))],
             inline(&shop, pick),
         );
         assert_eq!(got[&0], 7);
@@ -315,7 +321,7 @@ where
 {
     let s = slow_sim(shop, seed);
     let clock = s.clock();
-    let mut log = Vec::new();
+    let mut log = Log::new();
     let (plans, asks) = Plans::start([(0u32, p)]);
     let out = ended::<_, (Seq, Got)>(
         Effects::recorded(
@@ -382,9 +388,8 @@ fn a_race_loser_that_changes_the_world_still_runs_before_the_command() {
 
 // ------------------------------------------------------------------ the term and the machine
 
-/// A plan's state machine and its direct form (the body as written, each wait blocking) on
-/// the same seeded world: same answer, same requests in the same order, same world after,
-/// same clock. What the macro's transform must preserve, checked here plan by plan.
+/// A plan's state machine and its direct form (the body as written, each wait blocking) run
+/// on the same seeded world. They give the same answer, requests, order, world and clock. What the macro's transform must preserve, checked here plan by plan.
 fn agree<P>(
     start: impl Fn() -> P,
     run_direct: impl Fn(&mut Cx<Req, Got>, &mut dyn FnMut(&mut Cx<Req, Got>) -> bool) -> P::Out,
@@ -400,7 +405,12 @@ fn agree<P>(
         let (out_m, asked_m) = traced(start(), bm);
         let (out_d, asked_d) = direct(bd, &run_direct);
         assert_eq!(out_m, Some(out_d), "seed {seed}: the answer");
-        assert_eq!(asked_m, asked_d, "seed {seed}: the requests, in order");
+        // One deterministic runner: the two runs start the requests in one order.
+        assert_eq!(
+            asked_m.into_std(),
+            asked_d.into_std(),
+            "seed {seed}: the requests, in order"
+        );
         assert_eq!(
             *m.seen.borrow(),
             *d.seen.borrow(),
@@ -462,8 +472,8 @@ fn every_plan_here_agrees_with_its_direct_form() {
 
 mod machine {
     use super::*;
-    use machines::machines::BlackboxMachine;
     use core::ops::ControlFlow::{self, Break, Continue};
+    use machines::machines::BlackboxMachine;
 
     pub enum Ev {
         Go,
@@ -477,12 +487,12 @@ mod machine {
     /// Asks a fast and a slow query, and stops at the first answer.
     pub struct OneAnswer;
     impl BlackboxMachine<Ev> for OneAnswer {
-        type Yields = Vec<Req>;
+        type Yields = machines::collections::Vec<Req>;
         type Footnote = ();
         type Contract = machines::execution::Any;
-        fn step(&mut self, ev: Ev) -> ControlFlow<(), Vec<Req>> {
+        fn step(&mut self, ev: Ev) -> ControlFlow<(), Self::Yields> {
             match ev {
-                Ev::Go => Continue(vec![Req::Peek(Peek(1)), Req::Peek(Peek(100))]),
+                Ev::Go => Continue(machines::vec![Req::Peek(Peek(1)), Req::Peek(Peek(100))]),
                 Ev::Got => Break(()),
             }
         }
@@ -493,8 +503,8 @@ mod machine {
 
 #[test]
 fn a_plain_machine_that_stops_has_its_unwanted_query_cancelled() {
-    // `Raced` and `Ordered` give a machine's requests the kinds of their protocol lines, so a
-    // query no one wants any more is cancelled, not waited for.
+    // `Raced` and `Ordered` give a machine's requests the kinds of their protocol lines. So
+    // the loop cancels a query that no one wants any more, and does not wait for it.
     (0..100).for_each(|seed| {
         let shop = Shop::default();
         let s = sim(&shop, seed);

@@ -1,9 +1,9 @@
-//! This suite tests the race in `examples/experimental_quotes.rs`: that a recorded run takes
-//! the best price before the deadline, that a replay of the log gives the same answer, that a
-//! changed logic or a changed request diverges, and that the plan agrees with the machine.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
+//! This suite tests the race in `examples/experimental_quotes.rs`. A recorded run takes the
+//! best price before the deadline, and a replay of the log gives the same answer. A changed
+//! logic or a changed request diverges. The plan agrees with the machine.
+// This file uses std's iterators and collections, not the crate's. The experimental module
+// takes and gives the crate's lists, which carry their contracts. This file builds them with
+// `machines::vec!`, and reads them in std with `into_std`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
 #[path = "../examples/experimental_quotes.rs"]
@@ -26,7 +26,7 @@ fn ordered(t: &Table, logic: BestQuote) -> (Option<(Supplier, u64)>, u64) {
 fn recorded_takes_the_best_before_the_deadline_and_stops_there() {
     (0..500).for_each(|seed| {
         let t = Table::new(seed);
-        let mut log = Vec::new();
+        let mut log = Log::new();
         let (best, at) = recorded(&t, seed, &mut log);
         assert_eq!(best, t.expected(200), "seed {seed}");
         let slowest = t.latency[1..].iter().copied().max().unwrap();
@@ -42,7 +42,7 @@ fn recorded_takes_the_best_before_the_deadline_and_stops_there() {
 fn a_replay_from_the_log_gives_the_same_answer_with_no_world() {
     (0..500).for_each(|seed| {
         let t = Table::new(seed);
-        let mut log = Vec::new();
+        let mut log = Log::new();
         let (best, _) = recorded(&t, seed, &mut log);
         let again = replay(
             &log,
@@ -55,7 +55,7 @@ fn a_replay_from_the_log_gives_the_same_answer_with_no_world() {
 #[test]
 fn a_replay_with_changed_logic_says_where_it_diverged() {
     let t = Table::new(3);
-    let mut log = Vec::new();
+    let mut log = Log::new();
     recorded(&t, 0, &mut log);
     // Four suppliers now: the logged timer answers a number this run gave to no request.
     let changed = replay(
@@ -96,8 +96,8 @@ fn put_in_asking_order_it_compiles_and_means_something_else() {
 fn the_race_as_a_plan_gives_what_the_machine_gives_and_replays() {
     (0..500).for_each(|seed| {
         let t = Table::new(seed);
-        let mut log = Vec::new();
-        let (machine, at) = recorded(&t, seed, &mut Vec::new());
+        let mut log = Log::new();
+        let (machine, at) = recorded(&t, seed, &mut Log::new());
         let (plan, plan_at) = recorded_plan(&t, seed, &mut log);
         assert_eq!(plan, machine, "seed {seed}");
         assert_eq!(
@@ -122,6 +122,8 @@ fn replay_finds_a_changed_request_under_the_same_number() {
         solo::<_, Ev, _>(Racing::start(BestQuote::new(5, Ms(300)), [Ev::Begin])),
     );
     let at = changed.expect_err("a changed timer is a divergence");
+    // The log holds one run's arrivals, and `at` is a place in that run, so std reads it.
+    let log = log.into_std();
     assert!(
         matches!(log[at], Event::Asked(_, Req::Timer(Ms(200)))),
         "{:?}",
@@ -181,9 +183,9 @@ fn once_the_race_is_decided_the_losers_never_reach_the_world() {
 
 #[test]
 fn the_race_plan_agrees_with_its_direct_form() {
-    // `best_quote` calls `collect`, which calls itself and races with `first!`: the state
-    // machine and the body as written, on the same table and seed, agree on the answer, on
-    // every request in order (losers included), and on the clock.
+    // `best_quote` calls `collect`, which calls itself and races with `first!`. The state
+    // machine and the body as written run on the same table and seed. They agree on the
+    // answer, on every request in order (losers included), and on the clock.
     (0..500).for_each(|seed| {
         let t = quotes::Table::new(seed);
         let (sm, sd) = (quotes::sim(&t, seed), quotes::sim(&t, seed));
@@ -193,7 +195,7 @@ fn the_race_plan_agrees_with_its_direct_form() {
             quotes::best_quote::direct(cx, p, 5, quotes::Ms(200))
         });
         assert_eq!(out_m, Some(out_d), "seed {seed}");
-        assert_eq!(asked_m, asked_d, "seed {seed}");
+        assert_eq!(asked_m.into_std(), asked_d.into_std(), "seed {seed}");
         assert_eq!(cm.get(), cd.get(), "seed {seed}");
     });
 }

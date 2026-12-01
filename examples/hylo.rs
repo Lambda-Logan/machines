@@ -2,29 +2,45 @@
 //! and its children exists at the same time.
 //!
 //! `Thunk` offers no borrowed forcing. A thunk holds its producer in a
-//! `Cell<Option<..>>`, so a thunk that has been forced holds nothing, and a
-//! second fold over it panics. A fold over codata therefore goes through
-//! `into_fold`, which takes the tree by value. A second fold is then
-//! E0382, and the borrow checker holds each thunk to one forcing. Two
-//! passes fuse through `PairOwned`.
+//! `Cell<Option<..>>`, and a force takes the producer out. Through a
+//! borrow, that leaves an empty thunk that the types still count as whole.
+//! So a fold over codata goes through `into_fold`, which takes the tree by
+//! value. A second fold is then E0382, and the borrow checker holds each
+//! thunk to one forcing. Two passes fuse through `PairOwned`.
 //!
 //! One fold over a whole tree is a catamorphism: each node's answer comes
-//! from its children's answers and from nothing else (`Hylo.banana`). An
+//! from its children's answers and from nothing else. `Hylo.foldT` defines
+//! this fold on a model tree. That it is the only such fold, that is
+//! initiality, is argued, not proved. An
 //! algebra that declares an answer absorbing stops the fold at that
-//! answer, and the stop is sound (`Hylo.absorb-sound`). That is what makes
-//! the search over an infinite tree end.
+//! answer. The stop is sound on finite trees (`Hylo.absorb-sound`). That
+//! the search over an infinite tree ends is operational: the example's
+//! counter shows it, and it is not proved. One `PairOwned` pass that stops
+//! early equals the two plain folds, which over codata cannot both run
+//! (`Hylo.pair-short`).
+//!
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them. The derive is not std's, so `mtd` does not hold it. It is at the
+//! crate root, `::machines::Recursive`, behind the `derive` feature.
+//!
+//! Run it with `cargo run --example hylo --features derive`.
 //!
 //! Prerequisites: `calc2.rs`, and the `cata` module documentation.
-use machines::cata::{pair_owned, FoldAlg, IntoFoldAlg, Thunk};
-use machines_derive::Recursive;
+
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::cata::{pair_owned, FoldAlg, IntoFoldAlg, Thunk};
 use counters::{Relaxed, FORCED, LIVE, PEAK, SEARCHED, TOTAL};
 
-/// What the example counts, from `Drop` and from inside thunks, where no machine's state
-/// reaches: a static counter is the only observer there, so the lints' refusal of
-/// interior mutability is lifted for these.
+/// Holds the counters that the example reads from `Drop` and from inside thunks.
+///
+/// No machine's state reaches there, so a static counter is the only observer. The lints
+/// reject interior mutability, and the `allow` below lifts that rejection for this module.
 #[allow(clippy::disallowed_types)]
 mod counters {
-    pub use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    pub use ::machines::mtd::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     pub static LIVE: AtomicUsize = AtomicUsize::new(0);
     pub static PEAK: AtomicUsize = AtomicUsize::new(0);
     pub static TOTAL: AtomicUsize = AtomicUsize::new(0);
@@ -50,7 +66,7 @@ fn live() -> Live {
     Live
 }
 
-#[derive(Recursive)]
+#[derive(::machines::Recursive)]
 enum Expr {
     Lit(Live, i64),
     Add(Live, Thunk<Expr>, Thunk<Expr>),
@@ -94,14 +110,16 @@ impl FoldAlg<Expr, ()> for Depth {
     }
 }
 
-/// Call-by-need, the contrast: `LazyCell` holes defer but retain, so this IR keeps the
-/// borrowed fold and refolds freely. A `LazyCell` is interior mutability, which the lints
-/// refuse in application code; here it is the hole being shown, forced through `Deref`,
-/// which gives the same value every time.
+/// Shows call-by-need, the contrast: `LazyCell` holes defer but retain, so this IR keeps
+/// the borrowed fold and refolds freely.
+///
+/// A `LazyCell` is interior mutability, which the lints reject in application code. Here
+/// it is the hole that the example shows. `Deref` forces it, and gives the same value
+/// every time.
 #[allow(clippy::disallowed_types)]
 fn call_by_need() {
-    use std::cell::LazyCell;
-    #[derive(Recursive)]
+    use ::machines::mtd::cell::LazyCell;
+    #[derive(::machines::Recursive)]
     enum L {
         Tip(i64),
         Node(LazyCell<Box<L>>, LazyCell<Box<L>>),

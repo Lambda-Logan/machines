@@ -6,12 +6,36 @@ Every consumer declares what it requires. The compiler checks one against the ot
 ## Start here
 
 ```text
-Cargo.toml   machines = { path = ".../machines" }
+Cargo.toml   machines = "0.4"                         // features = ["derive"] for the derives
 every module #![no_implicit_prelude]
              use ::machines::mtd::prelude::*;          // std's prelude, with mtd's Iterator and Vec
+nested mod   use ::machines::mtd::prelude::*;          // again: the parent's import does not reach it
 imports      std::x  ->  ::machines::mtd::x            // same paths
 lints        clippy.toml + machines-lint      // the Lints section
 ```
+
+**Words this guide uses.** Each is defined here, before its first use.
+
+* A **contract** is what a stream declares about its items. It has four clauses: repeats,
+  order, ending and early exit. `Provides<..>` writes one, with one type for each clause.
+* A **need** is what a consumer requires, in the same four clauses. A **given** value is
+  what a stream provides for one clause.
+* A **state** is a value that takes items one at a time. A **fold** runs a state over a
+  stream: `xs.fold(state)`.
+* A **machine** takes items and yields answers, and it keeps its state apart.
+  `xs.through(machine)` runs it on each item. `machine.fold_wrapped(xs)` folds a stream
+  with it, and gives `None` when the stream has no items.
+* A **claim** is a declaration that the compiler cannot check. `declare` and
+  `faucet_by_pull!` make claims, each with a reason string. A trait impl that names a
+  contract or a law is a claim too.
+* `Plain` is the list contract: `Provides<RepeatsMatter, ConsistentOrder, AlwaysEnds,
+  CanExitEarly>`. `Text` is the same contract, for a text's pieces and bytes.
+* `ByHand` is the contract of a container that you fill by hand: `Idempotent` and
+  `AnyOrder`, so it claims nothing about repeats or order.
+* `G` is a container's contract parameter, as in `Vec<T, G>`. `Seq<'_, T, G>` is a
+  borrowed slice that keeps its contract.
+* `Per<A, W>` is a keyed order clause: `A` is the order across keys, and `W` is the order
+  of one key's values.
 
 **Do not convert a loop statement by statement. Name the algebra it computes.**
 
@@ -38,21 +62,50 @@ assert_eq!(costs.into_iter().fold((Sum(0), Max(0))), (Sum(16), Max(9)));
 | bag (`RepeatsMatter`, `AnyOrder`) | `[87, 2, 2]`; not `[2, 87]` | costs to total; a `HashSet`'s members |
 | set (`Idempotent`, `AnyOrder`) | `[87, 2]`, `[2, 87, 2, 2]` | user IDs that opted out |
 
-Block replay (at-least-once redelivery after a crash) repeats a block, `[2, 87, 2, 87]`,
-which stuttering does not equate with `[2, 87]`: it is not this contract, and has no named
-contract yet.
+Algebraically, each row is a monoid of streams. The list is the free monoid, the bag the
+free commutative monoid, and the set the free semilattice. In `Stutters`, each item is
+idempotent, and the order stays. That each structure is free is argued, not proved. For
+the list, `Action.feed-unique` proves the universal property in the form of an action.
 
-Plus two more. **Does it end?** The set of what it may do: end (`AlwaysEnds` = {ends}),
-stall (a call that never returns), go on for ever (`NeverEnds` = {never}); a source the
-crate cannot see gives `EndsOrStalls`, which is what a fold accepts. **Is a prefix an
-answer?** `CanExitEarly`: `[2, 2]` is a valid answer of `[2, 2, 87]`; `MustFinish`: only the
-whole is; `SoFar`: what has arrived so far, a part an arrival chose. The conversion guide
-holds every value of both clauses.
+`Square.list-corner` and `Square.set-exact` prove exactly which streams the list and the
+set count as the same. `Square.bag-corner` proves only that two blocks commute under the
+bag. `Square.stutter-exact` proves the classes of `Stutters` for lists of naturals. For
+other items, they are argued.
+
+A state may claim a contract exactly when its step keeps that contract's equations. This
+holds for the idempotence and order clauses (`Square.Laws.exact`; per key,
+`Square.Keyed.keyed-sound` and `Square.Keyed.keyed-complete`).
+
+Block replay is at-least-once redelivery after a crash. It repeats a block:
+`[2, 87, 2, 87]`. `Stutters` does not equate that with `[2, 87]`, so block replay is not
+this contract. No named contract covers it yet.
+
+Two more clauses complete a contract. The conversion guide holds every value of both.
+
+**Does it end?** The finiteness clause is the set of what a stream may do. A stream may
+end, stall (a call that never returns), or go on for ever. `AlwaysEnds` is {ends}, and
+`NeverEnds` is {never}. A source the crate cannot see gives `EndsOrStalls`, which is what a
+fold accepts.
+
+Algebraically, the finiteness clause is the powerset lattice of the three atoms. A stream
+meets a need exactly when its set is a subset of the need's. The compiler decides that
+inclusion with a type, `execution::lattice::Subset`, and the decision is exact
+(`Lattice.sub?-sound`, `Lattice.sub?-complete`).
+
+**Is a prefix an answer?** These are the main given values of the exit clause:
+
+* `CanExitEarly`: `[2, 2]` is a valid answer of `[2, 2, 87]`.
+* `MustFinish`: only the whole is an answer.
+* `SoFar`: the answer is what has arrived so far, a part that an arrival chose.
+
+Algebraically, the clause is two bits: a prefix is an answer, and the stream is whole. A
+meet of two needs requires what either need requires (`Lattice.needMeet-exact`).
 
 **When stuck:** what is the answer, as a value that takes items one at a time? Write that
 type. Fold.
 
-Next: the conversion guide ([`machines::mtd::rewriting`](crate::mtd::rewriting)) states the
+Next: the conversion guide
+([`machines::mtd::rewriting`](https://docs.rs/machines/latest/machines/mtd/rewriting/index.html)) states the
 install steps, the replacements for std's code, and the compiler errors with their fixes.
 `HAZARDS.md` lists what to test.
 
@@ -60,16 +113,17 @@ install steps, the replacements for std's code, and the compiler errors with the
 
 | source | contract |
 |---|---|
-| arrays, `vec![..]`, `str` pieces (`chars`, `split`, `lines`, `bytes`), ranges, `Option`, `env::args` | the list contract: use freely |
+| arrays, `vec![..]`, `str` pieces (`chars`, `split`, `lines`, `bytes`), finite ranges (`0..n`), `Option`, `env::args` | the list contract: use freely |
 | `HashSet`, `BTreeSet` | each member once; `HashSet` in any order, `BTreeSet` sorted |
 | `HashMap`, `BTreeMap` | one value per key |
 | `env::vars`, `net::Incoming` | any order |
 | `fs::read_dir` | may repeat, any order, may end |
 | a file's or socket's `lines()` | in order, may end |
 | `fs::read`, `io::read_to_end` (a file, stdin, a socket, a pipe) | `Vec<u8, Text>`: the list contract |
-| `&[T]`, a std `Vec` | **claims nothing**: reads for `max`, `any`, a set, `sorted()` |
+| `&[T]` | **claims nothing**: reads for `max`, `any`, a set, `sorted()` |
+| a std `Vec` | **no contract**: every fold rejects it. `iter::from_std(v.iter())` gives it the contract of a slice's iterator: it ends, and it claims nothing else |
 | `iter::from_std(it)`: a std iterator | the contract of its type: a range's, a container's (it ends), `0..`'s (never ends) |
-| `iter::from_unseen(it)`: another crate's | claims nothing; it ends or stalls |
+| `iter::from_unseen(it)`: another crate's | may repeat, in any order; with no reason string, it declares `EndsOrStalls` (an endless one counts as a stall) and `CanExitEarly` |
 
 **An array records what filled it; a bare slice does not.** An array carries the list
 contract: its order is written in the source. A bare `&[T]` (or a std `Vec`) records
@@ -88,26 +142,30 @@ a slice still reads, but claims nothing. Three ways keep more than that:
 * **`fold` takes a state.** `xs.fold(Sum(0))`, not `xs.fold(0, |a, b| a + b)`.
 * **`next` is sealed.** Read with `first`, `nth(0)`, `find`, or a fold.
 * **No `for` over this module's containers.** A fold, a `map`, or a `collect`.
-* **std's methods that hide a loop are refused:** `for_each`, `try_for_each`, `reduce`, `scan`,
+* **The compiler rejects std's methods that hide a loop:** `for_each`, `try_for_each`, `reduce`, `scan`,
   `max_by`, `min_by`, `is_sorted_by`, `rposition`. Fold into a state, run a machine, or give a
   key (`max_by_key`).
 * **Closures are `Fn`.** State lives in the state, not in the closure.
-* **No `Extend`.** Add an item or a run with `eat`; fold a stream into the collection:
-  `xs.fold(&mut v)`, or for a map whose last value wins, `pairs.fold(map.overwrites())`.
-* **A fold reads to the end.** So a stream that never ends (`forever`) is folded only by a
-  machine that stops: `take_first().fold_wrapped(forever(..))`, or a server, whose need is
-  `NeverEnds` and which stops (`Break`) on a shutdown item.
+* **No `Extend`.** Add an item or a run with `eat`. Fold a stream into the collection with
+  `xs.fold(&mut v)`. For a map whose last value wins, fold with
+  `pairs.fold(map.overwrites())`.
+* **A fold reads to the end.** So only a machine that stops can fold a stream that never
+  ends (`forever`). One example is `take_first().fold_wrapped(forever(..))`. Another is a
+  server: it requires `NeverEnds`, and it stops (`Break`) on a shutdown item.
 * **`collect` means what std's means, or does not compile.** A map keeps the last value per
-  key, so it needs each key's values in order. `Option<Vec<T>>` is `None` if any item is.
+  key, so it requires each key's values in order. `Option<Vec<T>>` is `None` if any item is.
 * **Merging is a fold: `FoldFrom`.** A map of totals is
   `FoldFrom(HashMap::<K, Sum<u32>>::new()).fold(pairs)`.
-* **Containers carry what filled them.** `Vec<T, G>` records the contract of its source and
-  offers a method only where its answer is true: a `Vec` built from a `HashSet` has a length
-  and no first item. Hand-written `Vec`s (`push`, `insert`, `sort`) are `Vec<T, ByHand>`, which
-  claim nothing until `sorted()`.
-* **A map's entries keep their keys.** `map` over pairs may change keys, so it is refused:
-  `map_values`, `rekey`, or `values()`.
-* **Totals do not overflow silently.** `Sum` saturates or checks, the same in every order.
+* **Containers carry what filled them.** `Vec<T, G>` records the contract of its source. It
+  offers a method only where the method's answer is true: a `Vec` built from a `HashSet` has
+  a length and no first item. Hand-written `Vec`s (`push`, `retain`, `sort`) are `Vec<T, ByHand>`, which
+  claim nothing until `sorted()`. They have no method that reads a position or an end
+  (`pop`, `remove`, `truncate`, `split_off`).
+* **A map's entries keep their keys.** `map` over pairs may change keys, so the compiler rejects it.
+  Use `map_values`, `rekey`, or `values()`.
+* **A total is the same in every order.** `Sum` of unsigned integers saturates, and `Sum` of
+  `Result<_, Overflow>` checks. `Sum` of signed integers wraps, because an overflow report there
+  depends on the order. For a signed total, use a type wide enough for the data.
 * **Refused std items** each name their replacement: `iter::from_fn`, `successors`,
   `repeat_with` (use `iter::unfold`, `iter::forever`: a claim); `iter::Sum`,
   `iter::Product` (use `fold::Plus`, `fold::Times`); `DoubleEndedIterator`,
@@ -132,8 +190,8 @@ assert_eq!(picked.sorted().first(), Some(&1));
 ```
 
 Code that keeps std's prelude imports this module's names one by one. Pass a std source to
-a machine whole, and do not chain on it: a method on it is found in both `Iterator`s
-(E0034).
+a machine whole. Do not chain a method on it: rustc finds that method in both `Iterator`
+traits (E0034).
 
 ```rust
 use machines::mtd::fold::count;
@@ -143,13 +201,19 @@ assert_eq!(count().fold_wrapped("one two three".split(' ')), Some(3));
 
 ## Cost
 
-The converted crates measured 1.0x to 3x the time of the original loops (one run each, a
-shared box, release builds): a checksum 1.0x, parsers about 2x, edit-distance tables 1.5x
-to 3x, a CSV reader 2x without its `memchr` fast path. The lawful fixes, from the
-conversion guide's "Making converted code faster": take runs, not items (`chunks` keeps the
-contract; the action law makes it exact); tabulate dispatch with `DfaMachine` (2.5x over a
-`match`); fold by value, not into `&mut held` (which stopped vectorisation in one
-conversion: 1.3x to 1.7x).
+The converted crates took 1.0x to 3x the time of the original loops. Each figure is one
+run on a shared computer, in a release build. A checksum took 1.0x, the parsers about 2x,
+and the edit-distance tables 1.5x to 3x. A CSV reader took 2x without its `memchr` fast
+path.
+
+The conversion guide's "Making converted code faster" gives three lawful fixes:
+
+* Take runs, not items. `chunks` keeps the contract. The action law makes the change exact:
+  `feed (xs ++ ys) = feed ys . feed xs` (`Action.feed-++`).
+* Tabulate dispatch with `DfaMachine`. On one lexer, the table ran 2.5x faster than the
+  `match`.
+* Fold by value, not into `&mut held`. In one conversion, a fold into `&mut held` stopped
+  vectorisation, and the fold took 1.3x to 1.7x the time.
 
 ## Paths
 
@@ -158,47 +222,63 @@ conversion: 1.3x to 1.7x).
 | `machines::mtd::vec::{Vec, IntoIter, Drain}`, `machines::mtd::vec!` | the crate's `Vec`, its iterators, its literal |
 | `Vec::from(array)`, `Vec::from(&array)`, `Vec::<u8, Text>::from(string)` | an array or a text's bytes: list contract (std: `to_vec`, `into_bytes`) |
 | `Vec::<T, ByHand>::from(slice)` | a bare slice: claims nothing |
-| `a.eat(x)`, `a.eat(b)`, `a.eat(&array)` | std's `push`, `append`, `extend_from_slice`: an item, or a run (`Vec`, `Seq`, array) that claims at least `a`'s `G`; a bare slice only into a `Vec` by hand |
-| `xs.fold(&mut a)`, `pairs.fold(map.overwrites())` | std's `extend`: there is no `Extend`; the fold needs what `collect` needs |
-| `a.split_off(i)`, `vs.concat()` | std's, keeping `G`; `split_off` needs positions or a `Vec` by hand |
+| `a.eat(x)`, `a.eat(b)`, `a.eat(&array)` | std's `push`, `append`, `extend_from_slice`. `a` takes an item, or a run (`Vec`, `Seq`, array) that claims at least `a`'s `G`. Only a `Vec` by hand takes a bare slice. |
+| `xs.fold(&mut a)`, `pairs.fold(map.overwrites())` | std's `extend`: there is no `Extend`; the fold requires what `collect` requires |
+| `a.split_off(i)`, `vs.concat()` | std's, keeping `G`; `split_off` requires positions |
 | `machines::mtd::io::read_to_end(reader)`, `machines::mtd::fs::read(path)` | a reader's or a file's bytes: `Vec<u8, Text>`; only readers of the system (std only) |
-| `machines::mtd::collections::{Seq, HashMap, HashSet, BTreeMap, BTreeSet, VecDeque, BinaryHeap, LinkedList}` | the crate's collections, and their modules with std's other items (`Entry`, ...); beside them `Counts`, `Splits` and `Writable`, the traits a collection's methods require of a contract (a length, a split, a write by hand) |
+| `machines::mtd::collections::{Seq, HashMap, HashSet, BTreeMap, BTreeSet, VecDeque, BinaryHeap, LinkedList}` | the crate's collections, and their modules with std's other items (`Entry`, and so on) |
+| `machines::mtd::collections::{Counts, Splits, Writable}` | the traits that a collection's methods require of a contract: a length, a split, a write by hand |
 | `machines::mtd::sync::mpsc` | channels whose receiver is a stream |
 | `machines::mtd::array::from_fn` | std's, taking `Fn` |
 | `machines::mtd::iter` | the crate's iterator traits and combinators, with std's sources and adapter types, and std's redundant items as refusals (`from_fn`, `successors`, `repeat_with`, `Sum`, `Product`, `Extend`) |
 | `machines::mtd::faucet_by_pull!` | the macro that gives a source of your own a contract, before its `Iterator` impl |
+| `machines::mtd::cata::deref_holes!` | the macro that makes a pointer of your own a child of a tree fold, through its `Deref` |
+| `::machines::Recursive`, `::machines::recursive_family`, `::machines::Wysiwyg`, `::machines::Finite` | the derive macros, at the crate root, with the `derive` feature: write `#[derive(::machines::Recursive)]` |
 | `machines::mtd::{base, cata, data, execution, fold, machines, push_based, scan, sealing, slots, std_iters}` | every module of the `machines` crate, at the same path |
 | `machines::mtd::rewriting` | the conversion guide |
-| `machines::mtd::prelude` | std's prelude (`Option`, `Some`, `Ok`, `String`, `Box`, ...) with the crate's `Iterator`, `IntoIterator`, `FromIterator`, `Vec`, `vec!`, `Sealed`, `Comonoid`, `Wysiwyg` and the traits for machines (`Machine`, `MutatedBy`, `InfalliblyMutatedBy`, `Compose`, `HasUnit`); std's `Extend`, `DoubleEndedIterator` and `ExactSizeIterator` refused |
+| `machines::mtd::prelude` | std's prelude (`Option`, `Some`, `Ok`, `String`, `Box`, and so on), with the crate's traits and `Vec` in place of std's; [its page](https://docs.rs/machines/latest/machines/mtd/prelude/index.html) lists each change |
 | everything else | std's, at the same path |
 
-Without std, depend on the `machines` crate with `default-features = false` from a `no_std`
-crate with `extern crate alloc;`: the paths are core's and alloc's, and the prelude is
-core's with alloc's `Box`, `String`, `ToString`, `ToOwned` and the same swaps. Missing then
-is what needs std: `HashMap`, `HashSet`, `sync::mpsc`, `fs`, `io`, `env`, `thread`,
-`time::{Instant, SystemTime}`, `println!`, `iter::Join`, std's I/O sources and the hashing
-machines (`net` keeps core's addresses).
+Without std, depend on the `machines` crate with `default-features = false`, from a
+`no_std` crate that writes `extern crate alloc;`. The paths are then core's and alloc's. The
+prelude is core's, with alloc's `Box`, `String`, `ToString` and `ToOwned`, and the same
+swaps.
+
+Without std, these items are missing, because each one requires std:
+
+* `HashMap` and `HashSet`;
+* `sync::mpsc`, `fs`, `io`, `env` and `thread`;
+* `time::{Instant, SystemTime}`, `println!` and `iter::Join`;
+* std's I/O sources, and the hashing machines.
+
+`net` keeps core's addresses.
 
 ## Lints
 
 Two tools. Use both.
 
-* **Clippy with `clippy.toml`.** Refuses every method of std's `Iterator` (with what to
-  use instead), std's closure-driven sources, std's methods outside `Iterator` that run an
-  `FnMut` per item (`array::from_fn`, `fill_with`, `sort_by`, `binary_search_by`, `retain`,
-  `dedup_by`, ...), std's ways to a std `Vec` that drop a contract (`to_vec`, `concat`,
-  `join`, `into_bytes`, `fs::read`, `read_to_end`), std's collections (`Vec`, `VecDeque`,
-  `LinkedList`, `BinaryHeap`, `BTreeMap`, `BTreeSet`, `HashMap`, `HashSet`: use this
-  module's, which carry what filled them), and interior mutability (`Cell`, `RefCell`,
-  `Mutex`, atomics, `thread_local!`, ...). This module's types under std's names are not
-  caught: clippy matches by path.
-* **Crossing to std.** Where an API needs std's collection, cross with `into_std()` (out) or
-  `From` (in), and mark the site: `#[allow(clippy::disallowed_types, reason = "..")]`, the
-  reason stating why std's type is needed there (Rust 1.81+; before, a comment above it).
+* **Clippy with `clippy.toml`.** Clippy rejects these items:
+  * every method of std's `Iterator`, with what to use instead;
+  * std's sources driven by a closure;
+  * std's methods outside `Iterator` that run an `FnMut` per item: `array::from_fn`,
+    `fill_with`, `sort_by`, `binary_search_by`, `retain`, `dedup_by`, and so on;
+  * std's ways to a std `Vec` that drop a contract: `to_vec`, `concat`, `join`,
+    `into_bytes`, `fs::read` and `read_to_end`;
+  * std's collections: `Vec`, `VecDeque`, `LinkedList`, `BinaryHeap`, `BTreeMap`,
+    `BTreeSet`, `HashMap` and `HashSet`. Use this module's, which carry what filled them;
+  * interior mutability: `Cell`, `RefCell`, `Mutex`, the atomics, `thread_local!`, and so
+    on.
+
+  Clippy matches by path, so it does not catch this module's types under std's names.
+* **A crossing to std.** Where an API requires std's collection, cross with `into_std()`
+  (out) or `From` (in). Mark the site with `#[allow(clippy::disallowed_types, reason = "..")]`.
+  The reason states why std's type is required there. The `reason` field requires Rust 1.81
+  or later. Before 1.81, write the reason in a comment above the site.
 * **`machines-lint`** finds every `for`, `while`, `while let` and `loop`: in code, in macros, and
   in the Rust examples of doc comments and Markdown files.
 
-Set up: copy `clippy.toml` to the crate root, or in `.cargo/config.toml`:
+To set up clippy, copy `clippy.toml` to the crate root. Or set `CLIPPY_CONF_DIR` in
+`.cargo/config.toml`:
 
 ```toml
 [env]
@@ -224,10 +304,11 @@ A loop that must stay records its reason, on its line or the line above it:
 
 Four cases need care:
 
-* **Markdown.** `machines-lint` reads the fences rustdoc compiles. In a `.md` file that a `.rs`
-  file includes as docs (`#[doc = include_str!("README.md")]`), a fence with no language is
-  Rust, so tag pasted errors and shell output there as `text`; in any other `.md` file, only a
-  fence tagged `rust` (or `no_run`, `ignore`, `compile_fail`, ...) is.
+* **Markdown.** `machines-lint` reads the fences that rustdoc compiles. A `.rs` file may
+  include a `.md` file as docs (`#[doc = include_str!("README.md")]`). In such a file, a
+  fence with no language is Rust, so tag pasted errors and shell output there as `text`. In
+  any other `.md` file, only a fence tagged `rust` (or `no_run`, `ignore`, `compile_fail`,
+  and so on) is Rust.
 * **Dependencies' macros.** A `macro_rules!` from another crate expands into yours and is
   linted as yours (`bencher::benchmark_main!` is one).
 * **Doc examples.** Clippy does not lint doctests; `machines-lint` does.
@@ -238,12 +319,12 @@ What neither tool catches:
 
 * recursion: a loop on the stack;
 * `map(effect).collect::<()>()` and `all(|x| { effect; true })`: they run a closure per item;
-* std's other methods that run an `FnMut` per item, such as `<[T; N]>::map`, a slice's
-  `split` and `chunk_by`, or a `str` pattern that is a closure; and those of other crates. Add
-  them to `disallowed-methods`;
+* std's other methods that run an `FnMut` per item, and those of other crates. Examples are
+  `<[T; N]>::map`, a slice's `split` and `chunk_by`, and a `str` pattern that is a closure.
+  Add them to `disallowed-methods`;
 * loops in other crates, and their own interior mutability (`parking_lot::Mutex`): add those
   types to `disallowed-types`;
 * a loop a proc-macro emits;
-* a std collection behind an allowed crossing, or behind a type alias (the alias is caught,
-  its uses are not): a std `Vec` takes any stream, and `declare` then claims whatever you
-  write. Keep crossings at API boundaries, each with its reason.
+* a std collection behind an allowed crossing, or behind a type alias. Clippy catches the
+  alias, and not its uses. A std `Vec` takes any stream, and `declare` then claims whatever
+  you write. Keep crossings at API boundaries, each with its reason.

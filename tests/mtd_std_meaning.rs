@@ -1,14 +1,15 @@
 //! Under a std name, `collect` means what std's does: each case built both ways, compared.
 //! std's side is built by `FromIterator::from_iter`, std's own trait.
 #![no_implicit_prelude]
-// std's side calls std's `FromIterator` and `Extend`, and builds std's collections, which the
-// lints refuse elsewhere: the comparison is the test, a crossing to std at every line.
+// std's side calls std's `FromIterator` and `Extend`, and builds std's collections. The
+// lints reject these elsewhere. Here the comparison is the test, with a crossing to std at
+// every line.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use ::std::iter::FromIterator as StdFromIterator;
 use ::machines::mtd::collections::{BTreeMap, HashMap};
 use ::machines::mtd::fold::{FoldFrom, Sum};
 use ::machines::mtd::prelude::*;
+use ::std::iter::FromIterator as StdFromIterator;
 
 type StdVec<T> = ::std::vec::Vec<T>;
 
@@ -189,7 +190,9 @@ fn std_evens(len: u32) -> ::std::iter::Filter<::std::ops::Range<u32>, fn(&u32) -
     ::std::iter::Iterator::filter(0..len, |x: &u32| (x * 3) % 2 == 0)
 }
 /// The same, on mtd's adapters over a `vec!`.
-fn mtd_evens(len: u32) -> impl Iterator<Item = u32, Contract = ::machines::mtd::execution::Plain> + Clone {
+fn mtd_evens(
+    len: u32,
+) -> impl Iterator<Item = u32, Contract = ::machines::mtd::execution::Plain> + Clone {
     let v: Vec<u32> = (0..len).collect();
     v.into_iter().filter(|x| (x * 3) % 2 == 0)
 }

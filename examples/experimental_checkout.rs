@@ -8,30 +8,44 @@
 //! resolves a charge that timed out by asking for its status.
 //!
 //! `Checkouts` declares `Per<AnyOrder, ConsistentOrder>`: the steps of one order keep their
-//! order, and two orders interleave in any way. A machine may claim a contract exactly when
-//! its step keeps that contract's equations (`Square.exact`), and this machine's step reads
-//! one order's state at a time, which is what makes the claim true.
+//! order, and two orders interleave in any way. A keyed machine may claim it exactly when
+//! steps of two keys commute (`Square.Keyed.keyed-sound`, `Square.Keyed.keyed-complete`).
+//! This machine's step reads one order's state at a time, so the claim is true.
+//!
+//! This file is written as an application is: against `machines::mtd`, in place of std. The
+//! `#![no_implicit_prelude]` and `use` lines below do that, and `docs/mtd.md` explains them.
+//! tokio is another crate, and this file names it at `::tokio`.
+//!
+//! Run it with `cargo run --example experimental_checkout --features experimental`.
 //!
 //! Prerequisites: `experimental_plans.rs`, and the `nonblocking::experimental` module
 //! documentation.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
+#![no_implicit_prelude]
 #![allow(dead_code)] // the test crate reads this file too
-use machines::execution::{AnyEnding, AnyExit, Needs, Per, RepeatsMatter};
-use machines::machines::BlackboxMachine;
-use machines::nonblocking::experimental::*;
-use machines::push_based::{ended, Faucet};
-use core::future::Future;
-use core::ops::ControlFlow::{self, Continue};
-use std::cell::RefCell;
-use std::collections::BTreeMap;
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::collections::BTreeMap;
+use ::machines::mtd::execution::{
+    AnyEnding, AnyExit, AnyOrder, ByHand, ConsistentOrder, Needs, Per, RepeatsMatter, StableEq,
+    StableOrd,
+};
+use ::machines::mtd::future::Future;
+use ::machines::mtd::machines::BlackboxMachine;
+use ::machines::mtd::nonblocking::experimental::*;
+use ::machines::mtd::ops::ControlFlow::{self, Continue};
+use ::machines::mtd::push_based::{ended, Faucet};
+use ::machines::mtd::slots::Slots;
+use ::machines::mtd::task::{Context, Poll};
 
 // ═══════════════════════════════════════════════════════════════ the protocol
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OrderId(pub u32);
+// A claim: the derived order is the order of the `u32`. It comes from the content, so it is
+// the same in every session. Two equal ids cannot be told apart. So an id is a B-tree key.
+impl StableEq for OrderId {}
+impl StableOrd for OrderId {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Order {
     pub id: OrderId,
@@ -309,12 +323,7 @@ impl From<Got> for Ev {
 impl BlackboxMachine<(OrderId, Ev)> for Checkouts {
     type Yields = Option<(OrderId, Req)>;
     type Footnote = BTreeMap<OrderId, Outcome>;
-    type Contract = Needs<
-        RepeatsMatter,
-        Per<machines::execution::AnyOrder, machines::execution::ConsistentOrder>,
-        AnyEnding,
-        AnyExit,
-    >;
+    type Contract = Needs<RepeatsMatter, Per<AnyOrder, ConsistentOrder>, AnyEnding, AnyExit>;
     fn step(&mut self, (id, ev): (OrderId, Ev)) -> ControlFlow<(), Self::Yields> {
         let (step, ask) = match ev {
             Ev::Begin(o) => {
@@ -336,11 +345,12 @@ impl BlackboxMachine<(OrderId, Ev)> for Checkouts {
         Continue(ask.map(|r| (id, r)))
     }
     fn end(self) -> Self::Footnote {
-        let outcome = |(id, (_, step)): (OrderId, (Order, Step))| match step {
-            Step::Done(o) => (id, o),
-            step => (id, Outcome::Stuck(stalled(&step))),
+        // Each order's outcome comes from its own step, so the keys stay as they are.
+        let outcome = |(_, step): (Order, Step)| match step {
+            Step::Done(o) => o,
+            step => Outcome::Stuck(stalled(&step)),
         };
-        self.0.into_iter().map(outcome).collect()
+        self.0.into_iter().map_values(outcome).collect()
     }
     fn end_boxed(self: Box<Self>) -> Self::Footnote {
         (*self).end()
@@ -359,13 +369,12 @@ fn stalled(step: &Step) -> Why {
 
 /// Run checkouts for `orders` in `bin`.
 pub fn run(
-    orders: &[Order],
+    orders: &Vec<Order>,
     bin: impl SinBin<(Seq, Req), (Seq, Got)>,
 ) -> BTreeMap<OrderId, Outcome> {
-    let started = Keyed::start(
-        Checkouts::default(),
-        orders.iter().map(|o| (o.id, Ev::Begin(*o))),
-    );
+    // A checkout requires nothing across orders, so the order of `orders` does not matter.
+    let begins: Vec<_> = orders.into_iter().map(|o| (o.id, Ev::Begin(*o))).collect();
+    let started = Keyed::start(Checkouts::default(), begins);
     let (app, asks) = solo::<_, Ev, _>(started);
     ended::<_, (Seq, Got)>(Effects::new(bin, asks).pump_into(app))
 }
@@ -460,7 +469,7 @@ macro_rules! slow {
             $(async fn $m(&self, r: $R) -> $A {
                 let ms = (self.1)(&Req::$R(r.clone()));
                 let answer = self.0.$m(r);
-                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                ::tokio::time::sleep(::machines::mtd::time::Duration::from_millis(ms)).await;
                 answer
             })+
         }
@@ -482,40 +491,75 @@ pub fn run_async<S: Shop>(
     shop: &S,
     latency: fn(&Req) -> u64,
 ) -> BTreeMap<OrderId, Outcome> {
-    let rt = tokio::runtime::Builder::new_current_thread()
+    let rt = ::tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
         .build()
         .expect("tokio");
     let slow = Slow(shop, latency);
-    let all = orders
-        .iter()
-        .map(|o| async { (o.id, checkout(&slow, o).await) });
-    rt.block_on(join_all(all.collect()))
+    // One future per order, in a table: position `i` holds the checkout of `orders[i]`.
+    let all = Slots::tabulate(orders.len(), |i| {
+        let (o, slow) = (&orders[i], &slow);
+        async move { (o.id, checkout(slow, o).await) }
+    });
+    rt.block_on(join_all(all))
 }
 /// tokio has no `join_all` for borrowed futures: polled by hand, in turn.
+///
+/// The futures are in slots: a table whose positions are its keys. A poll writes into one
+/// position and keeps every other (`Slots.frame`), and reading the slots gives each position
+/// once, in index order (`Slots.read-in-index-order`). So the outcomes come out with the list
+/// contract, which is what a map requires of its pairs.
 async fn join_all<F: Future<Output = (OrderId, Outcome)>>(
-    fs: Vec<F>,
+    fs: Slots<F>,
 ) -> BTreeMap<OrderId, Outcome> {
-    let mut fs: Vec<_> = fs.into_iter().map(Box::pin).map(Some).collect();
-    let mut out = BTreeMap::new();
-    std::future::poll_fn(|cx| {
-        fs.iter_mut().for_each(|slot| {
-            if let Some(f) = slot {
-                if let std::task::Poll::Ready((id, o)) = f.as_mut().poll(cx) {
-                    out.insert(id, o);
-                    *slot = None;
-                }
-            }
-        });
-        if fs.iter().all(Option::is_none) {
-            std::task::Poll::Ready(())
+    let mut slots: Slots<Joining<F>> = fs
+        .into_iter()
+        .map(|f| Joining::Running(Box::pin(f)))
+        .collect();
+    ::machines::mtd::future::poll_fn(|cx| {
+        // Each turn polls every future that is not done, with the waker of this turn. The
+        // count reads every slot, so no future is skipped.
+        let waker = cx.waker();
+        let running = slots
+            .iter_mut()
+            .map(|slot| slot.poll(waker))
+            .filter(Poll::is_pending)
+            .count();
+        if running == 0 {
+            Poll::Ready(())
         } else {
-            std::task::Poll::Pending
+            Poll::Pending
         }
     })
     .await;
-    out
+    slots.into_iter().filter_map(Joining::done).collect()
+}
+/// A future of [`join_all`], or its outcome once the future is done.
+enum Joining<F: Future> {
+    Running(::machines::mtd::pin::Pin<Box<F>>),
+    Done(F::Output),
+}
+impl<F: Future> Joining<F> {
+    /// Poll the future, if it is not done; keep its outcome when it is.
+    fn poll(&mut self, waker: &::machines::mtd::task::Waker) -> Poll<()> {
+        let Joining::Running(f) = self else {
+            return Poll::Ready(());
+        };
+        match f.as_mut().poll(&mut Context::from_waker(waker)) {
+            Poll::Ready(out) => {
+                *self = Joining::Done(out);
+                Poll::Ready(())
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+    fn done(self) -> Option<F::Output> {
+        match self {
+            Joining::Done(out) => Some(out),
+            Joining::Running(_) => None,
+        }
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════ 3. as a plan
@@ -574,8 +618,8 @@ plan! {
         Outcome::Shipped { ship, emailed: sent.is_ok() }
     }
 
-    /// Ask `r`, and again while it fails in a way worth another try, up to `TRIES` in all;
-    /// and whether any try timed out (its effect may have happened).
+    /// Asks `r`, and asks again while it fails in a way worth another try, up to `TRIES` in
+    /// all. It also gives whether a try timed out, because then its effect may have happened.
     pub fn tries<R: Retry>(r: R, n: u32, unsure: bool) -> (R::Answer, bool) in Req, Got {
         let h: Handle<R> = spawn!(r.clone());
         let got: R::Answer = wait!(h);
@@ -598,22 +642,21 @@ plan! {
 /// Run checkout plans for `orders` in `bin`. A plan that never finished says what it was
 /// waiting on; that is what it owes.
 pub fn run_plans(
-    orders: &[Order],
+    orders: &Vec<Order>,
     bin: impl SinBin<(Seq, Req), (Seq, Got)>,
 ) -> BTreeMap<OrderId, Outcome> {
-    let (plans, asks) = Plans::start(orders.iter().map(|o| (o.id, checkout_plan::start(*o))));
-    let ended = ended::<_, (Seq, Got)>(Effects::new(bin, asks).pump_into(plans));
-    ended
+    // As in `run`: the order of `orders` does not matter.
+    let starts: Vec<_> = orders
         .into_iter()
-        .map(|(id, r)| {
-            (
-                id,
-                r.unwrap_or_else(|s| Outcome::Stuck(owed(&s.waiting_on))),
-            )
-        })
+        .map(|o| (o.id, checkout_plan::start(*o)))
+        .collect();
+    let (plans, asks) = Plans::start(starts);
+    ended::<_, (Seq, Got)>(Effects::new(bin, asks).pump_into(plans))
+        .into_iter()
+        .map_values(|r| r.unwrap_or_else(|s| Outcome::Stuck(owed(&s.waiting_on))))
         .collect()
 }
-fn owed(waiting_on: &[Req]) -> Why {
+fn owed(waiting_on: &Vec<Req>) -> Why {
     match waiting_on.first() {
         Some(Req::Hold(_)) => Why::HoldFailed,
         Some(Req::Charge(_) | Req::ChargeStatus(_)) => Why::ChargeUnknown,
@@ -655,25 +698,43 @@ pub const KINDS: [Kind; 7] = [
     Kind::Release,
 ];
 
+// A claim, as for `OrderId`: the derived order is the order of the variants in the source.
+// It is the same in every session, and two equal kinds cannot be told apart.
+impl StableEq for Kind {}
+impl StableOrd for Kind {}
+
 /// What the shop holds: the truth the invariants are checked against.
-#[derive(Default, Debug)]
+#[derive(Debug, Default)]
 pub struct Ledger {
     pub holds: BTreeMap<OrderId, (HoldId, bool)>, // open?
     pub charges: BTreeMap<OrderId, (ChargeId, bool)>, // refunded?
     pub ships: BTreeMap<OrderId, ShipId>,
-    pub emails: Vec<OrderId>,
+    /// The emails, in the order the shop sent them: written by hand, so `ByHand`.
+    pub emails: Vec<OrderId, ByHand>,
     tries: BTreeMap<(OrderId, Kind), u32>,
 }
 /// A shop that fails as `plan` says: given the order, the step, and which try (from 1).
+///
+/// The shop is the world, not the app: its ledger is what the world has in hand. The
+/// protocol's trait reads the world through `&self`. So the ledger changes behind a shared
+/// reference, as a real shop's database does.
 pub struct Mock {
     pub plan: Box<dyn Fn(OrderId, Kind, u32) -> Fault>,
-    pub ledger: RefCell<Ledger>,
+    #[allow(
+        clippy::disallowed_types,
+        reason = "the world's state, behind the `&self` of the protocol's trait"
+    )]
+    pub ledger: ::machines::mtd::cell::RefCell<Ledger>,
 }
 impl Mock {
+    #[allow(
+        clippy::disallowed_types,
+        reason = "the world's state, behind the `&self` of the protocol's trait"
+    )]
     pub fn new(plan: impl Fn(OrderId, Kind, u32) -> Fault + 'static) -> Self {
         Mock {
             plan: Box::new(plan),
-            ledger: RefCell::default(),
+            ledger: ::machines::mtd::cell::RefCell::new(Ledger::default()),
         }
     }
     fn fault(&self, id: OrderId, k: Kind) -> Fault {
@@ -760,7 +821,7 @@ pub fn latency(r: &Req) -> u64 {
 
 #[allow(dead_code)]
 fn main() {
-    let orders: Vec<Order> = (1..=6)
+    let orders: Vec<Order> = (1..=6u32)
         .map(|n| Order {
             id: OrderId(n),
             sku: n,
@@ -781,11 +842,13 @@ fn main() {
     let clock = sim.clock();
     let machines = run(&orders, sim);
     println!("machines, {} ms virtual:", clock.get());
-    machines
+    let report: Vec<String> = machines
         .iter()
-        .for_each(|(id, o)| println!("  order {}: {o:?}", id.0));
+        .map(|(id, o)| format!("  order {}: {o:?}", id.0))
+        .collect();
+    println!("{}", report.join("\n"));
     let async_shop = Mock::new(plan);
-    assert_eq!(run_async(&orders, &async_shop, latency), machines);
+    assert_eq!(run_async(orders.as_slice(), &async_shop, latency), machines);
     println!("the async fn gives the same outcomes");
     let plan_shop = Mock::new(plan);
     assert_eq!(

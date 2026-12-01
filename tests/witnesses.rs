@@ -8,13 +8,14 @@
 // Written against machines with std's prelude: its `Vec`s are std's, filled from streams
 // with contracts, where the contract ends (a crossing to std).
 #![allow(clippy::disallowed_types)]
-use machines::cata::{pair_owned, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
-use machines_derive::Recursive;
 use counters::{Relaxed, FORCED, LIVE, PEAK};
+use machines::cata::{pair_owned, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
+use machines::Recursive;
 
-/// What the witnesses count, from `Drop` and from inside thunks, where no machine's state
-/// reaches: a static counter is the only observer there, so the lints' refusal of
-/// interior mutability is lifted for these.
+/// Holds the counters that the witnesses read from `Drop` and from inside thunks.
+///
+/// No machine's state reaches there, so a static counter is the only observer. The lints
+/// reject interior mutability, and the `allow` below lifts that rejection for this module.
 #[allow(clippy::disallowed_types)]
 mod counters {
     pub use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -144,7 +145,7 @@ fn documented_numbers_still_hold() {
 // ===== #[recursive(scope)]: the AbsorbEnv theorems, live =====
 mod scoped {
     use machines::cata::{FoldAlg, ScopedEnv};
-    use machines_derive::Recursive;
+    use machines::Recursive;
 
     /// de Bruijn depth with saved-snapshot frames — the exact model of
     /// AbsorbEnv.agda (enter = suc, exit = restore saved).
@@ -237,7 +238,7 @@ mod scoped {
         assert_eq!(t.fold_in(&mut env, &DepthAtVar), 2);
         assert_eq!(env.0, 0, "balanced on the normal path");
 
-        // The claim `balG`: a `Break` from under two binders restores both.
+        // The claim `AbsorbEnv.balG`: a `Break` from under two binders restores both.
         let mut env = Depth(0);
         assert_eq!(t.fold_in(&mut env, &FindDeep), Some(2));
         assert_eq!(env.0, 0, "balanced on the absorption path (balG)");
@@ -259,7 +260,7 @@ mod robust {
     use machines::fold::sum;
     use machines::machines::Machine;
     use machines::vec;
-    use machines_derive::Recursive;
+    use machines::Recursive;
 
     // named-field variants: patterns and layers in struct-variant syntax
     #[derive(Recursive)]
@@ -321,6 +322,30 @@ mod robust {
         }
     }
 
+    // The where clause ends in a comma, as rustfmt writes it. The derive adds its own
+    // bounds after the user's, and the expansion still parses.
+    #[derive(Recursive)]
+    enum WTree<P>
+    where
+        P: Clone,
+    {
+        Tip(P),
+        Fork(Box<WTree<P>>, Box<WTree<P>>),
+    }
+    struct CountW;
+    impl<P: Clone> FoldAlg<WTree<P>, ()> for CountW {
+        type Out = usize;
+        fn reduce<'a>(&self, _: &(), layer: WTreeLayer<'a, P, usize>) -> usize
+        where
+            WTree<P>: 'a,
+        {
+            match layer {
+                WTreeLayer::Tip(_) => 1,
+                WTreeLayer::Fork(a, b) => a + b,
+            }
+        }
+    }
+
     // The via-form: an alias nested under a container, fixed by the claimed type.
     type BR = Box<Deep>;
     #[derive(Recursive)]
@@ -365,6 +390,8 @@ mod robust {
             )),
         );
         assert_eq!(g.fold(&(), &CountG), 3);
+        let w = WTree::Fork(Box::new(WTree::Tip(1)), Box::new(WTree::Tip(2)));
+        assert_eq!(w.fold(&(), &CountW), 2);
 
         let d = Deep::Many(vec![
             Box::new(Deep::End),
@@ -381,7 +408,7 @@ mod family_plain {
     use machines::fold::sum;
     use machines::iter::{IntoIterator, Iterator};
     use machines::machines::{Compose, Machine};
-    use machines_derive::recursive_family;
+    use machines::recursive_family;
 
     #[recursive_family]
     mod ast {
@@ -493,7 +520,7 @@ mod coverage_sweep {
     use machines::iter::{IntoIterator, Iterator};
     use machines::machines::Machine;
     use machines::vec;
-    use machines_derive::{recursive_family, Recursive};
+    use machines::{recursive_family, Recursive};
 
     // (1) codata under the consuming derive.
     #[derive(Recursive)]
@@ -685,13 +712,49 @@ mod coverage_sweep {
         assert_eq!(bad.try_fold_in2(&mut env, &Check), None);
         assert!(env.stack.is_empty(), "balanced through the scoped crossing");
     }
+
+    /// An algebra that panics at a condition, which is inside a `scope_prev` frame.
+    struct PanicAtCond;
+    impl CondBlkFold<Depths> for PanicAtCond {
+        // The frame of `Depths` reads a `Vec<Option<i64>>`, so the answers are options.
+        type Out1 = Option<i64>;
+        type Out2 = Option<i64>;
+        fn reduce_cond<'a>(&self, _: &Depths, _: CondLayer) -> Option<i64> {
+            panic!("the algebra panics inside the frame")
+        }
+        fn reduce_blk<'a>(
+            &self,
+            _: &Depths,
+            layer: BlkLayer<Option<i64>, Option<i64>>,
+        ) -> Option<i64> {
+            match layer {
+                BlkLayer::Leaf(n) => Some(*n),
+                BlkLayer::Group(_, c) => c,
+            }
+        }
+    }
+
+    // The Agda model `AbsorbEnv.agda` covers the normal exit and the bubble only. This
+    // test checks the third path of the family's guard: an unwind restores the frame.
+    #[test]
+    fn a_panic_in_a_family_restores_the_environment() {
+        let t = Blk::Group(vec![Blk::Leaf(1)], Box::new(Cond::Ref(0)));
+        let mut env = Depths {
+            stack: std::vec::Vec::new(),
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            t.fold_in2(&mut env, &PanicAtCond)
+        }));
+        assert!(r.is_err());
+        assert!(env.stack.is_empty(), "balanced through a panic");
+    }
 }
 
 // ===== a forced hole gets the borrowed fold, and nothing else =====
 mod forced_hole_gate {
-    use machines::cata::{FoldAlg, Hole, Holes};
-    use machines_derive::Recursive;
     use core::ops::ControlFlow;
+    use machines::cata::{FoldAlg, Hole, Holes};
+    use machines::Recursive;
     use std::rc::Rc;
 
     /// A shared handle. It is pointer-shaped, so the borrowed fold takes it,
@@ -750,7 +813,7 @@ mod blanket_scoped_env {
     use machines::cata::FoldAlg;
     use machines::collections::Vec;
     use machines::execution::ByHand;
-    use machines_derive::Recursive;
+    use machines::Recursive;
 
     /// This file writes the scope stack by hand, so the stack is the crate's `Vec` that
     /// claims nothing.
@@ -790,7 +853,7 @@ mod blanket_scoped_env {
 // ===== composition-gap witnesses =====
 mod composition_blankets {
     use machines::cata::{pair, FoldAlg};
-    use machines_derive::Recursive;
+    use machines::Recursive;
     use std::rc::Rc;
 
     // shared pointers auto-classify as borrowed-face holes: plain field,
@@ -839,9 +902,9 @@ mod composition_blankets {
 
 // ===== a custom pointer in a plain field, with no attribute =====
 mod custom_pointer_no_attr {
-    use machines::cata::{FoldAlg, Hole, Holes};
-    use machines_derive::Recursive;
     use core::ops::ControlFlow;
+    use machines::cata::{FoldAlg, Hole, Holes};
+    use machines::Recursive;
 
     struct P<T>(Box<T>);
     impl<T> Hole<T> for P<T> {
@@ -882,5 +945,504 @@ mod custom_pointer_no_attr {
     fn doc_claim_is_a_test_not_a_comment() {
         let t = T2::Own(P(Box::new(T2::Leaf(1))));
         assert_eq!(t.fold(&(), &Count), 2);
+    }
+}
+
+/// `#[recursive(payload)]` on the field silences the derive's positivity warning. The
+/// `deny` turns the warning into an error, so this module compiles only without it.
+#[deny(deprecated)]
+mod a_marked_payload_gives_no_positivity_warning {
+    #[derive(machines::Recursive)]
+    #[allow(dead_code)]
+    enum Layer {
+        Fun(#[recursive(payload)] Box<dyn Fn(Layer) -> Layer>),
+        Two(Box<Layer>, Box<Layer>),
+        Leaf(u8),
+    }
+}
+
+/// The generated code names no generic parameter, lifetime or local that a user can also
+/// name. Each enum here uses the names that the generated code used before, and each one
+/// folds.
+mod generated_names_do_not_clash {
+    use machines::cata::{FoldAlg, IntoFoldAlg};
+    use machines::Recursive;
+
+    // Every parameter has the name of a generated parameter.
+    #[derive(Recursive)]
+    enum Tree<T, A, B, Env, Alg, O> {
+        Leaf(T, A, B, Env, Alg, O),
+        Node(
+            Box<Tree<T, A, B, Env, Alg, O>>,
+            Box<Tree<T, A, B, Env, Alg, O>>,
+        ),
+    }
+    struct Leaves;
+    impl<T, A, B, Env, Alg, O> FoldAlg<Tree<T, A, B, Env, Alg, O>, ()> for Leaves {
+        type Out = usize;
+        fn reduce<'a>(&self, _: &(), layer: TreeLayer<'a, T, A, B, Env, Alg, O, usize>) -> usize
+        where
+            Tree<T, A, B, Env, Alg, O>: 'a,
+        {
+            match layer {
+                TreeLayer::Leaf(..) => 1,
+                TreeLayer::Node(l, r) => l + r,
+            }
+        }
+    }
+    impl<T: 'static, A: 'static, B: 'static, Env: 'static, Alg: 'static, O: 'static>
+        IntoFoldAlg<Tree<T, A, B, Env, Alg, O>, ()> for Leaves
+    {
+        type Out = usize;
+        fn reduce(&self, _: &(), layer: TreeLayerOwned<T, A, B, Env, Alg, O, usize>) -> usize {
+            match layer {
+                TreeLayerOwned::Leaf(..) => 1,
+                TreeLayerOwned::Node(l, r) => l + r,
+            }
+        }
+    }
+
+    // A field has the name of a local of the generated driver.
+    #[derive(Recursive)]
+    enum Fields {
+        Leaf { alg: u8, env: u8, k: u8 },
+        Node { alg: Box<Fields>, env: Box<Fields> },
+    }
+    struct Total;
+    impl FoldAlg<Fields, ()> for Total {
+        type Out = u32;
+        fn reduce<'a>(&self, _: &(), layer: FieldsLayer<'a, u32>) -> u32
+        where
+            Fields: 'a,
+        {
+            match layer {
+                FieldsLayer::Leaf { alg, env, k } => u32::from(*alg + *env + *k),
+                FieldsLayer::Node { alg, env } => alg + env,
+            }
+        }
+    }
+
+    // A payload type has the name of a parameter of the family's layers.
+    #[machines::recursive_family]
+    mod fam {
+        pub struct S1(pub i64);
+        pub enum Val {
+            Lit(S1),
+            Sub(Box<Rel>),
+        }
+        pub enum Rel {
+            One(Box<Val>),
+            Two(Box<Rel>, Box<Rel>),
+        }
+    }
+    struct Sum;
+    impl fam::ValRelFold<()> for Sum {
+        type Out1 = i64;
+        type Out2 = i64;
+        fn reduce_val<'a>(&self, _: &(), layer: fam::ValLayer<'a, i64>) -> i64 {
+            match layer {
+                fam::ValLayer::Lit(s) => s.0,
+                fam::ValLayer::Sub(r) => r,
+            }
+        }
+        fn reduce_rel(&self, _: &(), layer: fam::RelLayer<i64, i64>) -> i64 {
+            match layer {
+                fam::RelLayer::One(v) => v,
+                fam::RelLayer::Two(a, b) => a + b,
+            }
+        }
+    }
+
+    #[test]
+    fn user_names_that_match_generated_names_fold() {
+        let leaf = || Tree::Leaf(1u8, 'a', "b", (), 2u16, 3u32);
+        let t = Tree::Node(
+            Box::new(leaf()),
+            Box::new(Tree::Node(Box::new(leaf()), Box::new(leaf()))),
+        );
+        assert_eq!(t.fold(&(), &Leaves), 3);
+        assert_eq!(t.into_fold(&(), &Leaves), 3);
+
+        let f = Fields::Node {
+            alg: Box::new(Fields::Leaf {
+                alg: 1,
+                env: 2,
+                k: 3,
+            }),
+            env: Box::new(Fields::Leaf {
+                alg: 4,
+                env: 5,
+                k: 6,
+            }),
+        };
+        assert_eq!(f.fold(&(), &Total), 21);
+
+        let v = fam::Val::Sub(Box::new(fam::Rel::Two(
+            Box::new(fam::Rel::One(Box::new(fam::Val::Lit(fam::S1(2))))),
+            Box::new(fam::Rel::One(Box::new(fam::Val::Lit(fam::S1(5))))),
+        )));
+        assert_eq!(v.fold2(&(), &Sum), 7);
+    }
+}
+
+/// Every public item that the macros generate has a doc. The `deny` turns a missing doc
+/// into an error, so this module compiles only with the docs in place.
+#[deny(missing_docs)]
+pub mod generated_items_have_docs {
+    use machines::collections::Vec;
+
+    /// A tree with each kind of variant.
+    #[derive(machines::Recursive)]
+    pub enum Expr<P> {
+        /// A payload.
+        Lit(P),
+        /// Two children.
+        Add(Box<Expr<P>>, Box<Expr<P>>),
+        /// Named fields.
+        Named {
+            /// A payload.
+            name: String,
+            /// A child.
+            body: Box<Expr<P>>,
+        },
+        /// A list of children.
+        Many(Vec<Expr<P>>),
+        /// No fields.
+        Nil,
+    }
+
+    /// A tree with a scoped hole.
+    #[derive(machines::Recursive)]
+    pub enum Scoped {
+        /// A leaf.
+        Var(u32),
+        /// A binder.
+        Lam {
+            /// The scoped child.
+            #[recursive(scope)]
+            body: Box<Scoped>,
+        },
+    }
+
+    /// A family of two sorts.
+    #[machines::recursive_family]
+    pub mod family {
+        /// The first sort.
+        pub enum Val {
+            /// A payload.
+            Lit(i64),
+            /// A child of the other sort.
+            Sub(Box<Rel>),
+            /// No fields.
+            Nil,
+        }
+        /// The second sort.
+        pub enum Rel {
+            /// A payload.
+            Table(String),
+            /// Children of both sorts.
+            Filter(Box<Rel>, Box<Val>),
+        }
+    }
+
+    /// A value that shows its fields.
+    #[derive(machines::Wysiwyg)]
+    pub struct Shown {
+        /// A field.
+        pub x: u8,
+    }
+
+    /// A finite enum.
+    #[derive(Clone, Copy, PartialEq, Eq, machines::Finite)]
+    pub enum Mode {
+        /// The first.
+        Start,
+        /// The second.
+        End,
+    }
+}
+
+/// `derive(Wysiwyg)` accepts `Self` in a field type, and a bound in both places.
+#[allow(dead_code)]
+mod wysiwyg_shapes {
+    use machines::base::Wysiwyg;
+
+    #[derive(machines::Wysiwyg)]
+    struct List(u8, Option<Box<Self>>);
+
+    #[derive(machines::Wysiwyg)]
+    enum Chain {
+        End,
+        Link { value: u8, next: Box<Self> },
+    }
+
+    // A bound inline and a bound in the `where` clause. The derive puts its own bound in
+    // the `where` clause, so clippy's `multiple_bound_locations` finds nothing.
+    #[derive(machines::Wysiwyg)]
+    struct Both<T: Clone>
+    where
+        T: Copy,
+    {
+        t: T,
+    }
+
+    // The last field is unsized.
+    #[derive(machines::Wysiwyg)]
+    struct Tail<T: ?Sized>(u8, T);
+
+    fn is_wysiwyg<X: Wysiwyg + ?Sized>() {}
+
+    #[test]
+    fn each_shape_is_wysiwyg() {
+        is_wysiwyg::<List>();
+        is_wysiwyg::<Chain>();
+        is_wysiwyg::<Both<u8>>();
+        is_wysiwyg::<Tail<[u8]>>();
+    }
+}
+
+/// A type parameter with a default. The generated enums leave the default out, because a
+/// defaulted parameter must be last, and each generated enum adds a parameter after it.
+mod a_parameter_with_a_default {
+    use machines::cata::{FoldAlg, IntoFoldAlg};
+    use machines::Recursive;
+
+    #[derive(Recursive)]
+    enum Tree<T = u32> {
+        Leaf(T),
+        Node(Box<Tree<T>>, Box<Tree<T>>),
+    }
+    struct Leaves;
+    impl<T> FoldAlg<Tree<T>, ()> for Leaves {
+        type Out = usize;
+        fn reduce<'a>(&self, _: &(), layer: TreeLayer<'a, T, usize>) -> usize
+        where
+            Tree<T>: 'a,
+        {
+            match layer {
+                TreeLayer::Leaf(_) => 1,
+                TreeLayer::Node(l, r) => l + r,
+            }
+        }
+    }
+    impl<T: 'static> IntoFoldAlg<Tree<T>, ()> for Leaves {
+        type Out = usize;
+        fn reduce(&self, _: &(), layer: TreeLayerOwned<T, usize>) -> usize {
+            match layer {
+                TreeLayerOwned::Leaf(_) => 1,
+                TreeLayerOwned::Node(l, r) => l + r,
+            }
+        }
+    }
+
+    #[test]
+    fn both_faces_fold_at_the_default() {
+        // `Tree` with no argument is `Tree<u32>`.
+        let t: Tree = Tree::Node(Box::new(Tree::Leaf(1)), Box::new(Tree::Leaf(2)));
+        assert_eq!(t.fold(&(), &Leaves), 2);
+        assert_eq!(t.into_fold(&(), &Leaves), 2);
+    }
+}
+
+/// Raw names. A generated name drops the `r#` prefix: `r#type` gives `typeLayer` and
+/// `reduce_type`.
+#[allow(dead_code, non_camel_case_types)]
+mod raw_names {
+    use machines::cata::FoldAlg;
+    use machines::Recursive;
+
+    #[derive(Recursive)]
+    enum r#type {
+        r#loop(u32),
+        r#struct { r#match: Box<r#type>, r#type: u32 },
+    }
+    struct Sum;
+    impl FoldAlg<r#type, ()> for Sum {
+        type Out = u32;
+        fn reduce<'a>(&self, _: &(), layer: typeLayer<'a, u32>) -> u32
+        where
+            r#type: 'a,
+        {
+            match layer {
+                typeLayer::r#loop(n) => *n,
+                typeLayer::r#struct { r#match, r#type } => r#match + *r#type,
+            }
+        }
+    }
+
+    #[machines::recursive_family]
+    mod fam {
+        pub enum r#type {
+            Leaf,
+            Recur(Box<r#match>),
+        }
+        pub enum r#match {
+            Leaf,
+            Recur(Box<r#type>),
+        }
+    }
+    struct Depth;
+    impl fam::typematchFold<()> for Depth {
+        type Out1 = u32;
+        type Out2 = u32;
+        fn reduce_type<'a>(&self, _: &(), l: fam::typeLayer<u32>) -> u32 {
+            match l {
+                fam::typeLayer::Leaf => 1,
+                fam::typeLayer::Recur(d) => d + 1,
+            }
+        }
+        fn reduce_match<'a>(&self, _: &(), l: fam::matchLayer<u32>) -> u32 {
+            match l {
+                fam::matchLayer::Leaf => 1,
+                fam::matchLayer::Recur(d) => d + 1,
+            }
+        }
+    }
+
+    #[test]
+    fn raw_names_fold() {
+        let t = r#type::r#struct {
+            r#match: Box::new(r#type::r#loop(2)),
+            r#type: 3,
+        };
+        assert_eq!(t.fold(&(), &Sum), 5);
+        let f = fam::r#type::Recur(Box::new(fam::r#match::Recur(Box::new(fam::r#type::Leaf))));
+        assert_eq!(f.fold2(&(), &Depth), 3);
+    }
+}
+
+/// A `#[cfg]` on a variant of a family. The macro copies it to the layer variant and to
+/// each match arm, so a variant that the cfg removes leaves no arm behind.
+#[allow(dead_code)]
+mod conditional_family_variants {
+    #[machines::recursive_family]
+    mod fam {
+        pub enum Val {
+            Lit,
+            #[cfg(any())]
+            Gone(Box<Rel>),
+            #[cfg(test)]
+            Kept(Box<Rel>),
+            Sub(Box<Rel>),
+            #[cfg(any())]
+            GoneUnit,
+        }
+        pub enum Rel {
+            Nil,
+            Val(Box<Val>),
+        }
+    }
+    use fam::*;
+
+    struct Count;
+    impl ValRelFold<()> for Count {
+        type Out1 = usize;
+        type Out2 = usize;
+        fn reduce_val<'a>(&self, _: &(), l: ValLayer<usize>) -> usize {
+            match l {
+                ValLayer::Lit => 1,
+                ValLayer::Kept(n) | ValLayer::Sub(n) => n + 1,
+            }
+        }
+        fn reduce_rel<'a>(&self, _: &(), l: RelLayer<usize>) -> usize {
+            match l {
+                RelLayer::Nil => 1,
+                RelLayer::Val(n) => n + 1,
+            }
+        }
+    }
+    impl ValRelAbsorb<()> for Count {
+        fn promote_2_to_1(&self, o: usize) -> usize {
+            o
+        }
+        fn promote_1_to_2(&self, o: usize) -> usize {
+            o
+        }
+    }
+
+    #[test]
+    fn the_kept_variant_folds_on_both_drivers() {
+        let t = Val::Kept(Box::new(Rel::Val(Box::new(Val::Sub(Box::new(Rel::Nil))))));
+        assert_eq!(t.fold2(&(), &Count), 4);
+        assert_eq!(t.try_fold2(&(), &Count), 4);
+    }
+}
+
+/// The holders that the refusal of an unseen child recommends. Keys and children in two
+/// `Vec` fields fold every node. A map marked `#[recursive(payload)]` is data, and the fold
+/// reads it as one value.
+#[allow(dead_code)]
+mod holders_for_keyed_children {
+    use machines::cata::FoldAlg;
+    use machines::collections::Vec;
+    use machines::iter::{IntoIterator, Iterator};
+    use machines::vec;
+    use machines::Recursive;
+
+    #[derive(Recursive)]
+    enum Tree {
+        Leaf,
+        Keyed(Vec<u32>, Vec<Tree>),
+    }
+    struct Nodes;
+    impl FoldAlg<Tree, ()> for Nodes {
+        type Out = usize;
+        fn reduce<'a>(&self, _: &(), l: TreeLayer<'a, usize>) -> usize
+        where
+            Tree: 'a,
+        {
+            match l {
+                TreeLayer::Leaf => 1,
+                TreeLayer::Keyed(_, kids) => 1 + kids.into_iter().sum::<usize>(),
+            }
+        }
+    }
+
+    #[machines::recursive_family]
+    mod fam {
+        use machines::collections::Vec;
+        pub enum Val {
+            Lit,
+            Keyed(Vec<u32>, Vec<Val>),
+            Data(#[recursive(payload)] std::collections::BTreeMap<u32, Box<Val>>),
+            Sub(Box<Rel>),
+        }
+        pub enum Rel {
+            Nil,
+            Val(Box<Val>),
+        }
+    }
+    struct Count;
+    impl fam::ValRelFold<()> for Count {
+        type Out1 = usize;
+        type Out2 = usize;
+        fn reduce_val<'a>(&self, _: &(), l: fam::ValLayer<'a, usize, usize>) -> usize {
+            match l {
+                fam::ValLayer::Lit | fam::ValLayer::Data(_) => 1,
+                fam::ValLayer::Keyed(_, kids) => 1 + kids.into_iter().sum::<usize>(),
+                fam::ValLayer::Sub(n) => n + 1,
+            }
+        }
+        fn reduce_rel<'a>(&self, _: &(), l: fam::RelLayer<usize>) -> usize {
+            match l {
+                fam::RelLayer::Nil => 1,
+                fam::RelLayer::Val(n) => n + 1,
+            }
+        }
+    }
+
+    #[test]
+    fn every_keyed_child_is_seen() {
+        let t = Tree::Keyed(
+            vec![1, 2],
+            vec![Tree::Leaf, Tree::Keyed(vec![3], vec![Tree::Leaf])],
+        );
+        assert_eq!(t.fold(&(), &Nodes), 4);
+        let v = fam::Val::Keyed(vec![1, 2], vec![fam::Val::Lit, fam::Val::Lit]);
+        assert_eq!(v.fold2(&(), &Count), 3);
+        // The marked map is one payload: the fold does not enter it.
+        let map = std::collections::BTreeMap::from([(0, Box::new(fam::Val::Lit))]);
+        let data = fam::Val::Data(map);
+        assert_eq!(data.fold2(&(), &Count), 1);
     }
 }

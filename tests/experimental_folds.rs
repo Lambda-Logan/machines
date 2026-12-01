@@ -1,7 +1,7 @@
 //! `each!(xs, f, fold)`: a fold over many answers, which may stop early.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
+// This file uses std's iterators and collections, not the crate's. The experimental module
+// takes and gives the crate's lists, which carry their contracts. This file builds them with
+// `machines::vec!`, and reads them in std with `into_std`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
 use machines::nonblocking::experimental::*;
@@ -45,22 +45,22 @@ impl World for Depot {
 }
 
 plan! {
-    pub fn any_in_stock(skus: Vec<u32>) -> bool in Req, Got {
-        let found: bool = each!(skus, |s| Stock(s), any(|b: &bool| *b));
+    pub fn any_in_stock(skus: machines::collections::Vec<u32>) -> bool in Req, Got {
+        let found: bool = each!(skus, Stock, any(|b: &bool| *b));
         found
     }
-    pub fn all_in_stock(skus: Vec<u32>) -> bool in Req, Got {
-        let every: bool = each!(skus, |s| Stock(s), all(|b: &bool| *b));
+    pub fn all_in_stock(skus: machines::collections::Vec<u32>) -> bool in Req, Got {
+        let every: bool = each!(skus, Stock, all(|b: &bool| *b));
         every
     }
     /// The first sku, in the order given, under 300.
-    pub fn first_cheap(skus: Vec<u32>) -> Option<u64> in Req, Got {
-        let p: Option<u64> = each!(skus, |s| Price(s), find(|p: &u64| *p < 300));
+    pub fn first_cheap(skus: machines::collections::Vec<u32>) -> Option<u64> in Req, Got {
+        let p: Option<u64> = each!(skus, Price, find(|p: &u64| *p < 300));
         p
     }
     /// A search, then a command: the search's losing queries do not hold it back.
-    pub fn search_then_note(skus: Vec<u32>) -> bool in Req, Got {
-        let found: bool = each!(skus, |s| Stock(s), any(|b: &bool| *b));
+    pub fn search_then_note(skus: machines::collections::Vec<u32>) -> bool in Req, Got {
+        let found: bool = each!(skus, Stock, any(|b: &bool| *b));
         let _n = ask!(Note(1));
         found
     }
@@ -97,7 +97,7 @@ fn any_reads_as_answers_arrive_and_stops_at_the_first_match() {
     let d = Depot::default();
     let s = timed(&d, 0);
     let clock = s.clock();
-    assert!(run(any_in_stock::start(vec![7, 3, 5, 6]), s));
+    assert!(run(any_in_stock::start(machines::vec![7, 3, 5, 6]), s));
     assert_eq!(clock.get(), 30, "it did not wait for 7, asked before 3");
     assert_eq!(
         *d.seen.borrow(),
@@ -108,7 +108,7 @@ fn any_reads_as_answers_arrive_and_stops_at_the_first_match() {
     let d = Depot::default();
     let s = timed(&d, 0);
     let clock = s.clock();
-    assert!(!run(any_in_stock::start(vec![7, 4, 5]), s));
+    assert!(!run(any_in_stock::start(machines::vec![7, 4, 5]), s));
     assert_eq!(
         (clock.get(), d.seen.borrow().len()),
         (70, 3),
@@ -121,10 +121,10 @@ fn all_stops_at_the_first_counterexample() {
     let d = Depot::default();
     let s = timed(&d, 0);
     let clock = s.clock();
-    assert!(!run(all_in_stock::start(vec![9, 6, 2, 3]), s));
+    assert!(!run(all_in_stock::start(machines::vec![9, 6, 2, 3]), s));
     assert_eq!(clock.get(), 20);
     assert!(run(
-        all_in_stock::start(vec![9, 6, 3]),
+        all_in_stock::start(machines::vec![9, 6, 3]),
         timed(&Depot::default(), 0)
     ));
 }
@@ -132,11 +132,14 @@ fn all_stops_at_the_first_counterexample() {
 #[test]
 fn find_reads_in_the_order_asked_and_waits_for_what_comes_before_its_match() {
     // Prices 500, 100, 200: the first under 300 in the order given is 100, whichever answers
-    // first; it must wait for 500's answer (950 ms) though 200 answers at 980 and 100 at 990.
+    // first. It waits for the answer for 500 (950 ms). 200 answers at 980, and 100 at 990.
     (0..50).for_each(|seed| {
         let d = Depot::default();
         assert_eq!(
-            run(first_cheap::start(vec![5, 1, 2]), seeded(&d, seed)),
+            run(
+                first_cheap::start(machines::vec![5, 1, 2]),
+                seeded(&d, seed)
+            ),
             Some(100),
             "seed {seed}"
         );
@@ -144,16 +147,26 @@ fn find_reads_in_the_order_asked_and_waits_for_what_comes_before_its_match() {
     let d = Depot::default();
     let s = timed(&d, 0);
     let clock = s.clock();
-    assert_eq!(run(first_cheap::start(vec![5, 1, 2]), s), Some(100));
+    assert_eq!(
+        run(first_cheap::start(machines::vec![5, 1, 2]), s),
+        Some(100)
+    );
     assert_eq!(clock.get(), 990, "it read 5, then 1, and let 2 go");
 }
 
 #[test]
 fn a_search_gives_one_answer_on_every_schedule() {
-    let sets: Vec<Vec<u32>> = vec![vec![1, 2, 4], vec![3, 1], vec![2, 6, 9, 4], vec![5], vec![]];
+    use machines::vec as list;
+    let sets: [machines::collections::Vec<u32>; 5] = [
+        list![1, 2, 4],
+        list![3, 1],
+        list![2, 6, 9, 4],
+        list![5],
+        list![],
+    ];
     sets.iter().for_each(|skus| {
-        let want_any = skus.iter().any(|s| s % 3 == 0);
-        let want_all = skus.iter().all(|s| s % 3 == 0);
+        let want_any = skus.clone().into_std().iter().any(|s| s % 3 == 0);
+        let want_all = skus.clone().into_std().iter().all(|s| s % 3 == 0);
         (0..200).for_each(|seed| {
             assert_eq!(
                 run(
@@ -180,7 +193,7 @@ fn a_finished_search_lets_its_queries_go_and_the_next_command_does_not_wait() {
     let d = Depot::default();
     let s = timed(&d, 0);
     let clock = s.clock();
-    assert!(run(search_then_note::start(vec![90, 3, 60]), s));
+    assert!(run(search_then_note::start(machines::vec![90, 3, 60]), s));
     assert_eq!(
         clock.get(),
         31,
@@ -195,38 +208,45 @@ fn a_finished_search_lets_its_queries_go_and_the_next_command_does_not_wait() {
 #[test]
 fn every_plan_here_agrees_with_its_direct_form() {
     (0..100).for_each(|seed| {
-        [vec![7, 3, 5, 6], vec![1, 2], vec![9, 6, 3], vec![5, 1, 2]]
-            .into_iter()
-            .for_each(|skus| {
-                macro_rules! agree {
-                    ($p:ident) => {{
-                        let (m, d) = (Depot::default(), Depot::default());
-                        let (sm, sd) = (seeded(&m, seed), seeded(&d, seed));
-                        let (cm, cd) = (sm.clock(), sd.clock());
-                        let machine = traced($p::start(skus.clone()), sm);
-                        let (o, a) = direct(sd, |cx, p| $p::direct(cx, p, skus.clone()));
-                        assert_eq!(
-                            machine,
-                            (Some(o), a),
-                            "{} {skus:?} seed {seed}",
-                            stringify!($p)
-                        );
-                        assert_eq!(*m.seen.borrow(), *d.seen.borrow());
-                        assert_eq!(cm.get(), cd.get());
-                    }};
-                }
-                agree!(any_in_stock);
-                agree!(all_in_stock);
-                agree!(first_cheap);
-                agree!(search_then_note);
-            });
+        use machines::vec as list;
+        [
+            list![7, 3, 5, 6],
+            list![1, 2],
+            list![9, 6, 3],
+            list![5, 1, 2],
+        ]
+        .into_iter()
+        .for_each(|skus| {
+            macro_rules! agree {
+                ($p:ident) => {{
+                    let (m, d) = (Depot::default(), Depot::default());
+                    let (sm, sd) = (seeded(&m, seed), seeded(&d, seed));
+                    let (cm, cd) = (sm.clock(), sd.clock());
+                    let (out, asked) = traced($p::start(skus.clone()), sm);
+                    let (o, a) = direct(sd, |cx, p| $p::direct(cx, p, skus.clone()));
+                    // One deterministic runner: the two runs start the requests in one order.
+                    assert_eq!(
+                        (out, asked.into_std()),
+                        (Some(o), a.into_std()),
+                        "{} {skus:?} seed {seed}",
+                        stringify!($p)
+                    );
+                    assert_eq!(*m.seen.borrow(), *d.seen.borrow());
+                    assert_eq!(cm.get(), cd.get());
+                }};
+            }
+            agree!(any_in_stock);
+            agree!(all_in_stock);
+            agree!(first_cheap);
+            agree!(search_then_note);
+        });
     });
 }
 
 #[test]
 fn a_plan_waiting_on_a_fold_says_so_and_its_state_is_a_copy() {
     let mut cx = Cx::<Req, Got>::default();
-    let mut st = any_in_stock::start(vec![7, 3]);
+    let mut st = any_in_stock::start(machines::vec![7, 3]);
     assert_eq!(any_in_stock::run(&mut st, &mut cx), None);
     assert!(
         any_in_stock::at(&st).starts_with("found = each!(Stock) into a fold"),
@@ -239,8 +259,9 @@ fn a_plan_waiting_on_a_fold_says_so_and_its_state_is_a_copy() {
         "{shown}"
     );
     let mut copy = (st.clone(), cx.clone());
-    let asked = cx.requests();
-    assert_eq!(copy.1.requests(), asked);
+    // Both ask for one resource, so they come in the order asked.
+    let asked = cx.requests().into_std();
+    assert_eq!(copy.1.requests().into_std(), asked);
     // Answer the copy: 3 is in stock.
     copy.1.file(asked[1].0, Got::Stock(true));
     assert_eq!(any_in_stock::run(&mut copy.0, &mut copy.1), Some(true));

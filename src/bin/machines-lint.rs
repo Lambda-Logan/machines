@@ -3,20 +3,21 @@
 //! fails when a loop is not marked as allowed, or a file or a Rust example cannot be read.
 //! `--allowed` lists the loops that are marked, with their reasons.
 //!
-//! A Markdown file is read as docs (a fence with no language is Rust) when a `.rs` file
-//! includes it as docs: one under the paths, or in the crate the Markdown file is in (the
-//! nearest directory above it with a `Cargo.toml`).
+//! The tool reads a Markdown file as docs when a `.rs` file includes it as docs. In docs, a
+//! fence with no language is Rust. The including file is one under the paths, or one in the
+//! crate that holds the Markdown file. That crate is the nearest directory above the file
+//! with a `Cargo.toml`.
 
 // A tool over the file system, read with std's iterators and kept in std's collections; it
 // has no loops.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 use machines::lint::{
     check_included_markdown, check_markdown, check_rust, doc_includes, Include, Report,
 };
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

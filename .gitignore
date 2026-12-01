@@ -38,3 +38,9 @@ desktop.ini
 # Patch and merge leftovers
 *.orig
 *.rej
+
+# Python bytecode, from scripts/style-check.py
+__pycache__/
+
+# Claude Code session files
+.claude/

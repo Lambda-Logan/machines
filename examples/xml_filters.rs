@@ -1,56 +1,81 @@
-//! A small port of HXT (the Haskell XML Toolbox) — its arrow-based XML filters — over
-//! [`machines::push_based`].
+//! A small port of the XML filters of HXT (the Haskell XML Toolbox), over
+//! `machines::push_based`.
 //!
-//! HXT's core is the list arrow `newtype LA a b = LA (a -> [b])`: one input, many outputs,
-//! composed by `concatMap`. Every XML filter (`getChildren`, `deep`, `hasName`, `getText`)
-//! is an instance, and a query reads from left to right:
+//! The core of HXT is the list arrow `newtype LA a b = LA (a -> [b])`: one
+//! input, many outputs, composed by `concatMap`. Every XML filter
+//! (`getChildren`, `deep`, `hasName`, `getText`) is a list arrow, and a query
+//! reads from left to right:
 //! `getChildren >>> hasName "p" >>> getChildren >>> getText`.
 //!
-// ste-exception(10): "faucet" and "pumps" name the `Faucet` trait and its `pump_into` method; a paraphrase hides the API.
-//! Here a filter applied to a node is a [`Faucet`] of borrowed nodes: it pumps what it
-//! selects into whatever sink it is handed, and it stops where the sink stops. Composition
-//! (`>>>`) pumps the second filter's selection of each node the first selects into the same
-//! sink. The naive port is `Fn(A) -> Vec<B>`, and it clones every node. The push form
-//! borrows instead, so it clones no node, it reads the document once, and a sink that stops
-//! (`TakeFirst`, which takes the first item) ends every faucet above it.
+//! Here a filter applied to a node is a [`Faucet`] of borrowed nodes. Its
+//! `pump_into` gives each node that it selects to the [`Sink`] it gets, in
+//! document order, and it stops when the `Sink` stops. Composition (`>>>`)
+//! gives each node that the first filter selects to the second filter,
+//! together with that one `Sink`.
 //!
-//! Every filter declares its contract. A node's children arrive once each, in document
-//! order, and they end, so every filter here is a faucet with the contract [`Plain`]. A sink
-//! that requires the document order (`TakeFirst`, a list) therefore takes them.
+//! The direct port is `Fn(&Node) -> Vec<&Node>`. Each step of a composition
+//! then builds a list, and it builds all of the list before the next step
+//! reads it. So a query that wants only the first node still selects every
+//! node. The push form builds no list between two steps, and it borrows, so it
+//! clones no node. `TakeFirst` is a `Sink` that takes the first item and
+//! stops. When a `Sink` stops, every filter that gives to it stops too, and
+//! the walk does not read the rest of the document.
 //!
-//! A filter's answer is a list of nodes, where the order counts and a repeat counts: that is
-//! the free monoid on nodes (`Square.list-corner`). `Plain` is the contract of exactly that
-//! structure, and `concatMap` is the monoid's own multiplication, which is why composing two
-//! filters needs no new law. Pushing into a sink gives the same answer as reading the same
-//! items by pull (`PushFeed.through-is-pull`).
+//! `On`, the filter applied to a node, declares one contract for every filter:
+//! [`Plain`]. Each selected node arrives once, in document order, and the
+//! selection ends. That is a claim (`HAZARDS.md`, boundary 2). It is true
+//! because each filter visits each child once, in order, and a document is
+//! finite. So a consumer that needs the document order (`TakeFirst`, a `Vec`)
+//! takes the selection.
 //!
-//! What push cannot do: a predicate over the whole answer list, such as `[last()]`,
-//! `[position()=n]`, a sort or a count, must buffer the list. Borrowed nodes buffer with no
-//! clone here, because the sink keeps `&Node`. A callback that lends each node for one call
-//! cannot buffer them.
+//! A filter's answer is a list of nodes, in which the order and every repeat
+//! count. `Square.list-corner` proves that the list contract tells apart
+//! exactly the lists. That the lists are the free monoid on nodes is argued,
+//! not proved. `Plain` is the contract of that structure, and `concatMap`
+//! joins the lists with the monoid's own multiplication. That is why the
+//! composition of two filters needs no new law.
 //!
-//! Prerequisites: the `push_based` module documentation, for `Faucet` and `Sink`.
+//! To push the items into a `Sink` gives the same answer as to read the same
+//! items by pull (`PushFeed.Transducer.through-is-pull`). In the model, the
+//! sink may refuse, as `TakeFirst` does, but the transducer's step never
+//! stops. So the proof covers a filter that never stops by itself, and a
+//! filter that does is argued, not proved.
+//!
+//! What push cannot do: a predicate over the whole answer list, such as
+//! `[last()]`, `[position()=n]`, a sort or a count, must keep the list. Here
+//! that copies no node, because the `Vec` keeps `&Node`. A callback that lends
+//! each node for one call only cannot keep them.
+//!
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. The attribute removes
+//! std's prelude. The import puts std's prelude back, with this crate's
+//! `Iterator` and `Vec` in place of std's. `docs/mtd.md` explains them.
+//!
+//! Run it with `cargo run --example xml_filters`.
+//!
+//! Prerequisites: `filter_a_log.rs`, and the `push_based` module
+//! documentation for `Faucet` and `Sink`.
 
-// A document is std's `Vec` of nodes, and filters give std's `Vec`s of borrows: the
-// example is written with std's prelude, and its contracts end at those `Vec`s.
-#![allow(clippy::disallowed_types)]
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
 
-use machines::execution::{Clauses, Plain, Satisfies};
-use machines::fold::take_first;
-use machines::machines::{BlackboxMachine, Machine};
-use machines::push_based::{ended, Faucet, Sink, SinkEnds};
-use core::ops::ControlFlow::{self, Break, Continue};
+use ::machines::mtd::execution::{Clauses, Plain, Satisfies};
+use ::machines::mtd::fold::take_first;
+use ::machines::mtd::machines::BlackboxMachine;
+use ::machines::mtd::ops::ControlFlow::{self, Break, Continue};
+use ::machines::mtd::push_based::{ended, Faucet, Sink, SinkEnds};
 
-/// A minimal XML node.
-#[derive(Debug)]
+/// A minimal XML node. The children are a `Vec` with the list contract: each
+/// child once, in document order.
 enum Node {
     Elem(String, Vec<Node>),
     Text(String),
 }
 
-/// A filter: for one node, the nodes it selects, pushed into a sink in document order.
+/// A filter: for one node, the nodes it selects, given to a `Sink` in document
+/// order.
 trait Filter<'a>: Copy {
-    /// Push what it selects from `n` into `sink`.
+    /// Give what it selects from `n` to `sink`.
     fn select<K: Sink<&'a Node, HeartBeat = ()>>(
         self,
         n: &'a Node,
@@ -58,10 +83,12 @@ trait Filter<'a>: Copy {
     ) -> ControlFlow<K::Footnote, K>;
 }
 
-/// A filter applied to a node: a faucet.
+/// A filter applied to a node: a `Faucet`.
 struct On<'a, F>(F, &'a Node);
 impl<'a, F: Filter<'a>> Faucet for On<'a, F> {
     type Item = &'a Node;
+    // The claim, for every filter: each node once, in document order, and the
+    // selection ends (`HAZARDS.md`, boundary 2).
     type Contract = Plain;
     fn pump_into<K, Need>(self, sink: K) -> ControlFlow<K::Footnote, K>
     where
@@ -73,20 +100,22 @@ impl<'a, F: Filter<'a>> Faucet for On<'a, F> {
     }
 }
 
-/// Push each of `nodes` into the sink, until it stops.
+/// Give each of `nodes` to the `Sink`, until it stops.
 fn each<'a, K: Sink<&'a Node, HeartBeat = ()>>(
-    nodes: &'a [Node],
+    nodes: &'a Vec<Node>,
     mut sink: K,
 ) -> ControlFlow<K::Footnote, K> {
-    // allow(loop): a faucet over a slice of children drives its sink.
-    for c in nodes {
+    // allow(loop): a `Faucet` written by hand gives each child to its `Sink`.
+    // The `Sink` has no contract bound here, so a crate source cannot give to
+    // it; `On` checks the contract once, for the whole query.
+    for c in nodes.as_slice() {
         let ((), next) = sink.consume(c)?;
         sink = next;
     }
     Continue(sink)
 }
 
-// ---- the leaf filters (HXT's ArrowXml vocabulary) ----
+// ---- the leaf filters (the `ArrowXml` vocabulary of HXT) ----
 
 /// `getChildren`: each child of an element (nothing for text).
 #[derive(Clone, Copy)]
@@ -120,8 +149,8 @@ impl<'a> Filter<'a> for Tag {
     }
 }
 
-/// `deep (hasName t)`: the shallowest elements named `t`; it does not descend into a match
-/// (HXT's `deep`, against `multi`, which keeps descending).
+/// `deep (hasName t)`: the shallowest elements named `t`. It does not go
+/// down into a match. (That is `deep` in HXT. `multi` goes on down.)
 #[derive(Clone, Copy)]
 struct Deep(Tag);
 impl<'a> Filter<'a> for Deep {
@@ -130,22 +159,20 @@ impl<'a> Filter<'a> for Deep {
         n: &'a Node,
         sink: K,
     ) -> ControlFlow<K::Footnote, K> {
+        // HXT defines `deep f = f `orElse` (getChildren >>> deep f)`, and so
+        // does this: a match, or else the same filter on each child. The
+        // recursion is a composition, so it needs no loop. `Via` gives `self`
+        // the `Sink` it got, so the type of the `Sink` does not grow with the
+        // depth.
         match n {
             Node::Elem(t, _) if *t == self.0 .0 => Continue(sink.consume(n)?.1),
-            Node::Elem(_, cs) => {
-                let mut sink = sink;
-                // allow(loop): a tree walk: each child's selection, in document order.
-                for c in cs {
-                    sink = self.select(c, sink)?;
-                }
-                Continue(sink)
-            }
-            Node::Text(_) => Continue(sink),
+            _ => Then(Children, self).select(n, sink),
         }
     }
 }
 
-/// `f >>> g`: what `g` selects from each node `f` selects, in order, into one sink.
+/// `f >>> g`: what `g` selects from each node that `f` selects, in order, into
+/// one `Sink`.
 #[derive(Clone, Copy)]
 struct Then<F, G>(F, G);
 impl<'a, F: Filter<'a>, G: Filter<'a>> Filter<'a> for Then<F, G> {
@@ -154,8 +181,8 @@ impl<'a, F: Filter<'a>, G: Filter<'a>> Filter<'a> for Then<F, G> {
         n: &'a Node,
         sink: K,
     ) -> ControlFlow<K::Footnote, K> {
-        // The sink is threaded through `f`'s selection inside a blackbox machine, which
-        // hands each node to `g` together with the sink.
+        // `f` gets a blackbox machine that holds the `Sink`. The machine gives
+        // each node from `f` to `g`, together with the `Sink`.
         let via = Via {
             g: self.1,
             sink: Some(sink),
@@ -172,7 +199,8 @@ impl<'a, F: Filter<'a>, G: Filter<'a>> Filter<'a> for Then<F, G> {
     }
 }
 
-/// The sink `f >>> g` hands to `f`: from each node it is given, `g` selects into `sink`.
+/// The `Sink` that `f >>> g` gives to `f`: from each node it gets, `g` selects
+/// into `sink`.
 struct Via<G, K, F> {
     g: G,
     sink: Option<K>,
@@ -183,6 +211,8 @@ impl<'a, G: Filter<'a>, K: Sink<&'a Node, HeartBeat = ()>> BlackboxMachine<&'a N
 {
     type Yields = ();
     type Footnote = ControlFlow<K::Footnote, K>;
+    // `Via` needs what the `Sink` it holds needs: it gives that `Sink` what
+    // `g` selects, in the order `f` gives the nodes (`HAZARDS.md`, boundary 4).
     type Contract = K::Contract;
     fn step(&mut self, m: &'a Node) -> ControlFlow<(), ()> {
         let Some(sink) = self.sink.take() else {
@@ -211,23 +241,23 @@ impl<'a, G: Filter<'a>, K: Sink<&'a Node, HeartBeat = ()>> BlackboxMachine<&'a N
     }
 }
 
-/// The text of the text nodes among `nodes` (HXT's `getText`, at the end of a query).
-fn texts(nodes: &[&Node]) -> Vec<String> {
-    let mut out = Vec::new();
-    let _ = each_text(nodes, &mut out);
-    out
-}
-fn each_text(nodes: &[&Node], out: &mut Vec<String>) -> Option<()> {
-    let (n, rest) = nodes.split_first()?;
-    if let Node::Text(s) = n {
-        out.push(s.clone());
-    }
-    each_text(rest, out)
+/// The text of the text nodes among `nodes` (`getText` of HXT, at the end of a
+/// query).
+fn texts(nodes: Vec<&Node>) -> Vec<String> {
+    nodes
+        .into_iter()
+        .filter_map(|n: &Node| match n {
+            Node::Text(s) => Some(s.clone()),
+            Node::Elem(..) => None,
+        })
+        .collect()
 }
 
-/// Run a filter to completion and keep what it selects (HXT's `runLA`).
+/// Run a filter to its end and keep what it selects (`runLA` of HXT).
 fn select_all<'a, F: Filter<'a>>(f: F, doc: &'a Node) -> Vec<&'a Node> {
     let mut out = Vec::new();
+    // A `Vec` takes every item and never stops, so the result is always
+    // `Continue`, and the items are in `out`.
     let _ = On(f, doc).pump_into(&mut out);
     out
 }
@@ -246,29 +276,32 @@ fn main() {
         ],
     );
 
-    // 1. The HXT query, left-to-right: getChildren >>> hasName "p" >>> getChildren.
-    let direct = texts(&select_all(Then(Then(Children, Tag("p")), Children), &doc));
+    // 1. The HXT query, from left to right:
+    //    getChildren >>> hasName "p" >>> getChildren.
+    let direct = texts(select_all(Then(Then(Children, Tag("p")), Children), &doc));
     println!("direct <p> text:  {direct:?}");
-    assert_eq!(direct, ["a", "b"]); // the nested <p> is not a direct child
+    // The nested <p> is not a direct child.
+    assert_eq!(direct.as_slice(), ["a", "b"]);
 
-    // 2. deep: every <p> anywhere, then its children.
-    let all = texts(&select_all(Then(Deep(Tag("p")), Children), &doc));
+    // 2. deep: every <p> at any depth, then its children.
+    let all = texts(select_all(Then(Deep(Tag("p")), Children), &doc));
     println!("deep <p> text:    {all:?}");
-    assert_eq!(all, ["a", "nested", "b"]);
+    assert_eq!(all.as_slice(), ["a", "nested", "b"]);
 
-    // 3. short-circuit: the first match only. `TakeFirst` stops at its first item, and every
-    //    faucet above it stops with it.
+    // 3. Stop early: the first match only. `TakeFirst` stops at its first
+    //    item, and every filter that gives to it stops with it.
     let first_node =
         ended(On(Then(Deep(Tag("p")), Children), &doc).pump_into(take_first().unstarted()));
-    let first_text = first_node.and_then(|n| texts(&[n]).pop());
+    let first_text = first_node.map(|n: &Node| texts(vec![n]));
     println!("first (stops):    {first_text:?}");
-    assert_eq!(first_text.as_deref(), Some("a"));
+    assert_eq!(first_text, Some(vec!["a".to_string()]));
 
-    // 4. [last()]: the whole list is needed, so it is buffered; the buffer holds borrows.
+    // 4. [last()]: this needs the whole list, so the list is kept. It keeps
+    //    borrows, and no node is copied.
     let ps = select_all(Then(Children, Tag("p")), &doc);
-    let last = ps.last().map(|p| texts(&select_all(Children, p)));
-    println!("last <p> text:    {last:?}  (buffered, borrowed)");
+    let last = ps.last().map(|p: &&Node| texts(select_all(Children, p)));
+    println!("last <p> text:    {last:?}  (kept, borrowed)");
     assert_eq!(last, Some(vec!["b".to_string()]));
 
-    println!("\nHXT's list arrows as faucets: borrowed, single-pass, stopped by the sink.");
+    println!("\nThe list arrows of HXT as `Faucet`s: borrowed, one pass, stopped by the `Sink`.");
 }

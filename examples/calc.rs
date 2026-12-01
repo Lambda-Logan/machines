@@ -6,11 +6,14 @@
 //! chosen at run time, behind `Box<dyn FoldAlg>`.
 //!
 //! One fold over a whole tree is a catamorphism: each node's value comes
-//! from its children's values and from nothing else (`Hylo.banana`).
+//! from its children's values and from nothing else. `Hylo.foldT` defines
+//! this fold on a model tree. That it is the only such fold, that is
+//! initiality, is argued, not proved.
 //!
 // ste-exception(10): "banana-split" is the law's name in the literature and in `agda/`; a paraphrase loses the citation.
-//! Two algebras in one traversal is the banana-split law, and it holds for
-//! every pair of algebras that read `&Env` (`Hylo.banana`).
+//! Two algebras in one traversal is the banana-split law (`Hylo.banana`).
+//! The law also holds for every pair of algebras that read `&Env`
+//! (`FoldEnv.bananaV`, `FoldEnv.bananaR`).
 //!
 // ste-exception(15): `BOILERPLATE` names a marker written in this file, so the prose must match it.
 //! This file writes by hand what `#[derive(Recursive)]` generates. The
@@ -18,9 +21,18 @@
 //! Read `calc2.rs` for the same tree with the derive. Read this file only
 //! if you need a tree type the derive cannot handle.
 //!
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them.
+//!
+//! Run it with `cargo run --example calc`.
+//!
 //! Prerequisites: none.
 
-use machines::cata::{at_any, pair, FoldAlg, Recursive};
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::cata::{at_any, pair, FoldAlg, Recursive};
 
 // ---- the consumer's IR ----
 enum Expr {
@@ -120,6 +132,7 @@ fn main() {
     // one pass:
     assert_eq!(fold(&Eval, &(), &e), 63);
 
+    // ste-exception(10): "banana-split" is the law's name in the literature and in `agda/`; a paraphrase loses the citation.
     // Two passes in one traversal, by the banana-split law (`Hylo.banana`):
     let (v, s) = fold(&Eval.pair(Show), &(), &e);
     println!("{s} = {v}");

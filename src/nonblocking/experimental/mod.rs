@@ -7,19 +7,31 @@
 //!
 //! The module does three things.
 //!
-//! * It runs an app's effects side by side in the world, and gives each answer to the fold
-//!   that asked for it in the order that fold needs.
+//! * It runs an app's effects side by side in the world. It gives each answer to the fold
+//!   that asked for it, in the order that the fold requires.
 //! * It states every effect of an app in one line, so the compiler ties each request to the
 //!   type of its answer.
 //! * It compiles straight-line code with waits into a state machine whose state is plain
 //!   data, which a reader can print, keep and resume.
 //!
-//! `docs/DESIGN.md` in this module's directory holds the design, and names the witness of
-//! each law. The Agda is `agda/` there, and `agda/check.sh` checks it. Three more documents
-//! sit beside the design. `docs/AGDA.md` reports on the proofs. `docs/PRIOR-WORK.md` covers
-//! the prior work. `docs/MVC.md` records what Gabriella Gonzalez's `mvc` library taught this
-//! module. The tests are `tests/experimental_*.rs`, and the examples are
-//! `examples/experimental_*.rs`.
+//! [The design][design] names the witness of each law. [The Agda][agda] holds the proofs,
+//! and [`check.sh`][check] checks them. Three more documents sit beside the design.
+//! [AGDA.md][agda-md] reports on the proofs. [PRIOR-WORK.md][prior] covers the prior work.
+//! [MVC.md][mvc] records what Gabriella Gonzalez's `mvc` library taught this module. The
+//! tests are [`tests/experimental_*.rs`][tests], and the examples are
+//! [`examples/experimental_*.rs`][examples].
+//!
+//! [design]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/docs/DESIGN.md
+//! [agda]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda
+//! [check]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda/check.sh
+//! [agda-md]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/docs/AGDA.md
+//! [prior]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/docs/PRIOR-WORK.md
+//! [mvc]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/docs/MVC.md
+//! [tests]: https://github.com/Lambda-Logan/machines/blob/main/tests
+//! [examples]: https://github.com/Lambda-Logan/machines/blob/main/examples
+//! [spine]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda/Spine.agda
+//! [plans-agda]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda/Plans.agda
+//! [tuners-agda]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda/Tuners.agda
 //!
 //! Five small pieces. Each is one idea.
 //!
@@ -38,12 +50,16 @@
 //!    adapter gives each to the logic once, in the order the logic asked. Plainly, logic
 //!    that needs order becomes a machine that needs nothing of arrival order. Algebraically,
 //!    the adapter is the adjoint that turns the one need into the other
-//!    (`agda/Ordered.agda`, `ordered-adjoint`). Its window bounds what is asked and not yet
-//!    given back. [`Raced`] is its counterpart for logic that needs no order, with no buffer
-//!    and no waiting behind a slow answer.
+//!    ([`Spine.agda`][spine], `Spine.ordered-adjoint`). Its window bounds what is asked and not
+//!    yet given back. [`Raced`] is its counterpart for logic that needs no order, with no
+//!    buffer and no waiting behind a slow answer.
 //! 4. **Tuners**, at the runner: [`Capped`] and [`Cached`]. A tuner changes how many
-//!    requests run at once, or how many reach the world. It changes nothing the logic's laws
-//!    say (`agda/Tuners.agda`).
+//!    requests run at once, or how many reach the world. It changes no result only under
+//!    conditions. A cap changes no result if the queries commute ([`Plans.agda`][plans-agda]:
+//!    `Plans.Core.Sound.capped-is-seq`, under `QueriesCommute`). A cache changes no result
+//!    if the world is pure and fixed, and the cache holds only answers that the world gave
+//!    ([`Tuners.agda`][tuners-agda]: `Tuners.Cached.cached-invisible`). Against a world with
+//!    state, a cache can change the result (`Tuners.Stateful`).
 //! 5. **A wiring** ([`Wiring`], [`Port`]): several machines as one app. The router is one
 //!    total `match` on the answer enum, and each arm unwraps an answer and gives it to a
 //!    port.
@@ -72,19 +88,21 @@
 //! The compiler rejects logic that needs order, unless an adapter puts its answers in order:
 //!
 //! ```compile_fail,E0277
-//! use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
-//! use core::ops::ControlFlow::{self, Continue};
-//! use machines::nonblocking::experimental::*;
-//! struct Journal(Vec<u32>);
+//! #![no_implicit_prelude]
+//! use ::machines::mtd::prelude::*;
+//! use ::machines::mtd::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+//! use ::machines::mtd::ops::ControlFlow::{self, Continue};
+//! use ::machines::mtd::nonblocking::experimental::*;
+//! struct Journal(Vec<u32, ByHand>);
 //! impl BlackboxMachine<u32> for Journal {
 //!     type Yields = Option<u32>;
-//!     type Footnote = Vec<u32>;
+//!     type Footnote = Vec<u32, ByHand>;
 //!     type Contract = Strict;
 //!     fn step(&mut self, t: u32) -> ControlFlow<(), Option<u32>> { self.0.push(t); Continue(None) }
-//!     fn end(self) -> Vec<u32> { self.0 }
-//!     fn end_boxed(self: Box<Self>) -> Vec<u32> { self.0 }
+//!     fn end(self) -> Vec<u32, ByHand> { self.0 }
+//!     fn end_boxed(self: Box<Self>) -> Vec<u32, ByHand> { self.0 }
 //! }
-//! let (logic, asks) = Raced::start(Journal(vec![]), [1u32]); // Ordered::start(.., 8, ..) compiles
+//! let (logic, asks) = Raced::start(Journal(Vec::new()), [1u32]); // Ordered::start(.., 8, ..) compiles
 //! let bin = sin_bin::Inline::new(|(s, r): (Seq, u32)| (s, r), sin_bin::Pick::Fifo);
 //! let _ = Effects::new(bin, asks).pump_into(logic);
 //! ```
@@ -99,7 +117,9 @@ use std::vec::Vec;
 pub mod sin_bin;
 
 pub use self::sin_bin::{Inline, Pick, SinBin, Threads};
+use crate::collections::{BTreeMap as Map, Vec as List};
 use crate::execution::*;
+use crate::iter::drain;
 use crate::machines::BlackboxMachine;
 use crate::push_based::{Faucet, Sink, SinkEnds};
 use core::marker::PhantomData;
@@ -110,6 +130,46 @@ use std::rc::Rc;
 
 /// A request's number: its place in the order its machine asked.
 pub type Seq = u64;
+
+// ------------------------------------------------------------------ what the loop reads whole
+
+/// What a list of requests or first inputs must give, where this module reads it whole. It
+/// gives each item once, in order `C`, and it ends. A request given twice runs twice, so a
+/// repeat is never noise here.
+///
+/// Plainly, the list must be what the logic asked, read whole, in the order the logic
+/// requires. Algebraically, it is `Needs<RepeatsMatter, C, EndsOrStalls, MustFinish>`, the
+/// meet of [`Counted`], the order `C` and [`Ends`] (argued).
+pub type Batch<C> = Needs<RepeatsMatter, C, EndsOrStalls, MustFinish>;
+
+/// The order that machine `M` requires of its input `T`.
+pub type OrderOf<M, T> = <<M as BlackboxMachine<T>>::Contract as Clauses>::Consistency;
+
+/// What a machine yields in one step, as this module reads it: a list of requests that meets
+/// [`Batch`]`<C>`. A crate `Vec`, an array and an `Option` are such lists. A std `Vec`
+/// claims nothing, so it is not one.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of requests that this module can read whole",
+    label = "each request must come once, in the order the logic requires, to an end",
+    note = "yield a `machines::collections::Vec` (`machines::vec![..]`), an array or an `Option`"
+)]
+pub trait Yielded<C>: crate::iter::IntoIterator {}
+impl<C, Y: crate::iter::IntoIterator> Yielded<C> for Y where Y::Contract: Satisfies<Batch<C>> {}
+
+/// Gives each item of `xs` to `f`, in the order `xs` gives them. This is the module's one
+/// read of a crate list.
+fn read_all<I: crate::iter::IntoIterator>(xs: I, mut f: impl FnMut(I::Item)) {
+    let _ = drain(&mut crate::iter::IntoIterator::into_iter(xs), |x| {
+        f(x);
+        Continue(())
+    });
+}
+
+/// The asks of one step, as a list. Each number comes once, and the list ends. The order
+/// can come from an answer's arrival, so the list claims no order: [`OnceEach`] (argued).
+fn numbered<R>(asks: Vec<(Seq, R)>) -> List<(Seq, R), OnceEach> {
+    List::filled_by(asks)
+}
 
 // ------------------------------------------------------------------ the reorder buffer
 
@@ -148,8 +208,8 @@ impl<T> Reorder<T> {
 
 /// A machine that asks for effects, as the loop sees it: answers come numbered, requests go
 /// out numbered. [`Ordered`] and [`Raced`] are the two.
-pub trait Asker<T, R>: BlackboxMachine<(Seq, T), Yields = Vec<(Seq, R)>> {}
-impl<T, R, M: BlackboxMachine<(Seq, T), Yields = Vec<(Seq, R)>>> Asker<T, R> for M {}
+pub trait Asker<T, R>: BlackboxMachine<(Seq, T), Yields = List<(Seq, R), OnceEach>> {}
+impl<T, R, M: BlackboxMachine<(Seq, T), Yields = List<(Seq, R), OnceEach>>> Asker<T, R> for M {}
 
 /// Logic that needs order, made into a machine that needs none. Answers are given to `M` once
 /// each, in the order `M` asked, whatever order and however often they arrive. At most
@@ -165,14 +225,18 @@ pub struct Ordered<M, T, R> {
 }
 impl<M: BlackboxMachine<T>, T, R> Ordered<M, T, R>
 where
-    M::Yields: core::iter::IntoIterator<Item = R>,
+    M::Yields: Yielded<OrderOf<M, T>, Item = R>,
 {
     /// The machine, given `first` (its inputs that answer nothing), and what it asks first.
-    pub fn start(
-        logic: M,
-        window: usize,
-        first: impl core::iter::IntoIterator<Item = T>,
-    ) -> (Self, Vec<(Seq, R)>) {
+    ///
+    /// The logic reads `first` before any answer, so `first` must meet what the logic
+    /// requires, and end ([`AndEnds`]). The answers reach the logic in the order it asked. So
+    /// what it yields must keep the order that the logic requires ([`Yielded`]).
+    pub fn start<I>(logic: M, window: usize, first: I) -> (Self, List<(Seq, R), OnceEach>)
+    where
+        I: crate::iter::IntoIterator<Item = T>,
+        I::Contract: Satisfies<AndEnds<M::Contract>>,
+    {
         assert!(window > 0, "a window of 0 asks nothing");
         let mut it = Ordered {
             logic,
@@ -182,19 +246,19 @@ where
             waiting: VecDeque::new(),
             stopped: false,
         };
-        first.into_iter().for_each(|t| it.give(t));
+        read_all(first, |t| it.give(t));
         let asks = it.ask();
         (it, asks)
     }
     fn give(&mut self, t: T) {
         if !self.stopped {
             match self.logic.step(t) {
-                Continue(more) => self.waiting.extend(more),
+                Continue(more) => read_all(more, |r| self.waiting.push_back(r)),
                 Break(()) => self.stopped = true,
             }
         }
     }
-    fn ask(&mut self) -> Vec<(Seq, R)> {
+    fn ask(&mut self) -> List<(Seq, R), OnceEach> {
         let room = self
             .window
             .saturating_sub(self.answers.slots.len())
@@ -207,14 +271,14 @@ where
             .collect();
         asks.iter().for_each(|_| self.answers.expect());
         self.asked += asks.len() as Seq;
-        asks
+        numbered(asks)
     }
 }
 impl<M: BlackboxMachine<T>, T, R> BlackboxMachine<(Seq, T)> for Ordered<M, T, R>
 where
-    M::Yields: core::iter::IntoIterator<Item = R>,
+    M::Yields: Yielded<OrderOf<M, T>, Item = R>,
 {
-    type Yields = Vec<(Seq, R)>;
+    type Yields = List<(Seq, R), OnceEach>;
     type Footnote = M::Footnote;
     /// Nothing of order or repeats; of ending and exit, what the logic needs.
     type Contract = Needs<
@@ -223,7 +287,7 @@ where
         <M::Contract as Clauses>::Finiteness,
         <M::Contract as Clauses>::ExitPolicy,
     >;
-    fn step(&mut self, (seq, t): (Seq, T)) -> ControlFlow<(), Vec<(Seq, R)>> {
+    fn step(&mut self, (seq, t): (Seq, T)) -> ControlFlow<(), List<(Seq, R), OnceEach>> {
         self.answers.put(seq, t);
         // allow(loop): drain what is now in order.
         while let Some(t) = self.answers.take() {
@@ -247,54 +311,53 @@ where
 pub struct Raced<M>(M, bool, Seq);
 impl<M> Raced<M> {
     /// The machine, given `first` (its inputs that answer nothing), and what it asks first.
-    pub fn start<T, R>(
-        logic: M,
-        first: impl core::iter::IntoIterator<Item = T>,
-    ) -> (Self, Vec<(Seq, R)>)
+    ///
+    /// The logic reads `first` before any answer, so `first` must meet what the logic
+    /// requires, and end ([`AndEnds`]). The answers reach the logic as they arrive. So what
+    /// it yields may come in any order, each request once ([`Yielded`]).
+    pub fn start<T, R, I>(logic: M, first: I) -> (Self, List<(Seq, R), OnceEach>)
     where
         M: BlackboxMachine<T>,
-        M::Yields: core::iter::IntoIterator<Item = R>,
+        M::Yields: Yielded<AnyOrder, Item = R>,
+        I: crate::iter::IntoIterator<Item = T>,
+        I::Contract: Satisfies<AndEnds<M::Contract>>,
     {
         let mut it = Raced(logic, false, 0);
-        let asks = first.into_iter().flat_map(|t| it.give(t)).collect();
-        (it, asks)
+        let mut asks = Vec::new();
+        read_all(first, |t| it.give(t, &mut asks));
+        (it, numbered(asks))
     }
-    fn give<T, R>(&mut self, t: T) -> Vec<(Seq, R)>
+    fn give<T, R>(&mut self, t: T, asks: &mut Vec<(Seq, R)>)
     where
         M: BlackboxMachine<T>,
-        M::Yields: core::iter::IntoIterator<Item = R>,
+        M::Yields: crate::iter::IntoIterator<Item = R>,
     {
         if self.1 {
-            return Vec::new();
+            return;
         }
         match self.0.step(t) {
-            Continue(more) => more
-                .into_iter()
-                .map(|r| {
-                    self.2 += 1;
-                    (self.2 - 1, r)
-                })
-                .collect(),
-            Break(()) => {
-                self.1 = true;
-                Vec::new()
-            }
+            Continue(more) => read_all(more, |r| {
+                asks.push((self.2, r));
+                self.2 += 1;
+            }),
+            Break(()) => self.1 = true,
         }
     }
 }
 impl<M: BlackboxMachine<T>, T, R> BlackboxMachine<(Seq, T)> for Raced<M>
 where
-    M::Yields: core::iter::IntoIterator<Item = R>,
+    M::Yields: Yielded<AnyOrder, Item = R>,
 {
-    type Yields = Vec<(Seq, R)>;
+    type Yields = List<(Seq, R), OnceEach>;
     type Footnote = M::Footnote;
     type Contract = M::Contract;
-    fn step(&mut self, (_, t): (Seq, T)) -> ControlFlow<(), Vec<(Seq, R)>> {
-        let asks = self.give(t);
+    fn step(&mut self, (_, t): (Seq, T)) -> ControlFlow<(), List<(Seq, R), OnceEach>> {
+        let mut asks = Vec::new();
+        self.give(t, &mut asks);
         if self.1 {
             return Break(());
         }
-        Continue(asks)
+        Continue(numbered(asks))
     }
     fn end(self) -> M::Footnote {
         self.0.end()
@@ -401,6 +464,27 @@ impl<Req: Kinded> Beat<Req> for Vec<(Seq, Req)> {
         )
     }
 }
+/// The same requests, in a crate list: each has the kind its protocol line gives it, and
+/// none is an orphan.
+///
+/// The list must give each request once (`G` meets [`Batch`]`<AnyOrder>`), because a
+/// request given twice runs twice. A list filled by hand may repeat, so it is not one:
+///
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::vec::Vec as List;
+/// use ::machines::mtd::execution::ByHand;
+/// use ::machines::mtd::nonblocking::experimental::*;
+/// let asks: List<(Seq, u32), ByHand> = List::new();
+/// let bin = Inline::new(|(s, r): (Seq, u32)| (s, r), Pick::Fifo);
+/// let _ = Effects::new(bin, asks);
+/// ```
+impl<Req: Kinded, G: Satisfies<Batch<AnyOrder>>> Beat<Req> for List<(Seq, Req), G> {
+    fn split(self) -> (Vec<(Seq, Req, Kind)>, Vec<Seq>) {
+        self.into_items().split()
+    }
+}
 /// Logic whose answer cannot depend on which answer came first.
 #[derive(Clone, Copy, Debug)]
 pub struct Blind;
@@ -444,6 +528,7 @@ impl<Req, R> Beat<Req> for Asks<Req, R> {
 )]
 pub trait OrderBlind<Req>: Beat<Req> {}
 impl<Req: Kinded> OrderBlind<Req> for Vec<(Seq, Req)> {}
+impl<Req: Kinded, G: Satisfies<Batch<AnyOrder>>> OrderBlind<Req> for List<(Seq, Req), G> {}
 impl<Req> OrderBlind<Req> for Asks<Req, Blind> {}
 
 /// One event of a recorded run, in the logic's numbers.
@@ -454,8 +539,44 @@ pub enum Event<Req, Got> {
     /// This answer arrived for the request of this number.
     Arrived(Seq, Got),
 }
-/// A recorded run: what the logic asked and what it was given, in order.
-pub type Log<Req, Got> = Vec<Event<Req, Got>>;
+/// A recorded run: what the logic asked and what it was given, in the order of this run.
+/// Each event comes once. Another run may give another order, as [`Arrivals`] says, so the
+/// log claims no order across runs. [`replay`] reads it whole, in the order it was written.
+pub type Log<Req, Got> = List<Event<Req, Got>, LogOrder>;
+/// What a [`Log`] provides: each event once, in an order that may change between runs, to
+/// an end. Plainly, it is [`Arrivals`] that ends. Algebraically, it is
+/// `WithEnd<Arrivals, AlwaysEnds>` (argued).
+pub type LogOrder = WithEnd<Arrivals, AlwaysEnds>;
+/// What a list of requests that this module gives provides: each request once, to an end.
+/// The order can change between runs, because an answer's arrival can decide it. So read
+/// the list as a bag: count it, or fold it with a fold that needs no order. A fold that
+/// needs order, and `first`, `last` and `get`, do not compile on it. Sort it into a set
+/// for a test that compares two runs. Algebraically, it is `WithEnd<Arrivals, AlwaysEnds>`,
+/// as [`LogOrder`] is (argued).
+///
+/// So a fold that needs order does not compile on what [`Raced`] asks first. Here the asks
+/// come from a set, in the set's order:
+///
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{collections::HashSet, fold::Last};
+/// use ::machines::mtd::machines::Echo;
+/// use ::machines::mtd::nonblocking::experimental::Raced;
+/// let (_logic, asks) = Raced::start(Echo.start_at(()), [HashSet::from([1u32, 2])]);
+/// let _ = asks.into_iter().map(|(_, r)| r).fold(Last(0u32));
+/// ```
+///
+/// Nor does `first` on what a plan's ledger started:
+///
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::nonblocking::experimental::*;
+/// let mut cx = Cx::<u32, u32>::default();
+/// let _ = cx.requests().first();
+/// ```
+pub type OnceEach = WithEnd<Arrivals, AlwaysEnds>;
 
 #[doc(hidden)]
 pub trait Tape<Req, Got> {
@@ -466,12 +587,13 @@ impl<Req, Got> Tape<Req, Got> for () {
     fn asked(&mut self, _: Seq, _: &Req) {}
     fn arrived(&mut self, _: Seq, _: &Got) {}
 }
+// The loop writes each event once, as it happens: what `LogOrder` claims (argued).
 impl<Req: Clone, Got: Clone> Tape<Req, Got> for &mut Log<Req, Got> {
     fn asked(&mut self, seq: Seq, req: &Req) {
-        self.push(Event::Asked(seq, req.clone()))
+        self.appended(Event::Asked(seq, req.clone()))
     }
     fn arrived(&mut self, seq: Seq, got: &Got) {
-        self.push(Event::Arrived(seq, got.clone()))
+        self.appended(Event::Arrived(seq, got.clone()))
     }
 }
 
@@ -617,19 +739,34 @@ impl<B: SinBin<(Seq, Req), (Seq, Got)>, Req, Got> Effects<B, Req, Got> {
         let (start, orphans) = asks.split();
         Effects(bin, start, orphans, (), PhantomData)
     }
-    /// The same loop, writing every request and every arrival to `log`, in the logic's
-    /// numbers. This is the loop for logic whose answer depends on which answer came first.
-    /// What it gives is no more ordered than what `new` gives ([`Arrivals`]). What it adds
-    /// is the log. Plainly, the log is enough to run the logic again. Algebraically, the
-    /// result is a function of the log (`agda-effects`, `Race.live-is-replay`). [`replay`]
-    /// runs the same logic from it.
+    /// Returns the same loop, which writes every request and every arrival to `log`, in the
+    /// logic's numbers. This is the loop for logic whose answer depends on which answer came
+    /// first. What it gives is no more ordered than what `new` gives ([`Arrivals`]). What it
+    /// adds is the log.
+    ///
+    /// The call is a claim: `log` is a full record of this run. The caller declares three
+    /// facts, and nothing checks them:
+    ///
+    /// - `log` is empty when the loop starts.
+    /// - Only this loop writes to `log` while the loop runs.
+    /// - The logic reads the world and the schedule only through the answers that it takes.
+    ///   It reads no clock, no random source and no shared state.
+    ///
+    /// `lawful_reasoning` states why each fact holds for this call, or why the call does not
+    /// use the log for a replay. If the claim is false, [`replay`] of this log may return
+    /// `Err(i)` or a different answer.
+    ///
+    /// Plainly, with the claim true, the log is enough to run the logic again. Algebraically,
+    /// the logic's state after a live run is a fold of its step over the log (`agda-effects`,
+    /// `Race.Loop.live-is-replay`). Two live runs with one log end in one state
+    /// (`Race.replay-determined`). [`replay`] runs the same logic from the log.
     pub fn recorded<'l>(
         bin: B,
         asks: impl Beat<Req>,
         log: &'l mut Log<Req, Got>,
         lawful_reasoning: &'static str,
     ) -> Recorded<'l, B, Req, Got> {
-        debug_assert!(!lawful_reasoning.is_empty(), "a claim states its reasoning");
+        crate::iter::claimed(lawful_reasoning);
         let (start, orphans) = asks.split();
         Effects(bin, start, orphans, log, PhantomData)
     }
@@ -723,17 +860,17 @@ macro_rules! protocol {
     ) => {
         $(#[$rm])* $rv enum $Req { $($Var($R)),+ }
         $(#[$gm])* $gv enum $Got { $($Var($A)),+ }
-        $(impl From<$R> for $Req { fn from(r: $R) -> Self { $Req::$Var(r) } })+
+        $(impl ::core::convert::From<$R> for $Req { fn from(r: $R) -> Self { $Req::$Var(r) } })+
         $wv trait $World { $(fn $method(&self, req: $R) -> $A;)+ }
         /// A borrowed world is a world: a test keeps the mock to read its ledger after.
-        impl<W: $World + ?Sized> $World for &W { $(fn $method(&self, req: $R) -> $A { (**self).$method(req) })+ }
+        impl<__MachinesW: $World + ?::core::marker::Sized> $World for &__MachinesW { $(fn $method(&self, req: $R) -> $A { (**self).$method(req) })+ }
         $(impl $crate::nonblocking::experimental::Asked<$Got> for $R {
             type Answer = $A;
             const KIND: $crate::nonblocking::experimental::Kind = $crate::__kind!($kind);
             const RES: $crate::nonblocking::experimental::Res = $crate::__res!($($res)?);
             fn from_got(got: $Got) -> $A {
                 #[allow(unreachable_patterns)]
-                match got { $Got::$Var(a) => a, _ => unreachable!("an answer filed under another request's slot") }
+                match got { $Got::$Var(a) => a, _ => ::core::unreachable!("an answer filed under another request's slot") }
             }
         })+
         impl $crate::nonblocking::experimental::Kinded for $Req {
@@ -744,9 +881,9 @@ macro_rules! protocol {
                 match self { $($Req::$Var(_) => $crate::__res!($($res)?)),+ }
             }
         }
-        impl<W: $World> $crate::nonblocking::experimental::Request<W> for $Req {
+        impl<__MachinesW: $World> $crate::nonblocking::experimental::Request<__MachinesW> for $Req {
             type Got = $Got;
-            fn answered_by(self, world: &W) -> $Got {
+            fn answered_by(self, world: &__MachinesW) -> $Got {
                 match self { $($Req::$Var(r) => $Got::$Var(world.$method(r))),+ }
             }
         }
@@ -771,7 +908,7 @@ macro_rules! __kind {
         $crate::nonblocking::experimental::Kind::Command
     };
     ($other:tt) => {
-        compile_error!("a protocol line starts with `query`, `commute` or `command`")
+        ::core::compile_error!("a protocol line starts with `query`, `commute` or `command`")
     };
 }
 /// After the kind, a resource may be named: `command(stdin)`.
@@ -782,7 +919,7 @@ macro_rules! __res {
         $crate::nonblocking::experimental::Res::WORLD
     };
     ($r:ident) => {
-        $crate::nonblocking::experimental::Res(stringify!($r))
+        $crate::nonblocking::experimental::Res(::core::stringify!($r))
     };
 }
 
@@ -896,7 +1033,7 @@ impl<B, Req: Ord, Got> Cached<B, Req, Got> {
     /// A cache in front of `bin`. `lawful_reasoning` says why the world's queries may be
     /// shared, as [`Cached`] sets out.
     pub fn new(bin: B, lawful_reasoning: &'static str) -> Self {
-        debug_assert!(!lawful_reasoning.is_empty(), "a claim states its reasoning");
+        crate::iter::claimed(lawful_reasoning);
         Cached {
             bin,
             cache: BTreeMap::new(),
@@ -1033,14 +1170,15 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
     /// Put a started machine ([`Ordered::start`], [`Raced::start`]) in place; `out` takes
     /// what it asked first.
     pub fn new<R, Req: From<R>, N>(
-        (machine, asks): (M, Vec<(Seq, R)>),
+        (machine, asks): (M, List<(Seq, R), OnceEach>),
         out: &mut Outbox<Req, N>,
     ) -> Self
     where
         M: Asker<T, R>,
         N: Stricter<M::Contract, Out = N>,
     {
-        out.0.extend(asks.into_iter().map(|(s, r)| (s, r.into())));
+        out.0
+            .extend(asks.into_items().into_iter().map(|(s, r)| (s, r.into())));
         Port(Some(machine), None)
     }
     /// Give the machine an answer; `out` takes what it asks next. `N: Stricter<its need,
@@ -1055,7 +1193,8 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
         };
         match machine.step((seq, t.into())) {
             Continue(asks) => {
-                out.0.extend(asks.into_iter().map(|(s, r)| (s, r.into())));
+                out.0
+                    .extend(asks.into_items().into_iter().map(|(s, r)| (s, r.into())));
                 self.0 = Some(machine);
             }
             Break(()) => self.1 = Some(machine.end()),
@@ -1076,9 +1215,11 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
 /// The app's need is at least each port's. With a sum for a port, `Counted` is accepted:
 ///
 /// ```
-/// use machines::{execution::*, machines::BlackboxMachine};
-/// use core::ops::ControlFlow::{self, Continue};
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, machines::BlackboxMachine};
+/// use ::machines::mtd::ops::ControlFlow::{self, Continue};
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// struct Sum(u32);
 /// impl BlackboxMachine<u32> for Sum {
 ///     type Yields = Option<u32>;
@@ -1102,9 +1243,11 @@ impl<M: BlackboxMachine<(Seq, T)>, T> Port<M, T> {
 /// `Any` admits repeats, and a sum counts them, so the compiler rejects `Any`:
 ///
 /// ```compile_fail,E0271
-/// use machines::{execution::*, machines::BlackboxMachine};
-/// use core::ops::ControlFlow::{self, Continue};
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, machines::BlackboxMachine};
+/// use ::machines::mtd::ops::ControlFlow::{self, Continue};
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// struct Sum(u32);
 /// impl BlackboxMachine<u32> for Sum {
 ///     type Yields = Option<u32>;
@@ -1141,23 +1284,30 @@ pub trait Wiring: Sized {
 }
 /// A wiring as one machine, and what its ports asked first.
 pub struct Wired<W>(W);
+/// What an outbox collected, as a list. Each port puts each of its asks in once, and the
+/// list ends. A port can ask in an order that arrivals choose, so the list claims no order:
+/// [`OnceEach`] (argued).
+pub type Sent<Req> = List<(Seq, Req), OnceEach>;
+fn sent<Req, N>(out: Outbox<Req, N>) -> Sent<Req> {
+    List::filled_by(out.0)
+}
 /// Build an app. `build` puts each started machine in its port, and the outbox collects
 /// what the machines ask first.
 pub fn wire<W: Wiring>(
     build: impl FnOnce(&mut Outbox<W::Req, W::Contract>) -> W,
-) -> (Wired<W>, Vec<(Seq, W::Req)>) {
+) -> (Wired<W>, Sent<W::Req>) {
     let mut out = Outbox(Vec::new(), PhantomData);
     let app = build(&mut out);
-    (Wired(app), out.0)
+    (Wired(app), sent(out))
 }
 impl<W: Wiring> BlackboxMachine<(Seq, W::Got)> for Wired<W> {
-    type Yields = Vec<(Seq, W::Req)>;
+    type Yields = Sent<W::Req>;
     type Footnote = W::Footnote;
     type Contract = W::Contract;
-    fn step(&mut self, (seq, got): (Seq, W::Got)) -> ControlFlow<(), Vec<(Seq, W::Req)>> {
+    fn step(&mut self, (seq, got): (Seq, W::Got)) -> ControlFlow<(), Sent<W::Req>> {
         let mut out = Outbox(Vec::new(), PhantomData);
         self.0.route(seq, got, &mut out);
-        Continue(out.0)
+        Continue(sent(out))
     }
     fn end(self) -> W::Footnote {
         self.0.finish()
@@ -1170,15 +1320,16 @@ impl<W: Wiring> BlackboxMachine<(Seq, W::Got)> for Wired<W> {
 // ------------------------------------------------------------------ a pipeline, no feedback
 
 /// `xs.map(f)`, where the world computes `f`: up to `window` items in flight at once, answers
-/// in the order of `xs`. It reads `xs` no further ahead than the window.
+/// in the order of `xs`. It reads `xs` no further ahead than the window. `xs` is a crate
+/// source: a range, an array or a crate collection, for example.
 pub fn map_async<I, B, Got>(xs: I, bin: B, window: usize) -> MapAsync<I::IntoIter, B, Got>
 where
-    I: core::iter::IntoIterator,
+    I: crate::iter::IntoIterator,
     B: SinBin<(Seq, I::Item), (Seq, Got)>,
 {
     assert!(window > 0, "a window of 0 asks nothing");
     MapAsync {
-        xs: xs.into_iter(),
+        xs: crate::iter::IntoIterator::into_iter(xs),
         bin,
         window,
         asked: 0,
@@ -1193,7 +1344,7 @@ pub struct MapAsync<I, B, Got> {
     asked: Seq,
     answers: Reorder<Got>,
 }
-impl<I: core::iter::Iterator, B: SinBin<(Seq, I::Item), (Seq, Got)>, Got> core::iter::Iterator
+impl<I: crate::iter::Iterator, B: SinBin<(Seq, I::Item), (Seq, Got)>, Got> core::iter::Iterator
     for MapAsync<I, B, Got>
 {
     type Item = Got;
@@ -1202,7 +1353,11 @@ impl<I: core::iter::Iterator, B: SinBin<(Seq, I::Item), (Seq, Got)>, Got> core::
         loop {
             // allow(loop): fill the window from the input, as far as it goes.
             while self.answers.slots.len() < self.window {
-                let Some(x) = self.xs.next() else { break };
+                let Some(x) =
+                    crate::iter::Iterator::next(&mut self.xs, crate::sealing::Sealed::new())
+                else {
+                    break;
+                };
                 self.bin.start((self.asked, x));
                 self.asked += 1;
                 self.answers.expect();
@@ -1305,18 +1460,20 @@ impl<W, Req: Request<W>> SinBin<(Seq, Req), (Seq, Req::Got)> for Sim<W, Req> {
 /// [`Ordered`]:
 ///
 /// ```compile_fail,E0277
-/// use machines::{execution::*, machines::BlackboxMachine};
-/// use core::ops::ControlFlow::{self, Continue};
-/// struct Trail(Vec<u32>);
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, machines::BlackboxMachine};
+/// use ::machines::mtd::ops::ControlFlow::{self, Continue};
+/// struct Trail(Vec<u32, ByHand>);
 /// impl BlackboxMachine<(u8, u32)> for Trail {
 ///     type Yields = Option<(u8, u32)>;
-///     type Footnote = Vec<u32>;
+///     type Footnote = Vec<u32, ByHand>;
 ///     type Contract = Strict;
 ///     fn step(&mut self, (_, t): (u8, u32)) -> ControlFlow<(), Self::Yields> { self.0.push(t); Continue(None) }
-///     fn end(self) -> Vec<u32> { self.0 }
-///     fn end_boxed(self: Box<Self>) -> Vec<u32> { self.0 }
+///     fn end(self) -> Vec<u32, ByHand> { self.0 }
+///     fn end_boxed(self: Box<Self>) -> Vec<u32, ByHand> { self.0 }
 /// }
-/// let _ = machines::nonblocking::experimental::Keyed::start(Trail(vec![]), [(1u8, 1u32)]);
+/// let _ = ::machines::mtd::nonblocking::experimental::Keyed::start(Trail(Vec::new()), [(1u8, 1u32)]);
 /// ```
 pub struct Keyed<M, K, T, R> {
     logic: M,
@@ -1331,14 +1488,20 @@ pub type KeyOrder = Per<AnyOrder, ConsistentOrder>;
 impl<M, K: Ord + Clone, T, R> Keyed<M, K, T, R>
 where
     M: BlackboxMachine<(K, T)>,
-    M::Yields: core::iter::IntoIterator<Item = (K, R)>,
+    M::Yields: Yielded<OrderOf<M, (K, T)>, Item = (K, R)>,
     <M::Contract as Clauses>::Consistency: OrderMetBy<KeyOrder>,
 {
     /// The machine, given `first` (its keyed inputs that answer nothing), and what it asks first.
-    pub fn start(
-        logic: M,
-        first: impl core::iter::IntoIterator<Item = (K, T)>,
-    ) -> (Self, Vec<(Seq, R)>) {
+    ///
+    /// The logic reads `first` before any answer, so `first` must meet what the logic
+    /// requires, and end ([`AndEnds`]). Within a key, the answers reach the logic in the
+    /// order it asked. So what it yields must keep the order that the logic requires
+    /// ([`Yielded`]).
+    pub fn start<I>(logic: M, first: I) -> (Self, List<(Seq, R), OnceEach>)
+    where
+        I: crate::iter::IntoIterator<Item = (K, T)>,
+        I::Contract: Satisfies<AndEnds<M::Contract>>,
+    {
         let mut it = Keyed {
             logic,
             asked: 0,
@@ -1347,42 +1510,41 @@ where
             stopped: false,
             _r: PhantomData,
         };
-        let asks = first.into_iter().flat_map(|kt| it.give(kt)).collect();
-        (it, asks)
+        let mut asks = Vec::new();
+        read_all(first, |kt| it.give(kt, &mut asks));
+        (it, numbered(asks))
     }
-    fn give(&mut self, kt: (K, T)) -> Vec<(Seq, R)> {
+    fn give(&mut self, kt: (K, T), asks: &mut Vec<(Seq, R)>) {
         if self.stopped {
-            return Vec::new();
+            return;
         }
         let more = match self.logic.step(kt) {
             Continue(more) => more,
             Break(()) => {
                 self.stopped = true;
-                return Vec::new();
+                return;
             }
         };
-        more.into_iter()
-            .map(|(k, r)| {
-                let (n, buf) = self
-                    .keys
-                    .entry(k.clone())
-                    .or_insert_with(|| (0, Reorder::new()));
-                buf.expect();
-                self.owner.insert(self.asked, (k, *n));
-                *n += 1;
-                self.asked += 1;
-                (self.asked - 1, r)
-            })
-            .collect()
+        read_all(more, |(k, r)| {
+            let (n, buf) = self
+                .keys
+                .entry(k.clone())
+                .or_insert_with(|| (0, Reorder::new()));
+            buf.expect();
+            self.owner.insert(self.asked, (k, *n));
+            *n += 1;
+            asks.push((self.asked, r));
+            self.asked += 1;
+        })
     }
 }
 impl<M, K: Ord + Clone, T, R> BlackboxMachine<(Seq, T)> for Keyed<M, K, T, R>
 where
     M: BlackboxMachine<(K, T)>,
-    M::Yields: core::iter::IntoIterator<Item = (K, R)>,
+    M::Yields: Yielded<OrderOf<M, (K, T)>, Item = (K, R)>,
     <M::Contract as Clauses>::Consistency: OrderMetBy<KeyOrder>,
 {
-    type Yields = Vec<(Seq, R)>;
+    type Yields = List<(Seq, R), OnceEach>;
     type Footnote = M::Footnote;
     type Contract = Needs<
         Idempotent,
@@ -1390,23 +1552,23 @@ where
         <M::Contract as Clauses>::Finiteness,
         <M::Contract as Clauses>::ExitPolicy,
     >;
-    fn step(&mut self, (seq, t): (Seq, T)) -> ControlFlow<(), Vec<(Seq, R)>> {
+    fn step(&mut self, (seq, t): (Seq, T)) -> ControlFlow<(), List<(Seq, R), OnceEach>> {
         let Some((k, n)) = self.owner.remove(&seq) else {
-            return Continue(Vec::new());
+            return Continue(List::new());
         }; // a repeat
         let mut asks = Vec::new();
         let Some((_, buf)) = self.keys.get_mut(&k) else {
-            return Continue(asks);
+            return Continue(List::new());
         };
         buf.put(n, t);
         let ready: Vec<T> = core::iter::from_fn(|| buf.take()).collect();
         ready
             .into_iter()
-            .for_each(|t| asks.extend(self.give((k.clone(), t))));
+            .for_each(|t| self.give((k.clone(), t), &mut asks));
         if self.stopped {
             return Break(());
         }
-        Continue(asks)
+        Continue(numbered(asks))
     }
     fn end(self) -> M::Footnote {
         self.logic.end()
@@ -1424,7 +1586,7 @@ where
 /// `Err(i)` says that event `i` is not what this run did there. The logic asked for another
 /// request, or for another number, or for less, or for more. It changed since the recording.
 pub fn replay<M, Req, Got, A, H>(
-    log: &[Event<Req, Got>],
+    log: &Log<Req, Got>,
     (logic, asks): (M, A),
 ) -> Result<M::Footnote, usize>
 where
@@ -1434,6 +1596,7 @@ where
     Req: PartialEq,
     Got: Clone,
 {
+    let log = log.items();
     let mut at = 0;
     let mut logic = logic;
     let expect = |at: &mut usize, asks: Vec<(Seq, Req, Kind)>| -> Result<(), usize> {
@@ -1472,9 +1635,11 @@ where
 /// Recorded, it runs:
 ///
 /// ```
-/// use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
-/// use core::ops::ControlFlow::{self, Break, Continue};
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+/// use ::machines::mtd::ops::ControlFlow::{self, Break, Continue};
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct Ping(pub u32);
 /// protocol! {
 ///     #[derive(Clone, Debug, PartialEq)] pub enum Req;
@@ -1486,19 +1651,19 @@ where
 /// /// Asks two pings, keeps whichever answers first.
 /// struct FirstOf(Option<u32>);
 /// impl BlackboxMachine<Got> for FirstOf {
-///     type Yields = Vec<Req>;
+///     type Yields = Option<Req>;
 ///     type Footnote = Option<u32>;
 ///     type Contract = Strict;
-///     fn step(&mut self, Got::Ping(n): Got) -> ControlFlow<(), Vec<Req>> { self.0 = Some(n); Break(()) }
+///     fn step(&mut self, Got::Ping(n): Got) -> ControlFlow<(), Option<Req>> { self.0 = Some(n); Break(()) }
 ///     fn end(self) -> Option<u32> { self.0 }
 ///     fn end_boxed(self: Box<Self>) -> Option<u32> { self.0 }
 /// }
 /// fn main() {
 ///     let (logic, _) = Racing::start(FirstOf(None), []);
-///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)], vec![]);
+///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)].into_std(), Vec::<Seq>::new().into_std());
 ///     let bin = inline(Echo, Pick::Lifo);
 ///     let mut log = Log::new();
-///     let first = machines::push_based::ended::<_, (Seq, Got)>(Effects::recorded(bin, asks, &mut log, "the order is the log's").pump_into(logic));
+///     let first = ::machines::mtd::push_based::ended::<_, (Seq, Got)>(Effects::recorded(bin, asks, &mut log, "the log is new, only this loop writes it, and FirstOf reads nothing but the answers it takes").pump_into(logic));
 ///     assert_eq!(first, Some(2));
 /// }
 /// ```
@@ -1506,9 +1671,11 @@ where
 /// Unrecorded, the compiler rejects it:
 ///
 /// ```compile_fail,E0277
-/// use machines::{execution::*, machines::BlackboxMachine, push_based::Faucet};
-/// use core::ops::ControlFlow::{self, Break, Continue};
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::{execution::*, machines::BlackboxMachine, push_based::Faucet};
+/// use ::machines::mtd::ops::ControlFlow::{self, Break, Continue};
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct Ping(pub u32);
 /// protocol! {
 ///     #[derive(Clone, Debug, PartialEq)] pub enum Req;
@@ -1520,24 +1687,25 @@ where
 /// /// Asks two pings, keeps whichever answers first.
 /// struct FirstOf(Option<u32>);
 /// impl BlackboxMachine<Got> for FirstOf {
-///     type Yields = Vec<Req>;
+///     type Yields = Option<Req>;
 ///     type Footnote = Option<u32>;
 ///     type Contract = Strict;
-///     fn step(&mut self, Got::Ping(n): Got) -> ControlFlow<(), Vec<Req>> { self.0 = Some(n); Break(()) }
+///     fn step(&mut self, Got::Ping(n): Got) -> ControlFlow<(), Option<Req>> { self.0 = Some(n); Break(()) }
 ///     fn end(self) -> Option<u32> { self.0 }
 ///     fn end_boxed(self: Box<Self>) -> Option<u32> { self.0 }
 /// }
 /// fn main() {
 ///     let (logic, _) = Racing::start(FirstOf(None), []);
-///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)], vec![]);
+///     let asks = Asks::<Req, Races>::new(vec![(0, Req::Ping(Ping(1)), Kind::Query), (1, Req::Ping(Ping(2)), Kind::Query)].into_std(), Vec::<Seq>::new().into_std());
 ///     let bin = inline(Echo, Pick::Lifo);
 ///     let _ = Effects::new(bin, asks).pump_into(logic);
 /// }
 /// ```
 pub struct Racing<M>(Raced<M>);
-fn kinded<R: Kinded>(asks: Vec<(Seq, R)>) -> Asks<R, Races> {
+fn kinded<R: Kinded>(asks: List<(Seq, R), OnceEach>) -> Asks<R, Races> {
     Asks::new(
-        asks.into_iter()
+        asks.into_items()
+            .into_iter()
             .map(|(s, r)| (s, r.kind(), r))
             .map(|(s, k, r)| (s, r, k))
             .collect(),
@@ -1547,13 +1715,14 @@ fn kinded<R: Kinded>(asks: Vec<(Seq, R)>) -> Asks<R, Races> {
 impl<M> Racing<M> {
     /// Its requests are a protocol's. When it stops, the loop cancels each query still in
     /// flight. The loop waits for each request in flight that changes the world.
-    pub fn start<T, R: Kinded>(
-        logic: M,
-        first: impl core::iter::IntoIterator<Item = T>,
-    ) -> (Self, Asks<R, Races>)
+    ///
+    /// `first` and what the logic yields meet the bounds of [`Raced::start`].
+    pub fn start<T, R: Kinded, I>(logic: M, first: I) -> (Self, Asks<R, Races>)
     where
         M: BlackboxMachine<T>,
-        M::Yields: core::iter::IntoIterator<Item = R>,
+        M::Yields: Yielded<AnyOrder, Item = R>,
+        I: crate::iter::IntoIterator<Item = T>,
+        I::Contract: Satisfies<AndEnds<M::Contract>>,
     {
         let (raced, asks) = Raced::start(logic, first);
         (Racing(raced), kinded(asks))
@@ -1561,7 +1730,7 @@ impl<M> Racing<M> {
 }
 impl<M: BlackboxMachine<T>, T, R: Kinded> BlackboxMachine<(Seq, T)> for Racing<M>
 where
-    M::Yields: core::iter::IntoIterator<Item = R>,
+    M::Yields: Yielded<AnyOrder, Item = R>,
 {
     type Yields = Asks<R, Races>;
     type Footnote = M::Footnote;
@@ -1609,6 +1778,104 @@ impl<G: Into<T>, T, M: BlackboxMachine<(Seq, T)>> BlackboxMachine<(Seq, G)> for 
 
 // ------------------------------------------------------------------ plans: what `plan!` targets
 
+/// The macro rejects code whose meaning it cannot keep in each copy of the body. This plan
+/// compiles, and each change below makes it a compile error.
+///
+/// ```
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::nonblocking::experimental::*;
+/// #[derive(Clone, Debug)]
+/// pub struct Ping;
+/// protocol! {
+///     #[derive(Clone, Debug)] pub enum Req;
+///     #[derive(Clone, Debug)] pub enum Got;
+///     pub trait World { query Ping(Ping) -> () = ping; }
+/// }
+/// plan! {
+///     fn p(name: String) -> usize in Req, Got {
+///         let n: usize = name.len();
+///         let kept: String = name;
+///         ask!(Ping);
+///         assert!(n > 0, "a name");
+///         kept.len()
+///     }
+/// }
+/// # fn main() {}
+/// ```
+///
+/// A `#[cfg]` or a `#[cfg_attr]` in a plan body:
+///
+/// ```compile_fail
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// # use ::machines::mtd::nonblocking::experimental::*;
+/// # #[derive(Clone, Debug)]
+/// # pub struct Ping;
+/// # protocol! {
+/// #     #[derive(Clone, Debug)] pub enum Req;
+/// #     #[derive(Clone, Debug)] pub enum Got;
+/// #     pub trait World { query Ping(Ping) -> () = ping; }
+/// # }
+/// plan! {
+///     fn p() -> u32 in Req, Got {
+///         #[cfg(any())]
+///         ask!(Ping);
+///         7
+///     }
+/// }
+/// # fn main() {}
+/// ```
+///
+/// A macro that is not in the list of the `plan!` docs, outside a closure. The plan cannot
+/// see a `return` inside it:
+///
+/// ```compile_fail
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// # use ::machines::mtd::nonblocking::experimental::*;
+/// # #[derive(Clone, Debug)]
+/// # pub struct Ping;
+/// # protocol! {
+/// #     #[derive(Clone, Debug)] pub enum Req;
+/// #     #[derive(Clone, Debug)] pub enum Got;
+/// #     pub trait World { query Ping(Ping) -> () = ping; }
+/// # }
+/// macro_rules! fail { () => { return None } }
+/// plan! {
+///     fn p() -> Option<u32> in Req, Got {
+///         fail!();
+///         ask!(Ping);
+///         Some(7)
+///     }
+/// }
+/// # fn main() {}
+/// ```
+///
+/// A name with a drop, bound without a written type, with a wait before the end of its
+/// scope. The plan does not keep it, so it drops at the wait:
+///
+/// ```compile_fail,E0277
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// # use ::machines::mtd::nonblocking::experimental::*;
+/// # #[derive(Clone, Debug)]
+/// # pub struct Ping;
+/// # protocol! {
+/// #     #[derive(Clone, Debug)] pub enum Req;
+/// #     #[derive(Clone, Debug)] pub enum Got;
+/// #     pub trait World { query Ping(Ping) -> () = ping; }
+/// # }
+/// plan! {
+///     fn p(name: String) -> usize in Req, Got {
+///         let n: usize = name.len();
+///         let kept = name;
+///         ask!(Ping);
+///         n
+///     }
+/// }
+/// # fn main() {}
+/// ```
 pub use machines_plan::plan;
 
 /// One request's place in a plan instance: where the loop files its answer.
@@ -1689,6 +1956,46 @@ impl<R: Asked<Got>, Req: Clone, Got> Waitable<Req, Got> for Vec<Handle<R>> {
     fn take(self, cx: &mut Cx<Req, Got>) -> Vec<R::Answer> {
         self.into_iter().map(|h| cx.take::<R>(h.0)).collect()
     }
+}
+/// The answers of a crate list of handles, in the list's order: what `each!` waits for.
+/// Each answer takes its handle's place. Plainly, the answers keep the list's order. An
+/// answer can be a pair with a key of its own, so an order per key does not carry over. The
+/// answers claim `G` with the keys forgotten, [`Rekeyed`], as the crate's `map` does
+/// (argued).
+impl<R: Asked<Got>, Req: Clone, Got, G: Clauses> Waitable<Req, Got> for List<Handle<R>, G> {
+    type Out = List<R::Answer, Rekeyed<G>>;
+    fn ready(&mut self, cx: &mut Cx<Req, Got>) -> bool {
+        self.items().iter().all(|h| cx.filed(h.0))
+    }
+    fn take(self, cx: &mut Cx<Req, Got>) -> List<R::Answer, Rekeyed<G>> {
+        List::<Handle<R>, G>::rekeyed(
+            self.into_items()
+                .into_iter()
+                .map(|h| cx.take::<R>(h.0))
+                .collect(),
+        )
+    }
+}
+
+/// `each!(xs, |x| Request(..))`: asks `ask` of each item of `xs`, and starts each request
+/// with `spawn`. It gives the handles in the order of `xs`. Only `plan!` calls this.
+///
+/// `xs` must give each item once, in one order, to an end ([`Batch`]`<ConsistentOrder>`).
+/// The handles then form a list in that order. So `wait!` gives the answers in that order.
+#[doc(hidden)]
+pub fn __each<I, Q, H>(
+    xs: I,
+    mut ask: impl FnMut(I::Item) -> Q,
+    mut spawn: impl FnMut(Q) -> H,
+) -> List<H>
+where
+    I: crate::iter::IntoIterator,
+    I::Contract: Satisfies<Batch<ConsistentOrder>>,
+{
+    let mut handles = Vec::new();
+    read_all(xs, |x| handles.push(spawn(ask(x))));
+    // One handle for each item, in the order of `xs`, which meets the list contract.
+    List::filled_by(handles)
 }
 
 // ------------------------------------------------------------------ a fold over many answers
@@ -1790,11 +2097,43 @@ where
 impl<Req: Clone + 'static, Got: 'static, O> Folding<Req, Got, O> {
     /// A fold over the answers of `open`, in the order its contract says. [`Folding`] sets
     /// out which order that is.
-    pub fn new<R, M>(open: Vec<Handle<R>>, fold: M) -> Self
+    ///
+    /// The answers are a list, and a list ends. So the fold must accept a stream that ends
+    /// ([`Plain`] meets its contract). A fold that needs a stream that never ends, as a
+    /// server does, does not compile here:
+    ///
+    /// ```compile_fail,E0277
+    /// #![no_implicit_prelude]
+    /// use ::machines::mtd::prelude::*;
+    /// use ::machines::mtd::ops::ControlFlow::{self, Continue};
+    /// use ::machines::mtd::execution::*;
+    /// use ::machines::mtd::machines::BlackboxMachine;
+    /// use ::machines::mtd::nonblocking::experimental::*;
+    /// #[derive(Clone, Debug)]
+    /// struct Server(u32);
+    /// impl BlackboxMachine<u32> for Server {
+    ///     type Yields = ();
+    ///     type Footnote = u32;
+    ///     type Contract = Needs<RepeatsMatter, ConsistentOrder, NeverEnds, CanExitEarly>;
+    ///     fn step(&mut self, n: u32) -> ControlFlow<(), ()> { self.0 += n; Continue(()) }
+    ///     fn end(self) -> u32 { self.0 }
+    ///     fn end_boxed(self: Box<Self>) -> u32 { self.0 }
+    /// }
+    /// #[derive(Clone, Debug, PartialEq)]
+    /// pub struct Fetch(pub u32);
+    /// protocol! {
+    ///     #[derive(Clone, Debug)] pub enum Req;
+    ///     #[derive(Clone, Debug)] pub enum Got;
+    ///     pub trait World { query Fetch(Fetch) -> u32 = fetch; }
+    /// }
+    /// let _ = Folding::<Req, Got, u32>::new::<Fetch, _>(vec![], Server(0));
+    /// ```
+    pub fn new<R, M>(open: List<Handle<R>>, fold: M) -> Self
     where
         R: Asked<Got> + 'static,
         M: BlackboxMachine<R::Answer, Footnote = O> + Clone + core::fmt::Debug + 'static,
         M::Contract: Clauses,
+        Plain: Satisfies<M::Contract>,
         <<M::Contract as Clauses>::Consistency as AfterRekey>::Says: __OrderFree,
         <<M::Contract as Clauses>::ExitPolicy as Exits>::NeedsWhole: __Set,
     {
@@ -1802,7 +2141,7 @@ impl<Req: Clone + 'static, Got: 'static, O> Folding<Req, Got, O> {
             <<<M::Contract as Clauses>::Consistency as AfterRekey>::Says as __OrderFree>::FREE
                 && !<<<M::Contract as Clauses>::ExitPolicy as Exits>::NeedsWhole as __Set>::SET;
         Folding(Box::new(FoldOver {
-            open,
+            open: open.into_items(),
             fold,
             stopped: false,
             arrival,
@@ -1954,7 +2293,9 @@ impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
 /// side:
 ///
 /// ```compile_fail,E0382
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
 /// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
 /// protocol! {
@@ -1977,7 +2318,9 @@ impl<A, F: Fn(&A) -> bool> BlackboxMachine<A> for FindOf<F, A> {
 /// The compiler also rejects a copy kept to wait on later:
 ///
 /// ```compile_fail,E0599
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
 /// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
 /// protocol! {
@@ -2015,6 +2358,25 @@ pub trait Racer<Req, Got> {
         s.into_iter().for_each(|s| cx.forsake(s));
     }
 }
+/// Of the requests of `a` and `b`, the slot whose answer arrived first. `first!` calls it.
+#[doc(hidden)]
+pub fn __first_of<Req: Clone, Got, A: Racer<Req, Got>, B: Racer<Req, Got>>(
+    a: &A,
+    b: &B,
+    cx: &Cx<Req, Got>,
+) -> Option<Slot> {
+    let mut s = Vec::new();
+    a.slots(&mut s);
+    b.slots(&mut s);
+    cx.first_of(&s)
+}
+/// Whether `won` is the slot of a request of `a`. `first!` calls it.
+#[doc(hidden)]
+pub fn __won_by<Req, Got, A: Racer<Req, Got>>(a: &A, won: Slot) -> bool {
+    let mut s = Vec::new();
+    a.slots(&mut s);
+    s.contains(&won)
+}
 impl<R: Asked<Got>, Req: Clone, Got> Racer<Req, Got> for Handle<R> {
     type Won = R::Answer;
     fn slots(&self, out: &mut Vec<Slot>) {
@@ -2047,6 +2409,20 @@ impl<R: Asked<Got>, Req: Clone, Got> Racer<Req, Got> for Vec<Handle<R>> {
     }
     fn win(&mut self, slot: Slot, cx: &mut Cx<Req, Got>) -> R::Answer {
         self.retain(|h| h.0 != slot);
+        cx.take::<R>(slot)
+    }
+}
+/// A crate list of handles races as the std `Vec` does. The winner leaves the list.
+impl<R: Asked<Got>, Req: Clone, Got, G> Racer<Req, Got> for List<Handle<R>, G> {
+    type Won = R::Answer;
+    fn slots(&self, out: &mut Vec<Slot>) {
+        out.extend(self.items().iter().map(Handle::slot))
+    }
+    fn win(&mut self, slot: Slot, cx: &mut Cx<Req, Got>) -> R::Answer {
+        let mut rest = core::mem::replace(self, List::new()).into_items();
+        rest.retain(|h| h.0 != slot);
+        // The rest keep their order, and each comes once: `G` still holds (argued).
+        *self = List::filled_by(rest);
         cx.take::<R>(slot)
     }
 }
@@ -2252,9 +2628,12 @@ impl<Req: Clone, Got> Cx<Req, Got> {
             None => {}
         }
     }
-    /// Queries let go while in flight, since the last call: the loop cancels them.
-    pub fn cancelled(&mut self) -> Vec<Slot> {
-        core::mem::take(&mut self.cancel)
+    /// Queries let go while in flight, since the last call: the loop cancels them. Each comes
+    /// once. The order is not part of the contract ([`OnceEach`]), because the answer that
+    /// wins a `first!` decides which query the plan lets go.
+    pub fn cancelled(&mut self) -> List<Slot, OnceEach> {
+        // Each slot is let go once (`spent`), and the list ends: `OnceEach` (argued).
+        List::filled_by(core::mem::take(&mut self.cancel))
     }
     /// Whether an answer is filed under `slot`.
     pub fn filed(&self, slot: Slot) -> bool {
@@ -2281,9 +2660,13 @@ impl<Req: Clone, Got> Cx<Req, Got> {
             .min()
             .map(|(_, s)| s)
     }
-    /// The requests started since the last call, with their kinds.
-    pub fn requests(&mut self) -> Vec<(Slot, Req, Kind)> {
-        core::mem::take(&mut self.out)
+    /// The requests started since the last call, with their kinds. Each comes once. Within
+    /// one resource ([`Res`]), they come in the order the plan asked (argued). Across
+    /// resources, the order depends on when the answers arrive: a command holds back only
+    /// its own resource. So the list claims no order ([`OnceEach`]).
+    pub fn requests(&mut self) -> List<(Slot, Req, Kind), OnceEach> {
+        // Each request starts once, and the list ends: `OnceEach` (argued).
+        List::filled_by(core::mem::take(&mut self.out))
     }
     /// The instance has finished, and no one can take its answers. The ledger releases every
     /// open request ([`Cx::forsake`]).
@@ -2298,9 +2681,12 @@ impl<Req: Clone, Got> Cx<Req, Got> {
     pub fn held(&self) -> usize {
         self.held.len()
     }
-    /// What this instance asked and has not been answered: what it owes if it stalls.
-    pub fn waiting_on(&self) -> Vec<Req> {
-        self.pending.values().cloned().collect()
+    /// What this instance asked and has not been answered: what it owes if it stalls. The
+    /// requests come in the order asked, each once.
+    pub fn waiting_on(&self) -> List<Req> {
+        // A map read in slot order, and slots rise in the order asked: the list contract
+        // (argued).
+        List::filled_by(self.pending.values().cloned().collect())
     }
 }
 
@@ -2347,6 +2733,23 @@ pub type __Meet<A, B> = crate::execution::lattice::NeedMeet<A, B>;
 pub fn __never<T>() -> T {
     unreachable!("the shadow of a plan is only type-checked")
 }
+/// The type of a name that a plan binds without a written type. `plan!` keeps no such name
+/// across a wait, so the name goes out of use at the wait. The type must be `Copy`, so that
+/// no drop runs before the end of the name's scope.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is bound without a written type, and a wait comes before the end of its scope",
+    label = "this value is dropped at the wait, before the end of its scope",
+    note = "give it a written type, `let x: T = ..`, so that the plan keeps it until its scope ends"
+)]
+pub trait __LetGo {}
+impl<T: Copy> __LetGo for T {}
+#[doc(hidden)]
+pub fn __type_of<T>(_: &T) -> core::marker::PhantomData<fn() -> T> {
+    core::marker::PhantomData
+}
+#[doc(hidden)]
+pub fn __let_go<T: __LetGo>(_: core::marker::PhantomData<fn() -> T>) {}
 /// What a plan's `direct` form calls at each wait.
 #[doc(hidden)]
 pub mod __direct {
@@ -2397,26 +2800,33 @@ pub mod __direct {
 }
 
 /// Run a plan in direct style, through its generated `direct`, against a runner. Each wait
-/// drives the runner until its answer is filed. Returns the answer, and every request in the
-/// order started.
+/// drives the runner until its answer is filed. Returns the answer, and every request that
+/// started, as a crate list. Each request comes once. The list is in the order that this run
+/// started them. That order can change with the runner, so the list claims no order
+/// ([`OnceEach`]). To compare two runs on one runner, compare `into_std` of each.
 ///
 /// This function numbers, starts, cancels and drains as [`Effects`] over [`Plans`] does. So
 /// on one deterministic runner a plan's state machine and its direct form must agree. They
-/// must agree on the answer, and on every request the world sees. Plainly, that agreement is
-/// what makes the macro correct, and a test checks it for each plan. Algebraically, `direct`
-/// is the term and the state machine is its compilation, which the Agda proves sound
-/// (`agda/Defun.agda`, `code-simulates`, `code-runs`).
+/// must agree on the answer, and on every request the world sees. A test checks that
+/// agreement for each plan. That test is the evidence that the macro is correct.
+///
+/// The Agda proves a smaller claim ([`Defun.agda`][defun]: `Defun.code-simulates` and
+/// `Defun.code-runs`). It proves that the compilation of a model language is sound. That
+/// language has `ret`, `ask` and `branch` only. The lowering of `spawn!`, `wait!`,
+/// `first!`, `each!` and `call!` is argued and tested, not proved.
+///
+/// [defun]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda/Defun.agda
 pub fn direct<B, Req: Clone, Got, Out>(
     mut bin: B,
     body: impl FnOnce(&mut Cx<Req, Got>, __direct::Pump<'_, Req, Got>) -> Out,
-) -> (Out, Vec<Req>)
+) -> (Out, List<Req, OnceEach>)
 where
     B: SinBin<(Seq, Req), (Seq, Got)>,
 {
     let mut cx = Cx::default();
     let (mut asked, mut next, mut flying) = (Vec::new(), 0, BTreeMap::<Seq, (Slot, Req)>::new());
     let mut pump = |cx: &mut Cx<Req, Got>| -> bool {
-        let gone = cx.cancelled();
+        let gone = cx.cancelled().into_items();
         let ids: Vec<Seq> = flying
             .iter()
             .filter(|(_, (s, _))| gone.contains(s))
@@ -2427,12 +2837,15 @@ where
                 bin.cancel(&(id, req));
             }
         });
-        cx.requests().into_iter().for_each(|(slot, req, _)| {
-            asked.push(req.clone());
-            flying.insert(next, (slot, req.clone()));
-            bin.start((next, req));
-            next += 1;
-        });
+        cx.requests()
+            .into_items()
+            .into_iter()
+            .for_each(|(slot, req, _)| {
+                asked.push(req.clone());
+                flying.insert(next, (slot, req.clone()));
+                bin.start((next, req));
+                next += 1;
+            });
         if flying.is_empty() {
             return false;
         }
@@ -2448,25 +2861,34 @@ where
     cx.abandon();
     // allow(loop): the drain after the plan finishes, as the loop's.
     while pump(&mut cx) {}
-    (out, asked)
+    // Each request once, and the list ends: `OnceEach` (argued).
+    (out, List::filled_by(asked))
 }
 
 /// One plan instance as the loop runs it (over [`Plans`], recorded): its answer, if it
-/// finished, and every request in the order started. The other half of [`direct`].
-pub fn traced<P, B>(plan: P, bin: B) -> (Option<P::Out>, Vec<P::Req>)
+/// finished, and every request that started, each once. The list is in the order that this
+/// run started them, and claims no order ([`OnceEach`]), as for [`direct`]. It is the other
+/// half of [`direct`].
+pub fn traced<P, B>(plan: P, bin: B) -> (Option<P::Out>, List<P::Req, OnceEach>)
 where
     P: Plan<Contract = Any>,
     P::Got: Clone,
     B: SinBin<(Seq, P::Req), (Seq, P::Got)>,
 {
-    let mut log = Vec::new();
+    let mut log = Log::new();
     let (plans, asks) = Plans::start([((), plan)]);
-    let ended =
-        match Effects::recorded(bin, asks, &mut log, "one instance, traced").pump_into(plans) {
-            Continue(sink) => sink.end(),
-            Break(footnote) => footnote,
-        };
+    let recorded = Effects::recorded(
+        bin,
+        asks,
+        &mut log,
+        "the log is new, only this loop writes it, and traced reads only its requests and never replays it",
+    );
+    let ended = match recorded.pump_into(plans) {
+        Continue(sink) => sink.end(),
+        Break(footnote) => footnote,
+    };
     let asked = log
+        .into_items()
         .into_iter()
         .filter_map(|e| {
             if let Event::Asked(_, r) = e {
@@ -2476,7 +2898,9 @@ where
             }
         })
         .collect();
-    (ended.into_values().next().and_then(Result::ok), asked)
+    // The loop asks each request once, and the list ends: `OnceEach` (argued).
+    let first = ended.into_std().into_values().next();
+    (first.and_then(Result::ok), List::filled_by(asked))
 }
 
 /// The world the compiler checks a plan's second copy in. It holds the same names, and a
@@ -2514,6 +2938,9 @@ pub mod __shadow {
     impl<R: Asked<Got>, Got> Wait<Got> for Vec<Handle<R>> {
         type Out = Vec<R::Answer>;
     }
+    impl<R: Asked<Got>, Got, G: crate::execution::Clauses> Wait<Got> for super::List<Handle<R>, G> {
+        type Out = super::List<R::Answer, crate::execution::Rekeyed<G>>;
+    }
     pub trait Race<Got> {
         type Won;
     }
@@ -2521,6 +2948,9 @@ pub mod __shadow {
         type Won = R::Answer;
     }
     impl<R: Asked<Got>, Got> Race<Got> for Vec<Handle<R>> {
+        type Won = R::Answer;
+    }
+    impl<R: Asked<Got>, Got, G> Race<Got> for super::List<Handle<R>, G> {
         type Won = R::Answer;
     }
     impl<T: Race<Got>, Got> Race<Got> for &mut T {
@@ -2532,7 +2962,7 @@ pub mod __shadow {
     pub struct Folding<Req, Got, O>(Ghost<Req>, Ghost<Got>, Ghost<O>);
     impl<Req, Got, O> Folding<Req, Got, O> {
         pub fn new<R: Asked<Got>, M: super::BlackboxMachine<R::Answer, Footnote = O>>(
-            _: Vec<Handle<R>>,
+            _: super::List<Handle<R>>,
             _: M,
         ) -> Self {
             Folding(PhantomData, PhantomData, PhantomData)
@@ -2561,8 +2991,8 @@ pub struct Stalled<P, Req> {
     pub at: String,
     /// Its state, as it stopped: data, which can be printed or resumed.
     pub state: P,
-    /// The requests it asked and was not answered: what it is owed.
-    pub waiting_on: Vec<Req>,
+    /// The requests it asked and was not answered, in the order asked: what it is owed.
+    pub waiting_on: List<Req>,
 }
 
 type Instance<P> = (P, Cx<<P as Plan>::Req, <P as Plan>::Got>);
@@ -2579,8 +3009,10 @@ type Instance<P> = (P, Cx<<P as Plan>::Req, <P as Plan>::Got>);
 /// run gives that order:
 ///
 /// ```compile_fail,E0277
-/// use machines::push_based::Faucet;
-/// use machines::nonblocking::experimental::*;
+/// #![no_implicit_prelude]
+/// use ::machines::mtd::prelude::*;
+/// use ::machines::mtd::push_based::Faucet;
+/// use ::machines::mtd::nonblocking::experimental::*;
 /// #[derive(Clone, Debug, PartialEq)] pub struct A(pub u32);
 /// #[derive(Clone, Debug, PartialEq)] pub struct B(pub u32);
 /// protocol! {
@@ -2613,11 +3045,39 @@ pub struct Plans<K, P: Plan> {
     owner: BTreeMap<Seq, (K, Slot)>,
     next: Seq,
 }
-impl<K: Ord + Clone, P: Plan> Plans<K, P> {
+impl<K: StableOrd + Clone, P: Plan> Plans<K, P> {
     /// Start every instance; what they ask first.
-    pub fn start(
-        instances: impl core::iter::IntoIterator<Item = (K, P)>,
-    ) -> (Self, Asks<P::Req, P::Races>) {
+    ///
+    /// `instances` must give each instance once, to an end, in any order ([`Batch`]). The
+    /// final value is a crate `BTreeMap`, so a key must be [`StableOrd`].
+    ///
+    /// # Panics
+    ///
+    /// If two instances have the same key. The key routes each answer to its instance, so
+    /// two instances under one key take each other's answers.
+    ///
+    /// ```should_panic
+    /// #![no_implicit_prelude]
+    /// use ::machines::mtd::prelude::*;
+    /// use ::machines::mtd::nonblocking::experimental::*;
+    /// #[derive(Clone, Debug, PartialEq)] pub struct Probe(pub u32);
+    /// protocol! {
+    ///     #[derive(Clone, Debug)] pub enum Req;
+    ///     #[derive(Clone, Debug)] pub enum Got;
+    ///     pub trait World { query Probe(Probe) -> u32 = probe; }
+    /// }
+    /// plan! {
+    ///     pub fn check(n: u32) -> u32 in Req, Got { ask!(Probe(n)) }
+    /// }
+    /// fn main() {
+    ///     let _ = Plans::start([(0, check::start(1)), (0, check::start(2))]);
+    /// }
+    /// ```
+    pub fn start<I>(instances: I) -> (Self, Asks<P::Req, P::Races>)
+    where
+        I: crate::iter::IntoIterator<Item = (K, P)>,
+        I::Contract: Satisfies<Batch<AnyOrder>>,
+    {
         let mut it = Plans {
             live: BTreeMap::new(),
             draining: BTreeMap::new(),
@@ -2626,7 +3086,12 @@ impl<K: Ord + Clone, P: Plan> Plans<K, P> {
             next: 0,
         };
         let mut asks = Asks::new(Vec::new(), Vec::new());
-        instances.into_iter().for_each(|(k, p)| {
+        read_all(instances, |(k, p)| {
+            let fresh = !it.live.contains_key(&k) && !it.done.contains_key(&k);
+            assert!(
+                fresh,
+                "two plan instances have the same key, so their answers mix"
+            );
             it.live.insert(k.clone(), (p, Cx::default()));
             it.advance(k, &mut asks);
         });
@@ -2659,7 +3124,7 @@ impl<K: Ord + Clone, P: Plan> Plans<K, P> {
         cx: &mut Cx<P::Req, P::Got>,
         asks: &mut Asks<P::Req, P::Races>,
     ) {
-        let gone = cx.cancelled();
+        let gone = cx.cancelled().into_items();
         let seqs: Vec<Seq> = owner
             .iter()
             .filter(|(_, (o, s))| o == k && gone.contains(s))
@@ -2669,16 +3134,19 @@ impl<K: Ord + Clone, P: Plan> Plans<K, P> {
             owner.remove(q);
         });
         asks.orphans.extend(seqs);
-        cx.requests().into_iter().for_each(|(slot, req, kind)| {
-            owner.insert(*next, (k.clone(), slot));
-            asks.start.push((*next, req, kind));
-            *next += 1;
-        });
+        cx.requests()
+            .into_items()
+            .into_iter()
+            .for_each(|(slot, req, kind)| {
+                owner.insert(*next, (k.clone(), slot));
+                asks.start.push((*next, req, kind));
+                *next += 1;
+            });
     }
 }
-impl<K: Ord + Clone, P: Plan> BlackboxMachine<(Seq, P::Got)> for Plans<K, P> {
+impl<K: StableOrd + Clone, P: Plan> BlackboxMachine<(Seq, P::Got)> for Plans<K, P> {
     type Yields = Asks<P::Req, P::Races>;
-    type Footnote = BTreeMap<K, Result<P::Out, Stalled<P, P::Req>>>;
+    type Footnote = Map<K, Result<P::Out, Stalled<P, P::Req>>>;
     type Contract = P::Contract;
     fn step(&mut self, (seq, got): (Seq, P::Got)) -> ControlFlow<(), Self::Yields> {
         let mut asks = Asks::new(Vec::new(), Vec::new());
@@ -2715,11 +3183,13 @@ impl<K: Ord + Clone, P: Plan> BlackboxMachine<(Seq, P::Got)> for Plans<K, P> {
                 }),
             )
         });
-        self.done
+        let all: BTreeMap<_, _> = self
+            .done
             .into_iter()
             .map(|(k, o)| (k, Ok(o)))
             .chain(stalled)
-            .collect()
+            .collect();
+        Map::from(all)
     }
     fn end_boxed(self: Box<Self>) -> Self::Footnote {
         (*self).end()

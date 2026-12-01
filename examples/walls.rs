@@ -1,41 +1,60 @@
 //! What `cata` cannot do, with the working alternative beside each case.
 //!
 //! This file runs four limits. No change to the crate removes the first
-//! three: a forced thunk holds nothing (limit 1), a cycle has no leaves
-//! and a non-positive occurrence still derives (limit 3), and `Rebuild`
-//! forces every thunk (limit 4). The fourth is a limit of the derive
+//! three. In limit 1, a forced thunk holds nothing. In limit 3, a cycle
+//! has no leaves, and a non-positive occurrence still derives. In limit 4,
+//! `Rebuild` forces every thunk. The fourth is a limit of the derive
 //! macro, and two attributes work around it.
 //!
-//! The numbering follows the limits as the reports name them, so limit 2
-//! is absent here. Limit 2 is a limit of the contract types, not of
-//! `cata`: a contract can state that an order is the same on every run,
-//! and it cannot state the order in which answers arrived. The racing
-//! tests under `--features experimental` cover that case.
+//! The numbering follows the limits as the development reports name them,
+//! so limit 2 is absent here. The reports are in the `reports/` directory
+//! of the repository, and not in the published package. Limit 2 is a limit
+//! of the contract types, not of `cata`. A contract can state that an
+//! order is the same on every run. It cannot state the order in which
+//! answers arrived. The racing tests under `--features experimental` cover
+//! that case, and this file does not use that feature.
 //!
 //! The `compile_fail` blocks of the `cata` module documentation hold the
 //! limits that appear as compile errors.
 //!
-//! A fold over a tree is a catamorphism, and a catamorphism reads a node's
-//! children before the node (`Hylo.banana`). Each limit here follows from
-//! that order: an algebra sees an answer, and never a descent. A
-//! `Recursor` sees the descent, which is why limit 3 needs one.
+//! A fold over a tree is a catamorphism: each node's answer comes from its
+//! children's answers. `Hylo.foldT` defines this fold on a model tree, and
+//! it reads a node's children before the node. That it is the only such
+//! fold, that is initiality, is argued, not proved. Each limit here follows
+//! from that order: an algebra sees an answer, and never a descent. A
+//! `Recursor` sees the descent: two of them that visit the children in
+//! opposite orders give different states (`TreeFold.descent-order-observable`).
+//! That limit 3 therefore requires a `Recursor` is argued, not proved.
 //!
-//! Prerequisites: `calc2.rs`, and the `cata` module documentation.
-use machines::cata::{run, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
-use machines_derive::Recursive;
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them. The derive is not std's, so `mtd` does not hold it. It is at the
+//! crate root, `::machines::Recursive`, behind the `derive` feature.
+//!
+//! Run it with `cargo run --example walls --features derive`.
+//!
+//! Prerequisites: `hylo.rs` for `Thunk`, `rewrite.rs` for `Rebuild`, and
+//! the `cata` module documentation.
+
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::cata::{pair_owned, run, FoldAlg, IntoFoldAlg, Rebuild, Thunk};
 use counters::{Relaxed, FORCED};
 use ring::{knot, Hops};
 
-/// What the example counts, from inside thunks, where no machine's state reaches: a static
-/// counter is the only observer there, so the lints' refusal of interior mutability is
-/// lifted for it.
+/// Holds the counter that the example reads from inside thunks.
+///
+/// No machine's state reaches inside a thunk, so a static counter is the only observer
+/// there. The lints reject interior mutability, and the `allow` below lifts that rejection
+/// for this module.
 #[allow(clippy::disallowed_types)]
 mod counters {
-    pub use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    pub use ::machines::mtd::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     pub static FORCED: AtomicUsize = AtomicUsize::new(0);
 }
 
-#[derive(Recursive)]
+#[derive(::machines::Recursive)]
 enum Expr {
     Lit(i64),
     Add(Thunk<Expr>, Thunk<Expr>),
@@ -108,14 +127,19 @@ fn spine(k: i64, cap: i64) -> Expr {
 }
 
 // ---- limit 3 support: a ring that points at itself, with no derive, folded by Recursor ----
-/// A ring that points at itself takes a cell to build in safe Rust, and the cell is the
-/// limit: the lints reject interior mutability in application code, and lift the rejection
-/// here to show the case.
+/// Builds a ring that points at itself, which takes a cell in safe Rust.
+///
+/// The cell is the limit. The lints reject interior mutability in application code, and
+/// the `allow` below lifts that rejection to show the case.
 #[allow(clippy::disallowed_types)]
 mod ring {
-    use machines::cata::Recursor;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    // A module under `#![no_implicit_prelude]` starts with no prelude, so it
+    // imports mtd's prelude again.
+    use ::machines::mtd::prelude::*;
+
+    use ::machines::mtd::cata::Recursor;
+    use ::machines::mtd::cell::RefCell;
+    use ::machines::mtd::rc::Rc;
 
     pub struct Ring {
         next: RefCell<Option<Rc<Ring>>>,
@@ -147,7 +171,9 @@ mod ring {
     }
 }
 
-#[allow(deprecated)] // the positivity-lint demo fires inside
+// The positivity lint of limit 3 warns inside `main`. The derive emits its
+// shim functions beside the enum, not in it, so the `allow` sits here.
+#[allow(deprecated)]
 fn main() {
     // ============ limit 1: a forced thunk holds nothing; the types close it ============
     // A borrowed fold over thunks leaves each thunk forced and empty, and a
@@ -169,19 +195,29 @@ fn main() {
     println!("limit 3 (a cycle): 2 nodes, {hops} hops, stopped by fuel, not by data");
 
     // Positivity: nothing stops a non-positive occurrence from deriving.
-    // The token-level positivity lint fires here, through a deprecation
-    // shim with spans in user code. The lint firing is the case shown.
-    #[allow(deprecated)]
-    #[derive(Recursive)]
+    // The derive reads tokens, and it has no positivity checker. Its
+    // token-level lint fires here, through a deprecation shim with spans in
+    // user code. That is a warning, not an error, so the type still
+    // derives. The `allow` on `main` silences the warning. Remove it, and
+    // the build shows "use of deprecated function
+    // `main::__machines_positivity_suspect`" at the `Fun` field. A field
+    // marked `#[recursive(payload)]` gives no warning: the mark says it is
+    // data.
+    #[derive(::machines::Recursive)]
+    // The example builds no value of this type: it shows only that the derive accepts it.
     #[allow(dead_code)]
     enum NonPositive {
         // `NonPositive` in a negative position, and the derive accepts it
         Fun(Box<dyn Fn(NonPositive) -> NonPositive>),
         Two(Box<NonPositive>, Box<NonPositive>),
     }
-    println!("limit 3 (positivity): a non-positive `Layer` derives with no complaint");
+    println!("limit 3 (positivity): a non-positive `Layer` derives, with a warning and no error");
 
     // ============ limit 4: Rebuild over codata, closed by a theorem ============
+    // `Rebuild` is the identity (`Hylo.reflection`). Over codata, the
+    // identity makes every node, so it forces every thunk. A pair stops
+    // only where both of its algebras absorb (`Hylo.pairAb`,
+    // `Hylo.pair-annihilates`), and `Rebuild` never absorbs.
     FORCED.store(0, Relaxed);
     let copy = tree().into_fold(&(), &Rebuild);
     let forced_by_identity = FORCED.load(Relaxed);
@@ -193,8 +229,7 @@ fn main() {
     assert_eq!(spine(0, 2_000).into_fold(&(), &Find(3)), Some(3));
     let search_alone = FORCED.load(Relaxed);
     FORCED.store(0, Relaxed);
-    let (_copy, found) =
-        spine(0, 2_000).into_fold(&(), &machines::cata::pair_owned(Rebuild, Find(3)));
+    let (_copy, found) = spine(0, 2_000).into_fold(&(), &pair_owned(Rebuild, Find(3)));
     assert_eq!(found, Some(3));
     let paired = FORCED.load(Relaxed);
     println!(
@@ -211,7 +246,7 @@ fn main() {
     // The test: count the nodes of a tree that holds the alias, and compare
     // the count against the tree you wrote.
     type BExpr = Box<Aliased>; // the derive reads tokens, and cannot see through this
-    #[derive(Recursive)]
+    #[derive(::machines::Recursive)]
     enum Aliased {
         Leaf,
         Good(Box<Aliased>),
@@ -239,7 +274,7 @@ fn main() {
 
     // The first way out: `#[recursive(hole)]` hands the alias to rustc,
     // which resolves it where the derive's tokens cannot.
-    #[derive(Recursive)]
+    #[derive(::machines::Recursive)]
     enum Marked {
         Leaf,
         Good(Box<Marked>),
@@ -270,7 +305,7 @@ fn main() {
     // The second way out: `#[recursive(payload)]` turns a field the derive
     // reads as a hole into a payload. A quoted subtree is data, not
     // structure, so the fold does not descend into it.
-    #[derive(Recursive)]
+    #[derive(::machines::Recursive)]
     enum Term {
         Leaf,
         Node(Box<Term>),

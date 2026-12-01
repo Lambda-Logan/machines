@@ -25,10 +25,14 @@ Marks:
    is `Π_{s:S} Poly(y^S, P)` by Yoneda, which is `Poly(S·y^S, P)` because `S·y^S` is a coproduct of
    representables. One suspended ask with its continuation into `X`, `(r, k) ∈ ⟦P⟧X`, is likewise a
    lens `y^X → P`. Sources: Niu–Spivak Lemma 1.10, the exercise after Def. 3.1, Prop. 3.6; PolyFun
-   `Lens.fromPurePowerEquiv`, `Lens.equivPiObj`; already in `Poly.agda` (`yoneda-lens-*`, `moore-*`).
+   `Lens.fromPurePowerEquiv`, `Lens.equivPiObj`; already in `Poly.agda` (`Poly.yoneda-lens-to`,
+   `Poly.yoneda-lens-from`, `Poly.yoneda-lens-to-from`, `Poly.yoneda-lens-from-to`,
+   `Poly.Moore.moore-to`, `Poly.Moore.moore-from`, `Poly.Moore.moore-from-to`,
+   `Poly.Moore.moore-to-from`).
 2. **Not Yoneda:** "a continuation `Answer r → Plan` is determined by its values" is the definition of
    a function (function extensionality). The Yoneda statement is about *natural families*:
-   `∀X. (A → X) → P X ≅ P A`, with naturality as a hypothesis (`yoneda-nat`, `only-apply`).
+   `∀X. (A → X) → P X ≅ P A`, with naturality as a hypothesis (`Poly.yoneda-nat`,
+   `Poly.only-apply`).
 3. **Theorem, but about the shape of `Plan`, not about data state:** the protocol polynomial is the
    left Kan extension of the request signature `E : |Set| → Set` along `|Set| ↪ Set`,
    `(Lan E) X = Σ_A E A × (A → X)`, and `Freer E = Free (Lan E)`. The co-Yoneda *lemma* proper only
@@ -42,7 +46,7 @@ Marks:
 5. **In Poly terms:** the defunctionalized plan is a *choice of coalgebra* `(Code × Env) → A + ⟦P⟧(Code × Env)`
    with a coalgebra map `decode` into the canonical one `Free P A` (state = rest of the term). The
    universal property used is "simulation implies equal behaviour" (terminal coalgebra), which is
-   PolyFun's `implements_of_isSimulation` and `Defun.agda`'s `code-simulates`. Yoneda enters only in
+   PolyFun's `implements_of_isSimulation` and `Defun.code-simulates`. Yoneda enters only in
    calling that coalgebra a lens.
 
 The owner's conjecture is right for the machine half and wrong for the defunctionalization half.
@@ -491,7 +495,7 @@ Command: `grep -rIEi --include='*.lean' --include='*.md' -- PATTERN .` at the re
   `Classical.choose`.
 * For Agda `--safe --without-K`: the inductive statements port with pointwise equality in place of
   `funext`. The `Implements` statement is an equality of coinductive values and will need a
-  bisimulation relation instead, or fuel as `Poly.machine-runs-plan` already does.
+  bisimulation relation instead, or fuel as `Poly.Run.Machine.machine-runs-plan` already does.
 
 ### 1.11 Correspondence table
 
@@ -905,7 +909,7 @@ For a protocol `P` with requests `Req` and answers `Ans r`:
 
 * The first two are dual: a plan-machine *exposes a request and waits for its answer* (Moore-shaped
   over `P`); a world *waits for a request and gives its answer* (Mealy-shaped). Running one against
-  the other is `Poly.machine-runs-plan`, PolyFun's `runFree`, Aberlé's `run-mealy`.
+  the other is `Poly.Run.Machine.machine-runs-plan`, PolyFun's `runFree`, Aberlé's `run-mealy`.
 * The crate's logic machine is the third. It is Mealy-shaped in the classical sense: an arrival in,
   requests out. Seen from Poly it is an *answerer* for the interface "question `T`, reply `List R`".
   With one request in flight it is equivalent to a plan-machine; with many in flight it is not a
@@ -963,15 +967,17 @@ Poly(S·y^S, P)  ≅  Π_{s:S} Poly(y^S, P)      -- S·y^S = Σ_{s:S} y^S is a c
 ```
 
 Sources: Niu–Spivak `prop.lens-prod-sum` with `p := S·y^S` and `def.gen_moore`; Spivak 2020 Prop. 3.1;
-PolyFun `Lens.equivPiObj` and `DynSystem` (there by definition); `Poly.agda` `moore-*`. In the
+PolyFun `Lens.equivPiObj` and `DynSystem` (there by definition); `Poly.Moore.moore-to`,
+`Poly.Moore.moore-from`, `Poly.Moore.moore-from-to`, `Poly.Moore.moore-to-from`. In the
 positions-and-directions encoding both round trips are `refl`, so in Agda or Lean the "Yoneda" has
 already been spent in choosing the encoding. The content returns only if a lens is *defined* as a
-natural transformation, as in the book; then it is `nat-is-lens` / `existsUnique_mapObj`, and
+natural transformation, as in the book; then it is `Poly.nat-is-lens` / `existsUnique_mapObj`, and
 naturality must be assumed.
 
 **"One suspended ask is a lens `y^X → P`": theorem, Yoneda for Poly verbatim.** An element
 `(r, k) ∈ ⟦P⟧X` is the same as a lens `y^X → P`: position `tt ↦ r`, direction `a ↦ k a`. This is
-`exc.poly_morph_yoneda`, `fromPurePowerEquiv`, `yoneda-lens-*`.
+`exc.poly_morph_yoneda`, `fromPurePowerEquiv`, `Poly.yoneda-lens-to`, `Poly.yoneda-lens-from`,
+`Poly.yoneda-lens-to-from`, `Poly.yoneda-lens-from-to`.
 
 **"A continuation `Answer r → Plan` is determined by its values": not Yoneda.** That sentence is
 function extensionality, or just what a function is. Yoneda says something else and stronger:
@@ -982,7 +988,7 @@ function extensionality, or just what a function is. Yoneda says something else 
 ```
 
 Reading: a consumer of a continuation that is *generic in the continuation's result* can do nothing
-but apply it to one fixed answer (`only-apply`), or, for general `P`, ask one fixed request and
+but apply it to one fixed answer (`Poly.only-apply`), or, for general `P`, ask one fixed request and
 post-compose. That is a fact about drivers, and it is the CPS isomorphism (Boisseau–Gibbons §3.4).
 Hypothesis: naturality. In Agda it is an explicit premise (`Natural α`); it is not derivable.
 It does not apply to a plan's own continuation `Ans r → Plan`, whose result type is fixed.
@@ -1063,7 +1069,7 @@ this by examples and claim no general theorem. A plan's continuation is not of t
   first-order, and a map `decode : St → Free P A` commuting with `step` and `out`.
 * Correctness: `decode` is a coalgebra morphism, hence a simulation, hence the two have the same
   behaviour and give the same result against every world. PolyFun: `implements_of_isSimulation`,
-  `behavior_coalgHom`. Agda: `Defun.code-simulates`, `code-runs`.
+  `behavior_coalgHom`. Agda: `Defun.code-simulates`, `Defun.code-runs`.
 * `decode` is in general neither injective nor surjective. That is the "correct, not unique" fact of
   step 3, relocated: `Code × Env` covers the continuations *this plan* can reach.
 * The universal property in play is the terminal coalgebra (or initiality of `Free`), not
@@ -1106,11 +1112,11 @@ which are Agda terms.
 1. `ActionsCommute`, as the meaning of `query`. For a world `answer : Req → D → Ans × D` it reads
    **[mine]**: for requests `q₁ q₂` and every `k : Ans → Ans → D → X`,
    `let (a₁, d₁) = answer q₁ d; (a₂, d₂) = answer q₂ d₁ in k a₁ a₂ d₂`
-   equals the same with the two calls swapped. Compare with `Plans.QC`; they should be equal, and
-   the port is a cross-check that `QC` covers answers and state.
+   equals the same with the two calls swapped. Compare with `Plans.Core.QueriesCommute`; they
+   should be equal, and the port is a cross-check that `QC` covers answers and state.
 2. `runFree_parallel`: for two worlds with separate state, the lockstep product of two plans gives
    the pair of the two results and the pair of final states. This is the "separate services" case of
-   `exec-is-seq` and needs no commutation hypothesis.
+   `Plans.Core.Sound.exec-is-seq` and needs no commutation hypothesis.
 3. `handler_parallel_comp_fails` as a refutation module, with the four handlers above. It documents
    why interchange is stated after interpretation.
 4. `Implements` and `implements_of_isSimulation`, in fuel form: `Defun.code-simulates` is the
@@ -1120,26 +1126,29 @@ which are Agda terms.
    `seqComp_assoc_obsEq`, up to behaviour only.
 6. `parallel_comm`, `parallel_assoc`, unit laws for the product of plans (inductive proofs; pointwise
    equality replaces `funext`).
-7. `existsUnique_mapObj` is already `nat-is-lens`. Add the statement of its universe restriction in a comment.
+7. `existsUnique_mapObj` is already `Poly.nat-is-lens`. Add the statement of its universe
+   restriction in a comment.
 8. From Michelbrink–Setzer: the indexed interface `(S, C, R, n)` as the model for "an ordered port
    is given only answers to its own requests".
 
 ### 7.3 Prove itself (found in none of the sources)
 
-* The in-order adapter (`Ordered.run-ref`, `map-async-is-map`), and its statement as a **general
-  simulation** in Hancock–Hyvernat's sense: the adapter over a racing world simulates the FIFO world.
+* The in-order adapter (`Ordered.run-ref`, `Ordered.NoFeedback.map-async-is-map`), and its
+  statement as a **general simulation** in Hancock–Hyvernat's sense: the adapter over a racing
+  world simulates the FIFO world.
 * Interchange after interpretation **[mine]**: for worlds whose left and right actions satisfy
   `ActionsCommute`, interpreting `(g₁ ∥ g₂) ∘ (f₁ ∥ f₂)` and `(g₁ ∘ f₁) ∥ (g₂ ∘ f₂)` gives the same
   result. PolyFun says such a law needs a discipline and does not state it.
-* Schedule independence for n requests in flight with a barrier (`Plans.exec-is-seq`,
-  `commands-in-program-order`). PolyFun's nearest result is for two schedules of a two-party tree.
+* Schedule independence for n requests in flight with a barrier (`Plans.Core.Sound.exec-is-seq`,
+  `Plans.Logged.commands-in-program-order`). PolyFun's nearest result is for two schedules of a
+  two-party tree.
 * That lockstep and "release everything, answers in any order, read in program order" agree under
   `QC`. No source models the second.
 * The contract lattice and admission (`Spine.typing-sound`).
-* `first!` with a log and replay (`Race.live-is-replay`); divergence detection.
+* `first!` with a log and replay (`Race.Loop.live-is-replay`); divergence detection.
 * Cancellation (`Cancel.*`).
-* That `Code × Env` is comparable and storable (`Defun.eq-sound`). No source states "the state is
-  first-order" as a theorem.
+* That `Code × Env` is comparable and storable (`Defun.Comparable.eq-sound`). No source states
+  "the state is first-order" as a theorem.
 
 ### 7.4 Constructive status, summary
 

@@ -6,25 +6,36 @@
 //! in the order it asked.
 //!
 //! The two machines declare different contracts, and the algebra names each one. A total does
-//! not read the order of its lines, so `Total` declares `Counted`: its items form the free
-//! commutative monoid, which is the bag (`Square.bag-corner`). The audit trail is a list, so
-//! `Audit` declares `Strict`: its items form the free monoid, which is the list
-//! (`Square.list-corner`). A state may claim a contract exactly when its step keeps that
-//! contract's equations (`Square.exact`), and the wiring takes the strictest requirement of
-//! its ports.
+//! not read the order of its lines, so `Total` declares `Counted`. Its items are in the bag
+//! class (`Square.bag-corner`), and the bag is the free commutative monoid (argued, not
+//! proved). The audit trail is a list, so `Audit` declares `Strict`. Its items are in the
+//! list class (`Square.list-corner`), and the list is the free monoid (argued, not proved).
+//! For the idempotence and order clauses, a state may claim a contract exactly when its step
+//! keeps that contract's equations (`Square.Laws.exact`). The wiring takes the strictest
+//! requirement of its ports.
+//!
+//! This file is written as an application is: against `machines::mtd`, in place of std. The
+//! `#![no_implicit_prelude]` and `use` lines below do that, and `docs/mtd.md` explains them.
+//!
+//! Run it with `cargo run --example experimental_app --features experimental`.
 //!
 //! Prerequisites: `experimental_fetch.rs`, and the `nonblocking::experimental` module
 //! documentation.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
+#![no_implicit_prelude]
 #![allow(dead_code)] // the test crate reads this file too, and not `main`
-use machines::execution::{Counted, Strict};
-use machines::machines::BlackboxMachine;
-use machines::nonblocking::experimental::*;
-use machines::push_based::{ended, Faucet};
-use core::ops::ControlFlow::{self, Continue};
+use ::machines::mtd::prelude::*;
+
+// mtd's `Seq`, a borrowed list that keeps its contract, under another name: the
+// experimental module's `Seq` is a request's number.
+use ::machines::mtd::collections::Seq as Borrowed;
+use ::machines::mtd::execution::{Counted, Strict};
+use ::machines::mtd::machines::BlackboxMachine;
+use ::machines::mtd::nonblocking::experimental::*;
+use ::machines::mtd::ops::ControlFlow::{self, Continue};
+use ::machines::mtd::push_based::{ended, Faucet};
+use ::machines::mtd::thread::sleep;
+use ::machines::mtd::time::Duration;
 
 // ── 1. the protocol: every effect of the app, one line each ──
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,13 +56,11 @@ protocol! {
 pub struct Shop;
 impl World for Shop {
     fn price(&self, Sku(n): Sku) -> u64 {
-        std::thread::sleep(std::time::Duration::from_millis(u64::from(n * 7919 % 23)));
+        sleep(Duration::from_millis(u64::from(n * 7919 % 23)));
         Mock.price(Sku(n))
     }
     fn in_stock(&self, s: Stock) -> (Sku, bool) {
-        std::thread::sleep(std::time::Duration::from_millis(u64::from(
-            s.0 .0 * 104729 % 17,
-        )));
+        sleep(Duration::from_millis(u64::from(s.0 .0 * 104729 % 17)));
         Mock.in_stock(s)
     }
 }
@@ -65,7 +74,7 @@ impl World for Mock {
     }
 }
 
-// ── 3. machines: plain business logic; each names what it needs of its input ──
+// ── 3. machines: plain business logic; each names what it requires of its input ──
 
 /// Totals prices. A sum cannot see order: `Counted`.
 pub struct Total(pub u64);
@@ -109,11 +118,11 @@ impl BlackboxMachine<Check> for Audit {
         Continue(match check {
             Check::Wanted(sku) => Some(Stock(sku)),
             Check::Told(sku, true) => {
-                self.0.push(format!("{} in stock", sku.0));
+                self.0.eat(format!("{} in stock", sku.0));
                 None
             }
             Check::Told(sku, false) => {
-                self.0.push(format!("{} out, trying {}", sku.0, sku.0 + 1));
+                self.0.eat(format!("{} out, trying {}", sku.0, sku.0 + 1));
                 Some(Stock(Sku(sku.0 + 1)))
             }
         })
@@ -147,21 +156,18 @@ impl Wiring for App {
     }
 }
 
-/// Run the app over `order` in `bin`.
-pub fn run(order: &[u32], bin: impl SinBin<(Seq, Req), (Seq, Got)>) -> (u64, Vec<String>) {
+/// Run the app over `order` in `bin`. An array (`&[u32; N]`) or mtd's `Seq` is an order:
+/// each has the list contract.
+pub fn run<'a>(
+    order: impl Into<Borrowed<'a, u32>>,
+    bin: impl SinBin<(Seq, Req), (Seq, Got)>,
+) -> (u64, Vec<String>) {
+    let order: Borrowed<'a, u32> = order.into();
+    let lines: Vec<Line> = order.iter().map(|&n| Line::Ordered(Sku(n))).collect();
+    let checks: Vec<Check> = order.iter().map(|&n| Check::Wanted(Sku(n))).collect();
     let (app, asks) = wire(|out| App {
-        total: Port::new(
-            Raced::start(Total(0), order.iter().map(|&n| Line::Ordered(Sku(n)))),
-            out,
-        ),
-        audit: Port::new(
-            Ordered::start(
-                Audit(vec![]),
-                8,
-                order.iter().map(|&n| Check::Wanted(Sku(n))),
-            ),
-            out,
-        ),
+        total: Port::new(Raced::start(Total(0), lines), out),
+        audit: Port::new(Ordered::start(Audit(vec![]), 8, checks), out),
     });
     ended(Effects::new(bin, asks).pump_into(app))
 }
@@ -176,8 +182,7 @@ fn main() {
             "prices and stock do not change during an order",
         ),
     );
-    println!("total: {}\naudit:", live.0);
-    live.1.iter().for_each(|line| println!("  {line}"));
+    println!("total: {}\naudit:\n  {}", live.0, live.1.join("\n  "));
     // The same logic on the mock, on one thread: the test double is one `impl World`.
     assert_eq!(live, run(&order, inline(Mock, Pick::Fifo)));
     println!("same answer on the mock world");

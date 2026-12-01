@@ -1,8 +1,8 @@
-// Written against machines with std's prelude, as the README is: its `Vec` and sets are
-// std's, filled from streams with contracts, where the contract ends (a crossing to std).
+// Written against the `machines` crate with std's prelude, as the README is. Its `Vec` and
+// sets are std's. Streams with contracts fill them, and the contract ends there.
 #![allow(clippy::disallowed_types)]
-// Short uses of the crate, compiled and run; the `readme_block_*` tests below are the
-// README's blocks, verbatim.
+// Short uses of the crate, compiled and run. `readme_block_contracts` repeats the README's
+// "Quick start" block; the README's own blocks also run as doctests (`cargo test --doc`).
 
 #[test]
 fn snippet_pieces() {
@@ -17,7 +17,7 @@ fn snippet_pieces() {
 
     let statuses = declare::<machines::execution::Plain, _>(
         [503u16, 404],
-        "each response is read once, in the order the server sends them",
+        "a literal array: each item once, in its written order, and it ends",
     );
     let flags: Vec<bool> = statuses.through(classify).collect();
     assert_eq!(flags, [true, false]);
@@ -32,7 +32,7 @@ fn snippet_duplicate_to() {
     let p = Pair(Map(|s: String| s.len()), Map(|s: String| s.to_uppercase()));
     let words = declare::<machines::execution::Plain, _>(
         ["dia".to_string()],
-        "the array holds one word, and an array gives each item once, in its written order",
+        "the array holds one word, and an array gives each item once, in its written order, and it ends",
     );
     let both: Vec<These<usize, String>> = words.through(p).collect();
     assert_eq!(both, [These::Both(3, "DIA".to_string())]);
@@ -56,7 +56,7 @@ fn snippet_result_pipelines() {
     let lines = || {
         declare::<machines::execution::Plain, _>(
             ["4", "2", "x", "-1"],
-            "the reader gives each line once, in the order of the file, and the file ends",
+            "a literal array: each item once, in its written order, and it ends",
         )
     };
     assert_eq!(
@@ -65,7 +65,7 @@ fn snippet_result_pipelines() {
     );
     let fine = declare::<machines::execution::Plain, _>(
         ["4", "2"],
-        "the reader gives each line once, in the order of the file, and the file ends",
+        "a literal array: each item once, in its written order, and it ends",
     );
     assert_eq!(
         sum().until_err().fold_wrapped(fine.map(checked)),
@@ -75,10 +75,10 @@ fn snippet_result_pipelines() {
 
 #[test]
 fn snippet_your_own_state() {
+    use core::convert::Infallible;
     use machines::execution::*;
     use machines::iter::Iterator;
     use machines::machines::MutatedBy;
-    use core::convert::Infallible;
 
     /// How many bigrams are "ss".
     #[derive(Debug, PartialEq)]
@@ -111,10 +111,10 @@ fn snippet_your_own_state() {
 
 #[test]
 fn snippet_your_own_machine() {
+    use core::ops::ControlFlow::{self, Break, Continue};
     use machines::execution::*;
     use machines::iter::declare;
     use machines::machines::{Keeps, Machine};
-    use core::ops::ControlFlow::{self, Break, Continue};
 
     /// Yields each item while the total stays inside the budget. Its footnote is the total.
     struct Budget(u32);
@@ -142,19 +142,20 @@ fn snippet_your_own_machine() {
 
     let costs = declare::<machines::execution::Plain, _>(
         [4u32, 3, 5, 1],
-        "the array lists each cost once, in the order the budget spends them",
+        "a literal array: each item once, in its written order, and it ends",
     );
     assert_eq!(Budget(9).fold_wrapped(costs), Some(7));
 }
 
 #[test]
 fn snippet_cps() {
+    use core::ops::ControlFlow::{self, Continue};
     use machines::execution::*;
     use machines::push_based::{Faucet, Sink, SinkEnds};
-    use core::ops::ControlFlow::{self, Continue};
 
-    // A faucet of one's own: the items of a slice, doubled, pushed into whatever sink it is
-    // handed. It may read the sink's heartbeat; this one does not, so it is a faucet for any.
+    // A `Faucet` of one's own: the items of a slice, doubled, given to whatever `Sink` it
+    // receives. It may read the sink's `HeartBeat`. This one does not, so it is a `Faucet`
+    // for any `HeartBeat`.
     struct Doubled<'a>(&'a [u32]);
     impl<H> Faucet<H> for Doubled<'_> {
         type Item = u32;
@@ -165,7 +166,7 @@ fn snippet_cps() {
             Need: Clauses,
             Plain: Satisfies<Need> + Satisfies<SinkEnds>,
         {
-            // allow(loop): a faucet drives its sink; this one walks a slice.
+            // allow(loop): a `Faucet` gives items to its sink; this one reads a slice.
             for x in self.0 {
                 let (_, next) = sink.consume(x * 2)?;
                 sink = next;
@@ -219,7 +220,8 @@ fn snippet_lens() {
     assert_eq!(*rpm(&mut car), 6000);
 }
 
-// The fenced ```rust block of README.md's "Quick start", run exactly as printed.
+// The fenced ```rust block of README.md's "Quick start", as printed there. The doctest of
+// `README.md` runs the same block; this copy keeps it under `cargo test --test readme`.
 // The `snippet_*` tests above and below cover the rest of the API.
 
 #[test]
@@ -230,27 +232,19 @@ fn readme_block_contracts() {
     use machines::machines::Machine;
     use machines::scan::Running;
 
-    // Each sensor reports once. The order is not fixed. A total needs no order.
-    let readings = declare::<
-        machines::execution::Provides<
-            RepeatsMatter,
-            AnyOrder,
-            machines::execution::AlwaysEnds,
-            machines::execution::CanExitEarly,
-        >,
-        _,
-    >(
+    // A stand-in for sensor readings: each sensor reports once, in no fixed order.
+    // The claim declares less than the array gives, so the reason is true of the array.
+    let readings = declare::<Provides<RepeatsMatter, AnyOrder, AlwaysEnds, CanExitEarly>, _>(
         [3u32, 1, 4],
-        "each sensor reports once per sweep, and the sensors report in no fixed order",
+        "a literal array: each item once, and it ends; AnyOrder is weaker than its written order",
     );
+    // A total does not depend on the order, so `sum` takes these readings.
     assert_eq!(sum().fold_wrapped(readings), Some(Sum(8)));
     // A running total depends on the order, so `Running` rejects these readings.
 
-    // These ticks arrive in a fixed order, so a running total is correct.
-    let ticks = declare::<machines::execution::Plain, _>(
-        [3u32, 1, 4],
-        "the clock sends each tick once, and a tick arrives after the tick before it",
-    );
+    // A stand-in for clock ticks, which arrive in a fixed order. An array carries `Plain`,
+    // so it needs no claim.
+    let ticks = machines::iter::IntoIterator::into_iter([3u32, 1, 4]);
     let running: Vec<Sum<u32>> = ticks.through(Running(sum())).collect();
     assert_eq!(running, [Sum(3), Sum(4), Sum(8)]);
 }
@@ -276,16 +270,17 @@ fn snippet_classify() {
     assert_eq!(core::mem::size_of_val(&classify), 0); // fused away
     let statuses = declare::<machines::execution::Plain, _>(
         [200u16, 404],
-        "each response is read once, in the order the server sends them",
+        "a literal array: each item once, in its written order, and it ends",
     );
     let flags: Vec<bool> = statuses.through(classify).collect();
     assert_eq!(flags, [false, true]);
 }
 
+#[cfg(feature = "derive")]
 #[test]
 fn snippet_cata() {
     use machines::cata::{pair, FoldAlg};
-    use machines_derive::Recursive;
+    use machines::Recursive;
 
     #[derive(Recursive)]
     enum Expr {

@@ -3,7 +3,9 @@
 
 use ::machines::mtd::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use ::machines::mtd::execution::{ByHand, Plain};
-use ::machines::mtd::fold::{count, last, max, min, product, reduce, sum, FoldFrom, Last, Max, Min, Sum};
+use ::machines::mtd::fold::{
+    count, last, max, min, product, reduce, sum, FoldFrom, Last, Max, Min, Sum,
+};
 use ::machines::mtd::prelude::*;
 
 #[test]
@@ -35,7 +37,9 @@ fn a_text_is_read_in_order() {
     assert_eq!(shout, "QUIET");
     let joined: Box<str> = "a-b".split('-').collect();
     assert_eq!(&*joined, "ab");
-    let path: ::std::path::PathBuf = ::machines::mtd::path::Path::new("/usr/lib").components().collect();
+    let path: ::std::path::PathBuf = ::machines::mtd::path::Path::new("/usr/lib")
+        .components()
+        .collect();
     assert_eq!(path, ::machines::mtd::path::Path::new("/usr/lib"));
     let longest =
         reduce::<Max<usize>>().fold_wrapped("to be or not".split(' ').map(|w| Max(w.len())));
@@ -82,15 +86,17 @@ fn folds_are_machines() {
     let seen = FoldFrom(String::new()).fold(t.split(' '));
     assert_eq!(seen, "abc");
     // One pass, two answers: machines compose where methods cannot.
-    let mean =
-        ::machines::mtd::machines::Pair(count(), sum()).map_footnote(|(n, Sum(total))| total / n as u32);
+    let mean = ::machines::mtd::machines::Pair(count(), sum())
+        .map_footnote(|(n, Sum(total))| total / n as u32);
     assert_eq!(mean.fold_wrapped(1u32..=5), Some(3));
     // The crate's totals saturate (or check), in every order.
     assert_eq!(sum().fold(vec![u8::MAX, 1]), Sum(u8::MAX));
     let secs = |s| ::machines::mtd::time::Duration::from_secs(s);
     assert_eq!(sum().fold(vec![secs(1), secs(2)]), Sum(secs(3)));
-    let wrapped =
-        ::machines::mtd::collections::HashSet::from([::machines::mtd::num::Wrapping(200u8), ::machines::mtd::num::Wrapping(100)]);
+    let wrapped = ::machines::mtd::collections::HashSet::from([
+        ::machines::mtd::num::Wrapping(200u8),
+        ::machines::mtd::num::Wrapping(100),
+    ]);
     assert_eq!(
         (
             sum().fold(wrapped.clone()).0 .0,
@@ -154,9 +160,10 @@ fn a_list_written_by_hand_claims_nothing_until_sorted() {
     let mut v: Vec<u32, ByHand> = Vec::new();
     v.push(3);
     v.push(1);
-    v.insert(0, 2);
-    assert_eq!(v.pop(), Some(1));
-    v.retain(|x| *x > 0);
+    v.push(2);
+    // A list written by hand has no end and no positions: `retain` takes an item out.
+    v.retain(|x| *x != 1);
+    assert!(!v.contains(&1));
     let from_std: Vec<u32, ByHand> = Vec::from(::std::vec![9u32]);
     // std's `extend`: a fold into the list.
     let _ = Some(5u32).into_iter().fold(&mut v);
@@ -220,10 +227,11 @@ fn every_std_path_is_here() {
 }
 
 /// `#[derive(Finite)]`: variants numbered in declaration order, and the round trip.
+#[cfg(feature = "derive")]
 #[test]
 fn a_fieldless_enum_is_finite() {
     use ::machines::mtd::base::Finite;
-    #[derive(Clone, Copy, PartialEq, Eq, Debug, ::machines_derive::Finite)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, ::machines::Finite)]
     enum Mode {
         Start,
         Field,
@@ -233,4 +241,36 @@ fn a_fieldless_enum_is_finite() {
     let all: Vec<Mode> = (0..Mode::N).map(Mode::from_index).collect();
     assert_eq!(all, vec![Mode::Start, Mode::Field, Mode::Quoted]);
     assert!(all.iter().all(|m| Mode::from_index(m.index()) == *m));
+}
+
+/// A list compares with an array by position, and an empty map needs no `Default` of its
+/// keys or values.
+#[test]
+fn a_list_equals_an_array_and_an_empty_map_is_default() {
+    struct Key(u8);
+    impl ::machines::mtd::cmp::PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl ::machines::mtd::cmp::Eq for Key {}
+    impl ::machines::mtd::cmp::PartialOrd for Key {
+        fn partial_cmp(&self, other: &Self) -> Option<::machines::mtd::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl ::machines::mtd::cmp::Ord for Key {
+        fn cmp(&self, other: &Self) -> ::machines::mtd::cmp::Ordering {
+            self.0.cmp(&other.0)
+        }
+    }
+    // Claims: `Key` compares its one byte, so equal keys stay equal and the order is the
+    // byte's on every run.
+    impl ::machines::mtd::execution::StableEq for Key {}
+    impl ::machines::mtd::execution::StableOrd for Key {}
+    let list: Vec<u32> = vec![3, 1, 4];
+    assert_eq!(list, [3, 1, 4]);
+    // `Key` has no `Default`, so this compiles only if the map's `Default` needs none.
+    let map: ::machines::mtd::collections::BTreeMap<Key, Key> = ::std::default::Default::default();
+    assert!(map.is_empty());
 }

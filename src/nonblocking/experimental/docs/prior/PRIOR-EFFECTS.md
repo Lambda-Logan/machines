@@ -636,7 +636,8 @@ and a group is joined before what follows. Differences:
 4. **Exceptions.** Haxl keeps the left exception by staying `Blocked`; the design's "await in program
    order" does the same job for all answers.
 5. **Guarantees.** ADo's theorems (4.1 to 4.3) are about its cost measure. Neither paper proves the
-   transformation meaning-preserving for Haxl. `Plans.agda`'s `exec-is-seq` is that missing theorem.
+   transformation meaning-preserving for Haxl. `Plans.Core.Sound.exec-is-seq` is that missing
+   theorem.
 
 ### (b) The correct name of `query`, the command barrier, discardable and copyable
 
@@ -678,16 +679,16 @@ the sequential one from a commutation hypothesis. What exists:
   transformer); choice trees Lemma 7.1 (permutation of the pool); AEff (non-confluent by its own
   examples); Haxl (asserted); Xie et al. (open).
 
-So `exec-is-seq` is, as far as this reading goes, new as a statement about schedules, and its
-hypothesis is exactly Kammar–Plotkin's Swap condition restricted to the queries.
+So `Plans.Core.Sound.exec-is-seq` is, as far as this reading goes, new as a statement about
+schedules, and its hypothesis is exactly Kammar–Plotkin's Swap condition restricted to the queries.
 
 ### (d) Does any source prove the in-order adapter?
 
 No. Haxl delivers per round after a full join and names per-result resumption as future work. Xie et
 al.'s rule returns the array in index order by definition. AEff delivers interrupts in broadcast
 order and proves nothing about it. Interaction trees, choice trees and Bahr–Hutton have no
-reorder buffer. `Ordered.agda` (`run-ref`, `ordered-prefix`, `map-async-is-map`) has no counterpart
-in this cluster.
+reorder buffer. `Ordered.agda` (`Ordered.run-ref`, `Ordered.ordered-prefix`,
+`Ordered.NoFeedback.map-async-is-map`) has no counterpart in this cluster.
 
 ### (e) What the Agda effort should cite, port, or prove itself
 
@@ -713,15 +714,15 @@ in this cluster.
 
 **Prove (not found anywhere).**
 * Parallel run under the barrier discipline equals the sequential run, given `QueriesCommute`
-  (`exec-is-seq`): done; state it as "queries form a commutative sub-theory" and add the remark that
-  it is not centrality.
+  (`Plans.Core.Sound.exec-is-seq`): done; state it as "queries form a commutative sub-theory" and
+  add the remark that it is not centrality.
 * The same for nested groups (ADo's tree), if the macro ever grows them.
 * The in-order adapter (`Ordered.agda`): done; it is the one result with no prior statement.
 * Cancellation: discardable implies orphan-safe, and commutative does not (`Cancel.agda`): done; name
   the tags after Führmann.
 * `Cached`: sound iff the cached operations are copyable. Not yet stated in the Agda headers I read.
 * Replay for `first!` as refinement of a choice (the log is a resolution): `Race.agda` has
-  `live-is-replay`; the link to choice trees' `refine h t ≲ t` is a citation, not a port.
+  `Race.Loop.live-is-replay`; the link to choice trees' `refine h t ≲ t` is a citation, not a port.
 
 ## 13. Still unread, and why
 

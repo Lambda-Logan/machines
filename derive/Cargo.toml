@@ -5,6 +5,10 @@ edition = "2021"
 license = "MPL-2.0"
 description = "Derive macros for machines: #[derive(Recursive)] and friends."
 repository = "https://github.com/Lambda-Logan/machines"
+readme = "README.md"
+rust-version = "1.80"
+keywords = ["derive", "fold", "recursion-schemes", "catamorphism", "machines"]
+categories = ["development-tools::procedural-macro-helpers"]
 
 [lib]
 proc-macro = true

@@ -1,7 +1,7 @@
 //! Barriers per resource: a command orders only the lines on its own resource.
-// This file uses std's iterators and collections, not the crate's.
-// The experimental module puts its contracts on the loop that runs the
-// requests, not on the iterators that feed it, so the iterators need none.
+// This file uses std's iterators and collections, not the crate's. The experimental module
+// takes and gives the crate's lists, which carry their contracts. This file builds them with
+// `machines::vec!`, and reads them in std with `into_std`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(feature = "experimental")]
 use machines::nonblocking::experimental::*;
@@ -86,7 +86,7 @@ plan! {
         let line: Handle<NextLine> = spawn!(NextLine);
         let after: Handle<Load> = spawn!(Load(k));
         let b = wait!(before);
-        let _s = wait!(saved);
+        wait!(saved);
         let l = wait!(line);
         let a = wait!(after);
         (b, l, a)
@@ -161,7 +161,12 @@ fn on_one_resource_a_command_is_still_a_barrier_and_others_run_beside_it() {
     let mut cx = Cx::<Req, Got>::default();
     let mut st = save_read_load::start(3);
     assert_eq!(save_read_load::run(&mut st, &mut cx), None);
-    let started: Vec<Req> = cx.requests().into_iter().map(|(_, r, _)| r).collect();
+    let started: Vec<Req> = cx
+        .requests()
+        .into_std()
+        .into_iter()
+        .map(|(_, r, _)| r)
+        .collect();
     assert_eq!(started, vec![Req::Load(Load(3)), Req::NextLine(NextLine)]);
     assert_eq!(cx.held(), 2);
 }
@@ -244,7 +249,7 @@ mod mislabelled {
         pub fn spawn_put_get() -> u32 in R, G {
             let p: Handle<Put> = spawn!(Put(5));
             let g: Handle<Get> = spawn!(Get);
-            let _ = wait!(p);
+            wait!(p);
             let v = wait!(g);
             v
         }
@@ -285,7 +290,7 @@ mod labelled {
         pub fn spawn_put_get() -> u32 in R, G {
             let p: Handle<Put> = spawn!(Put(5));
             let g: Handle<Get> = spawn!(Get);
-            let _ = wait!(p);
+            wait!(p);
             let v = wait!(g);
             v
         }
@@ -313,8 +318,8 @@ fn a_resource_wrongly_named_reorders_and_the_reversing_bin_shows_it() {
     }
     // Named rightly, the get waits for the put: written one after the other, or side by side.
     assert_eq!(go!(labelled, labelled::put_get::start()), 5);
-    // Named wrongly, even code written one after the other is not ordered: the two asks use
-    // no answer of each other's, so `plan!` starts them together, trusting the claim.
+    // Named wrongly, even code written one after the other is not ordered. The two asks use
+    // no answer of each other's, so `plan!` trusts the claim and starts them together.
     assert_eq!(go!(mislabelled, mislabelled::put_get::start()), 0);
     assert_eq!(go!(labelled, labelled::spawn_put_get::start()), 5);
     assert_eq!(
@@ -328,20 +333,20 @@ fn a_resource_wrongly_named_reorders_and_the_reversing_bin_shows_it() {
 fn every_plan_here_agrees_with_its_direct_form() {
     (0..100).for_each(|seed| {
         let (m, d) = (Shop::typing(&[1, 2]), Shop::typing(&[1, 2]));
-        assert_eq!(traced(read_and_price::start(), sim(&m, seed)), {
-            let (o, a) = direct(sim(&d, seed), read_and_price::direct);
-            (Some(o), a)
-        });
+        // One deterministic runner: the two runs start the requests in one order.
+        let (o, a) = traced(read_and_price::start(), sim(&m, seed));
+        let (want, b) = direct(sim(&d, seed), read_and_price::direct);
+        assert_eq!((o, a.into_std()), (Some(want), b.into_std()), "seed {seed}");
         let (m, d) = (Shop::typing(&[1, 2]), Shop::typing(&[1, 2]));
-        assert_eq!(traced(two_lines::start(), sim(&m, seed)), {
-            let (o, a) = direct(sim(&d, seed), two_lines::direct);
-            (Some(o), a)
-        });
+        // One deterministic runner: the two runs start the requests in one order.
+        let (o, a) = traced(two_lines::start(), sim(&m, seed));
+        let (want, b) = direct(sim(&d, seed), two_lines::direct);
+        assert_eq!((o, a.into_std()), (Some(want), b.into_std()), "seed {seed}");
         let (m, d) = (Shop::typing(&[1]), Shop::typing(&[1]));
-        assert_eq!(traced(save_read_load::start(3), sim(&m, seed)), {
-            let (o, a) = direct(sim(&d, seed), |cx, p| save_read_load::direct(cx, p, 3));
-            (Some(o), a)
-        });
+        // One deterministic runner: the two runs start the requests in one order.
+        let (o, a) = traced(save_read_load::start(3), sim(&m, seed));
+        let (want, b) = direct(sim(&d, seed), |cx, p| save_read_load::direct(cx, p, 3));
+        assert_eq!((o, a.into_std()), (Some(want), b.into_std()), "seed {seed}");
         assert_eq!(*m.seen.borrow(), *d.seen.borrow(), "seed {seed}");
     });
 }

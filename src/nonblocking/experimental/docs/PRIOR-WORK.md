@@ -98,7 +98,7 @@ ApplicativeDo's default heuristic restricted to flat runs [agent]. Differences:
 ApplicativeDo builds a tree (two dependent chains side by side), looks through pure `let`s,
 and is licensed by an unchecked law; Haxl requires every request to be read-only and has no
 counterpart of `command`. Neither paper proves the transformation meaning-preserving (their
-theorems are about cost); `Plans.exec-is-seq` is that theorem.
+theorems are about cost); `Plans.Core.Sound.exec-is-seq` is that theorem.
 
 ## What nobody was found to have proved
 
@@ -118,8 +118,8 @@ theorems are about cost); `Plans.exec-is-seq` is that theorem.
   conditions: read-only; "did not happen" atomic cancel (Trio, Kotlin, CQS); idempotent and
   retried. `Cancel.agda` proves the read-only branch; the atomic branch should be added as
   an alternative hypothesis [agent].
-* **Replay.** `Race.live-is-replay` and `replay-determined` match Durable Functions Lemmas
-  6.5 and 6.6 (hand proofs). No source models divergence detection; Temporal's documented
+* **Replay.** `Race.Loop.live-is-replay` and `Race.replay-determined` match Durable Functions
+  Lemmas 6.5 and 6.6 (hand proofs). No source models divergence detection; Temporal's documented
   check compares a command's kind and name, not its arguments [agent].
 * **`plan!`.** Best prior proof: Ikebuchi, Erbsen, Chlipala (`ClConv.v`, no admits): strong
   bisimulation on labels, per program, terminating programs only. `Defun.code-simulates` is

@@ -499,8 +499,8 @@ missed it. It is the closest prior treatment of the crate's *order* clause, `Per
 * Not there: duplicates or idempotence; finiteness; subtyping or any order between trace
   types; the converse; a mechanization. Feedback cycles are excluded.
 * **[mine]** `Square.Keyed.SameK` is the data-trace type with `D = {(k, k)}`, and
-  `keyed-sound` is Theorem 4.2 for one fold. `keyed-complete` (the converse) is not in the
-  paper.
+  `Square.Keyed.keyed-sound` is Theorem 4.2 for one fold. `Square.Keyed.keyed-complete` (the
+  converse) is not in the paper.
 
 **Flo** (Laddad, Cheung, Hellerstein, Milano; arXiv 2411.08274) [read]. The paper behind
 Hydro's boundedness marker.
@@ -579,14 +579,14 @@ spectrum. No retries, no finite/infinite clause. Not mechanized.
 | `Square.Laws.sound` | Cubical `Rec`; mathlib `Perm.foldr_eq`; math-comp `perm_big`, `eq_big_idem`; stdpp `set_fold_proper`; Hydro Lean `PoolFold` | **same theorem**, five encodings | laws of the step ⇒ the fold is blind to the corner's relation |
 | `Square.Laws.complete` (blind ⇒ laws) | Li–Lee Thm. 3.3 | **analogy** | the one converse found; about a merge, not a step; paper proof |
 | `Square.Same` (`swap`, `retry`) | Cubical `LFSet` paths `comm`, `dup` | **same generators** | the crate's relation is the setoid presentation of the HIT |
-| `set-exact`, `stutter-exact` | Hydro Lean's two setoids; Choudhury–Fiore Thm. 6.8 for bags | **special case / analogy** | Hydro takes the characterisation as the definition; the crate derives it from generators |
+| `Square.set-exact`, `Square.stutter-exact` | Hydro Lean's two setoids; Choudhury–Fiore Thm. 6.8 for bags | **special case / analogy** | Hydro takes the characterisation as the definition; the crate derives it from generators |
 | `Square.absorb` | Hydro `foldl_dedup_of`, and the `VerusIdempotentProof` doc comment | **same** | with no order, a repeat in place is a repeat anywhere |
 | `Per<Across, Within>`, `Square.Keyed` | data-trace types `(A, D)` with `D = {(k,k)}`; Hydro `KeyedStream`; Gomes's `hb-consistent` | **same** (one level) | Mazurkiewicz traces; a step must commute on independent letters |
-| `Per` nested, `AfterRekey`, `rekey-demotes` | — | not found | — |
+| `Per` nested, `AfterRekey`, `Keyed.rekey-demotes` | — | not found | — |
 | finiteness: subsets of {halts, stalls, endless} | Flo and Hydro `B ≤ U` | **special case**: two points of seven | `Bounded` ≈ {halts}; `Unbounded` ≈ no promise; no `stalls` atom, no "never ends" as a need |
 | "a fold reads to the end, so it refuses endless" | Flo: `fold` withholds output until the input is fixed; Hydro `IsBounded` on `first`, `collect_vec`, etc. | **same idea** | a bound at the consumer |
 | `filter` of an endless stream may stall | Paulin-Mohring: `filter`'s output is finite or infinite, undecidably, which is why streams carry a silent step | **analogy** [mine] | "stalls" is `Eps` for ever |
-| adapter relations, `Image`, `Preimage`, `galois` | Hydro `PreserveOrderIfBounded` is one such table entry | **not found** as a relation with adjoints | — |
+| adapter relations, `Image`, `Preimage`, `Lattice.galois` | Hydro `PreserveOrderIfBounded` is one such table entry | **not found** as a relation with adjoints | — |
 | exit clause (`CanExitEarly`, `MustFinish`, `SoFar`) | Flo eager execution; Li–Lee Def. 5.7; CALM monotonicity; data-trace Def. 3.6; Hydro Lean `PoolLe` | **analogy** | each says the answer on a part is consistent with the answer on the whole; none is a clause compared between a producer and a consumer |
 | "stronger never hurts", clause by clause | Fegaras–Maier `⪯`; Flo's `≤`; Hydro `Weaker*Than` | **same**, per clause | no source has the four-clause product |
 
@@ -607,7 +607,8 @@ and for the product of four.
 * **Finiteness: found as a two-point clause** (Flo, Hydro). Three atoms with `stalls`, the
   powerset order, "never ends" as a need, and adapters as relations: not found.
 * **Exit: not found as a contract clause.**
-* **The converse (`complete`): not found mechanized.** Li–Lee have it on paper for merges.
+* **The converse (`Square.Laws.complete`): not found mechanized.** Li–Lee have it on paper
+  for merges.
 
 ---
 
@@ -812,8 +813,8 @@ pipeline with no new input until empty, then project", which completion function
 | answers given in asking order | IronFleet `NewSingleMessage` (`seqno == last + 1`); the reorder buffers of 2.3, 2.4; Badban's receiving window | **same rule** | deliver from the head only |
 | buffering an early answer | Badban's receiving window; a reorder buffer | **same** | IronFleet has no buffer (window 1) |
 | `queue σ = reqs (slots σ) ++ waiting σ` | Badban's `φ`; Verdi's `revertNetwork`; IronFleet's `FindHashTable` | **same kind of map** | state ↦ the queue it stands for, without flushing |
-| `run-ref` | Verdi `reachable_revert_step`; Hosabettu's diagram | **same shape** | one arrival = `k ≥ 0` reference steps, `k` the length of the drained prefix |
-| `head-waiting` | Lee–Kang's dequeue precondition; `UnAckedListExceedsNumPacketsAcked` | **same** | after a step the head entry is not complete |
+| `Ordered.run-ref` | Verdi `reachable_revert_step`; Hosabettu's diagram | **same shape** | one arrival = `k ≥ 0` reference steps, `k` the length of the drained prefix |
+| `Ordered.head-waiting` | Lee–Kang's dequeue precondition; `UnAckedListExceedsNumPacketsAcked` | **same** | after a step the head entry is not complete |
 | a slot's number is consecutive from the head | `UnAckedListsSequential`; Verdi `sequence_sane`, `sequence_equality` | **same**, and it is the part `Ordered.agda` assumes by representation | — |
 | window | sliding window; buffer capacity; Kahn–MacQueen's anticipation coefficient (section 4.1) | **same** | at most `window` asked and not given back; changing it does not change the result |
 | completion functions | — | **mismatch** | see below |
@@ -967,7 +968,7 @@ per program, a strong bisimulation, for terminating programs.
 | the state is plain data | Reynolds's `CONT`; the papers of 3.2 | **same idea** | a closure becomes a tag and its free variables; `apply` becomes `step` |
 | `Defun.decode` | Reynolds's `cont(c_new, a) = c_old(a)` | **same** | the meaning of a state is the continuation it stands for |
 | `Defun.code-simulates` | Ikebuchi `equiv'` | **same shape** | an inductive relation between a machine state and a term, one case per constructor |
-| `Poly.Sim` versus `bisimulation` | — | **special case** | `Sim` is one-directional; for a deterministic machine and a term the converse follows, and Ikebuchi states it |
+| `Poly.Run.Machine.Sim` versus `bisimulation` | — | **special case** | `Sim` is one-directional; for a deterministic machine and a term the converse follows, and Ikebuchi states it |
 | independence groups, `each!` | — | **not covered** by any source here | their sources are sequential |
 | `call!` recursion | `nat_rect`/`list_rec` with fuel | **special case** | structural recursion only |
 | "a copy of the state resumes" | — | not stated anywhere I read | immediate once `step` is a function |
@@ -1075,7 +1076,7 @@ Theorem (Determinism of Threshold Queries, ch. 5). A threshold query that return
 | order-needing logic behind `Ordered` gets one answer on every schedule | Kahn principle (Lynch–Stark Thm. 2) | **special case** [mine]: each numbered request is a channel with one producer; the adapter reads channels in a fixed order, one at a time | the world is a function of the request; fairness for the whole answer |
 | `first!` is not deterministic | Kahn–MacQueen's single-producer rule; a read waiting on two channels is outside the model | **same** | — |
 | logic needing no order (`Raced`) gets one answer | LVars Determinism; Li–Lee Cor. 3.5; Gomes `convergence`; `Square.Laws.sound` | **same** | the step commutes; with repeats, is idempotent too |
-| independent `ask!`s and `each!` equal the sequential run (`Plans.exec-is-seq`) | LVars Independence + Strong Local Confluence; Musketeer 4.1 + 6.1; reduction Thm. 1 (par to seq under mover types) | **analogy** | queries commute with queries, answers included (`QueriesCommute`) |
+| independent `ask!`s and `each!` equal the sequential run (`Plans.Core.Sound.exec-is-seq`) | LVars Independence + Strong Local Confluence; Musketeer 4.1 + 6.1; reduction Thm. 1 (par to seq under mover types) | **analogy** | queries commute with queries, answers included (`QueriesCommute`) |
 | the window and `Capped` change nothing | Kahn–MacQueen's anticipation coefficient | **same** | untimed; a cap is a schedule |
 | a lost answer stalls; nothing overtakes it | quasi-determinism | **analogy** [mine] | the result is the reference run or a prefix of it |
 | `map_async` is `map` | Stream Types Thm. 3.3; Kahn | **special case** | no feedback |
@@ -1152,7 +1153,7 @@ Iris; Gomes et al. is Isabelle.
 
 | design piece | their object | relation | precise statement |
 |---|---|---|---|
-| `Race.live-is-replay` | DF Lemma 6.6 with 6.5 | **same** | the state after a live run is the replay of its log |
+| `Race.Loop.live-is-replay` | DF Lemma 6.6 with 6.5 | **same** | the state after a live run is the replay of its log |
 | `Race.replay-determined` | DF Lemma 6.5 | **same** | the state is a function of the log |
 | determinism of the logic | DF: a deterministic calculus; R–V: no nondeterminism in λFAIL; Temporal: asked of the user | **same hypothesis, enforced differently** | in the design the logic is a step function on plain data |
 | divergence detection | Temporal's command/event comparison | **same check, informally** | DF does not model it; no formal model found |
@@ -1231,14 +1232,14 @@ seen" **[mine: the grouping]**:
 
 `Cancel.agda` [read] proves the first and refutes a weaker reading:
 
-* `QueryNotEnough`: `Hit` commutes with every query and increments a counter; a later
+* `Cancel.QueryNotEnough`: `Hit` commutes with every query and increments a counter; a later
   `Report` answers 1 if the orphan ran and 0 if it was cancelled. So "the orphan is a query"
   (commutes with queries) is too weak.
-* `orphan-readonly`: if `∀ d → nxt q d ≡ d`, not running `q` changes no later answer and not
-  the world. `readonly⇒commute`: read-only queries commute.
-* `dead-arrivals-invisible`: an arrival that changes nothing and asks nothing can be removed
-  from any log.
-* `cancelled-exit`: a stream with arrivals removed is a part (`SoFar`); it meets exactly the
+* `Cancel.World.orphan-readonly`: if `∀ d → nxt q d ≡ d`, not running `q` changes no later
+  answer and not the world. `Cancel.World.readonly⇒commute`: read-only queries commute.
+* `Cancel.Logic.dead-arrivals-invisible`: an arrival that changes nothing and asks nothing can
+  be removed from any log.
+* `Cancel.cancelled-exit`: a stream with arrivals removed is a part (`SoFar`); it meets exactly the
   needs that are not refused and do not need the whole.
 
 | the design's parts | prior statement | relation |
@@ -1277,19 +1278,19 @@ Mazurkiewicz-trace types. Meertens (1986) for the rule.
 1. **Exactness, mechanized.** `Square.Laws.exact`: a fold is blind to a corner's relation
    exactly when its step keeps that corner's laws. Every mechanization read has the
    sufficient direction only. Li–Lee have both directions on paper, for a merge.
-2. **The fourth corner told apart from the band.** `stutter-exact` and `not-a-band`. Hydro
-   Lean has the same corner by definition; Fegaras–Maier and (by inference) Bunkenburg have
-   the band. No source compares them.
-3. **The corner relations from generators.** `Same` is generated by `swap` and `retry`, and
-   `set-exact`, `stutter-exact` derive the characterisations. Hydro Lean defines the classes
-   by their characterisations.
+2. **The fourth corner told apart from the band.** `Square.stutter-exact` and
+   `Square.not-a-band`. Hydro Lean has the same corner by definition; Fegaras–Maier and (by
+   inference) Bunkenburg have the band. No source compares them.
+3. **The corner relations from generators.** `Square.Same` is generated by `swap` and `retry`,
+   and `Square.set-exact`, `Square.stutter-exact` derive the characterisations. Hydro Lean
+   defines the classes by their characterisations.
 4. **Finiteness as a lattice.** Subsets of {halts, stalls, endless} under inclusion, against
    Flo's and Hydro's two points. `stalls` as an atom, "never ends" as a need, and the
    refusal of the empty set have no counterpart.
 5. **Adapters as relations on atoms**, with image and universal preimage adjoint
    (`Lattice.galois`). Not found.
 6. **The exit clause**, and its tie to order (`Cutting`). Not found as a clause.
-7. **Keyed order at several levels** (`Per` nested, `AfterRekey`, `rekey-demotes`). Hydro
+7. **Keyed order at several levels** (`Per` nested, `AfterRekey`, `Keyed.rekey-demotes`). Hydro
    and data-trace types have one level.
 8. **The four clauses as one product order with one `Satisfies`.** Each source has one or
    two clauses.
@@ -1338,10 +1339,10 @@ Against `Ordered.agda`:
 
 | item | `Ordered.agda` | gap |
 |---|---|---|
-| safety | `arrive-ref`, `run-ref`: `ref (length given + n) … ≡ given ++ ref n …` | none. It is the same theorem in equational form; `k` is `length given`. It is stated for every `σ`, not only reachable ones, so it needs no invariant |
-| corollary | `ordered-prefix` | none |
-| `I3` | `head-waiting` | none |
-| liveness | `ordered-whole` (nothing left ⇒ the whole), `map-async-is-map` (no feedback, every number occurs) | with feedback, "fair schedule ⇒ whole" is not proved |
+| safety | `Ordered.arrive-ref`, `Ordered.run-ref`: `ref (length given + n) … ≡ given ++ ref n …` | none. It is the same theorem in equational form; `k` is `length given`. It is stated for every `σ`, not only reachable ones, so it needs no invariant |
+| corollary | `Ordered.ordered-prefix` | none |
+| `I3` | `Ordered.head-waiting` | none |
+| liveness | `Ordered.ordered-whole` (nothing left ⇒ the whole), `Ordered.NoFeedback.map-async-is-map` (no feedback, every number occurs) | with feedback, "fair schedule ⇒ whole" is not proved |
 | `I1`, `I2` | not stated: a slot carries its own number, and `mark` marks every slot with that number | the model cannot show Rust's offset arithmetic (`head + offset`) finds the right slot. This is where Verdi and IronFleet spend their invariants |
 | `I4` | not proved (REPORT says so) | `fill` enforces it; a three-line lemma |
 | `I5` | by construction | a dishonest bin cannot be expressed |
@@ -1353,8 +1354,8 @@ reachability hypothesis. Verdi's simulation holds on reachable states only.
 
 ### (c) The `plan!` correctness theorem, by analogy
 
-Style: Ikebuchi et al.'s `equiv` and `equiv_is_bisimulate`. `Poly.Sim` is already their
-`equiv'` without the one-step look-ahead.
+Style: Ikebuchi et al.'s `equiv` and `equiv_is_bisimulate`. `Poly.Run.Machine.Sim` is
+already their `equiv'` without the one-step look-ahead.
 
 * **Source.** The plan as a term: a free monad whose node is a *group* (the requests written
   before any of their answers is used: consecutive independent `ask!`s, or one `each!`) with
@@ -1366,7 +1367,7 @@ Style: Ikebuchi et al.'s `equiv` and `equiv_is_bisimulate`. `Poly.Sim` is alread
 * **Hypotheses.** Every request has some answer (their `all_effects_possible`). No loops.
   For `call!`: fuel, or a coinductive bisimulation in place of the inductive relation.
 * **Corollaries.** (1) Against any world, running the machine gives the term's result
-  (`Poly.machine-runs-plan`). (2) A copy of the state resumes to the same end, because
+  (`Poly.Run.Machine.machine-runs-plan`). (2) A copy of the state resumes to the same end, because
   `step` is a function of the state.
 * **Form.** Two choices.
   * Per program, a certificate the macro emits, as in Ikebuchi et al. Nothing about the
@@ -1378,7 +1379,7 @@ Style: Ikebuchi et al.'s `equiv` and `equiv_is_bisimulate`. `Poly.Sim` is alread
     first-order from the start (code and an environment), which works because a plan's
     continuations are not first-class values.
 
-Against `Defun.agda`: `code-simulates` is this theorem for straight-line code with branches
+Against `Defun.agda`: `Defun.code-simulates` is this theorem for straight-line code with branches
 and one request per node. It needs no functional extensionality (Ikebuchi's needs it,
 because their final states are equalities of functions). Open: groups and `each!`; `call!`;
 `first!`; the two-sided statement written out (it follows, since both sides are
@@ -1390,7 +1391,7 @@ Style: Durable Functions, Lemmas 6.5–6.7.
 
 * **Theorem (record/replay).** For every logic `step`, world and schedule, the logic's state
   after a live run equals `feed step s₀ log`, `log` the numbered arrivals of that run.
-  (`Race.live-is-replay`; DF Lemma 6.6.)
+  (`Race.Loop.live-is-replay`; DF Lemma 6.6.)
 * **Corollary (deterministic replay).** Two runs with the same log end in the same state.
   (`Race.replay-determined`; DF Lemma 6.5.) The Agda version is stronger in one respect:
   the two runs may be against different worlds with different state types.
@@ -1413,7 +1414,7 @@ Cancelling an orphaned request is unobservable when all three hold:
 1. **World:** the request is read-only, **or** the world's cancel is atomic (the request
    either completed or did not happen).
 2. **Logic:** its answer is dead (it would change no state and ask nothing).
-3. **Contract:** the consumer's need does not require the whole (`cancelled-exit`).
+3. **Contract:** the consumer's need does not require the whole (`Cancel.cancelled-exit`).
 
 Against prior statements: read-only is RFD 400's footnote case; the atomic alternative is
 Trio's rule for every primitive and Marlow et al.'s rule for interruptible operations; (2)

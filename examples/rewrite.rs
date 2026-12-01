@@ -6,18 +6,30 @@
 //! `Rebuild` gives the input tree back, which is the reflection law
 //! (`Hylo.reflection`).
 //!
-//! A rewrite is a catamorphism into the tree type itself: each node's
+//! A rewrite is a catamorphism into the tree type itself. Each node's
 //! answer is a new node, built from its children's answers and from
-//! nothing else (`Hylo.banana`). `pair_owned(Rebuild, g)` therefore equals
-//! a copy beside the analysis `g` (`Hylo.copy-and-analyze`).
+//! nothing else. `Hylo.foldT` defines this fold on a model tree. That it
+//! is the only such fold, that is initiality, is argued, not proved.
+//! `pair_owned(Rebuild, g)` equals a copy beside the analysis `g`, by the
+//! reflection law and `Hylo.banana` (`Hylo.copy-and-analyze`).
+//!
+//! This file is written as an application is: against `machines::mtd`, in
+//! place of std. The first two lines below do that. `docs/mtd.md` explains
+//! them. The derive is not std's, so `mtd` does not hold it: it is at the
+//! crate root, `::machines::Recursive`, behind the `derive` feature.
+//!
+//! Run it with `cargo run --example rewrite --features derive`.
 //!
 //! Prerequisites: `calc2.rs`, and `hylo.rs` for the consuming fold.
-use machines::cata::{pair, pair_owned, FoldAlg, IntoFoldAlg, Rebuild};
-use machines_derive::Recursive;
+
+#![no_implicit_prelude]
+use ::machines::mtd::prelude::*;
+
+use ::machines::mtd::cata::{pair, pair_owned, FoldAlg, IntoFoldAlg, Rebuild};
 
 pub struct Tag(pub String); // deliberately not Clone
 
-#[derive(Recursive)]
+#[derive(::machines::Recursive)]
 enum Expr {
     Lit(i64),
     Add(Box<Expr>, Box<Expr>),

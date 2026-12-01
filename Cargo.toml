@@ -6,19 +6,27 @@ edition = "2021"
 readme = "README.md"
 license = "MPL-2.0"
 rust-version = "1.80"
-description = "Category theory for Rust's affine reality: lawful duplication, streams and machines with checked contracts, graded functors, mutation-as-lens, and law-first recursion schemes."
-keywords = ["category-theory", "recursion-schemes", "affine", "state-machine", "zero-cost"]
+description = "Replace loops with folds, and check at compile time that a fold's requirements match its stream's contract: order, repeats, ending and early exit. Also recursion schemes over your own trees."
+keywords = ["fold", "iterator", "contracts", "recursion-schemes", "category-theory"]
 categories = ["data-structures", "rust-patterns", "no-std"]
-# The published package carries the code, the two documents that `include_str!` names
-# (README.md and HAZARDS.md) and the licence. It does not carry the proof corpus or the
-# design and research notes: they are large, no `include_str!` names them, and they are in
-# the repository that `repository` points to.
+# The published package carries the code, the licence, `clippy.toml` (a user copies
+# it), and the documents that `include_str!` names: README.md, HAZARDS.md, docs/mtd.md,
+# docs/rewriting.md and docs/known-limits.md. A test also includes
+# examples/experimental_plans.rs. The package does not carry the proof corpora, the
+# design and research notes of `nonblocking::experimental`, the reports, the style
+# checker and its standard, or the repository's own build settings. No `include_str!`,
+# test or build step names them, and they are in the repository that `repository`
+# points to.
 exclude = [
     "src/nonblocking/experimental/docs/",
     "src/nonblocking/experimental/agda/",
     "agda/",
     "reports/",
     "*.log",
+    ".claude/",
+    "scripts/",
+    ".cargo/",
+    "docs/style.md",
 ]
 
 [features]
@@ -43,7 +51,9 @@ proc-macro2 = { version = "1", default-features = false, features = ["span-locat
 all-features = true
 
 [dev-dependencies]
-machines-derive = { path = "derive", version = "0.4.0" }
+# The crate itself, with `derive` on: the doctests and tests then write
+# `machines::Recursive`, as a user does. Cargo drops this line on publish.
+machines = { path = ".", features = ["derive"] }
 # For `examples/experimental_checkout.rs`: the same checkout as an `async fn`, to compare.
 tokio = { version = "1", features = ["rt", "time", "test-util", "macros"] }
 
@@ -71,10 +81,49 @@ required-features = ["experimental"]
 name = "experimental_show_state"
 required-features = ["experimental"]
 
+# These examples write `#[derive(Recursive)]` as an application does, through the
+# `derive` feature: `cargo run --example calc2 --features derive`.
+[[example]]
+name = "calc2"
+required-features = ["derive"]
+
+[[example]]
+name = "hylo"
+required-features = ["derive"]
+
+[[example]]
+name = "mutual"
+required-features = ["derive"]
+
+[[example]]
+name = "rewrite"
+required-features = ["derive"]
+
+[[example]]
+name = "walls"
+required-features = ["derive"]
+
 # The loop finder's own tests run the binary, so they need the same feature.
 [[test]]
 name = "machines_lint_cli"
 required-features = ["lint"]
+
+# The macros compile under `#![no_implicit_prelude]`; it names them through `derive`.
+[[test]]
+name = "no_prelude_macros"
+required-features = ["derive"]
+
+# The derive's witnesses name `machines::Recursive`. In the repository, the self
+# dev-dependency turns `derive` on. Cargo drops that line on publish, and this keeps a
+# plain `cargo test` of the published package building.
+[[test]]
+name = "witnesses"
+required-features = ["derive"]
+
+# `protocol!` and `plan!` compile under `#![no_implicit_prelude]`, against `machines::mtd`.
+[[test]]
+name = "no_prelude_experimental"
+required-features = ["experimental"]
 
 [[bin]]
 name = "machines-lint"

@@ -4,7 +4,8 @@
 //!
 //! A user writes a function whose body is ordinary Rust. Six macros may stand in that body:
 //!
-//! * `spawn!(Request(..))` starts a request and gives a `Handle`.
+//! * `spawn!(Request(..))` starts a request and gives a `Handle`. `spawn!(xs, |x| Request(..))`
+//!   starts one request per item of a collection, and gives a crate `Vec` of handles.
 //! * `wait!(handle)` waits for that handle's answer.
 //! * `ask!(Request(..))` starts a request and waits for its answer.
 //! * `each!(xs, |x| Request(..))` starts one request per item of a collection.
@@ -21,7 +22,8 @@
 //! Every value that lives across a wait is a plan local. A plan local is a `let` with a
 //! written type, or a `let` that a wait initialises. The macro keeps each plan local in a
 //! field of `State`. A name bound any other way does not survive a wait. Code that reads
-//! such a name after a wait is a compile error, and the error names it.
+//! such a name after a wait is a compile error, and the error names it. The section
+//! [Limits](#limits) gives the other rules for such names.
 //!
 //! A plan takes type parameters, with bounds: `fn tries<R: Retry>(r: R) -> .. in Req, Got`.
 //! Its state is then `State<R>`, and a call names the arguments: `call!(tries::<Hold>(..))`.
@@ -39,12 +41,22 @@
 //! `spawn!` aside.
 //!
 //! A plan local is an `Option<T>` field of `State`. The macro moves it into a Rust local
-//! when a block starts, and back into the field when the block hands over. It moves exactly
-//! the locals that the next blocks read. Plainly, the macro copies nothing that no later
-//! block reads. Algebraically, the analysis is liveness over the block graph. The state
-//! machine is the plan term defunctionalised: the state is a pair of code and environment,
-//! and one fixed `step` is `apply`. The proof is `code-simulates` and `code-runs`, in
-//! `src/nonblocking/experimental/agda/Defun.agda` of the `machines` crate.
+//! when a block starts, and back into the field when the block hands over. It keeps each
+//! plan local until the end of its scope in the body as written. So a plan local drops
+//! where it drops in the body as written, and not at the next wait.
+//!
+//! Plainly, the macro moves the locals that are in scope, and that the code did not move
+//! out of. Algebraically, the analysis is liveness over the block graph, bounded by each
+//! local's lexical scope.
+//!
+//! The state machine is the plan term defunctionalised. The state is a pair of code and
+//! environment, and one fixed `step` is `apply`. [`Defun.agda`][defun] proves this for a
+//! model of three instructions only: `ret`, `ask` and `branch`. Its theorems are
+//! `Defun.code-simulates` and `Defun.code-runs`. The model holds no `spawn!`, `wait!`,
+//! `first!`, `each!` or `call!`, and no Rust. The Rust transform, with its lowering of those
+//! five macros, is argued and tested, not proved.
+//!
+//! [defun]: https://github.com/Lambda-Logan/machines/blob/main/src/nonblocking/experimental/agda/Defun.agda
 //!
 //! ## Implementation: the two further copies of the body
 //!
@@ -56,12 +68,50 @@
 //!
 //! The macro emits the body a third time, as `direct`: the body as written, with each wait
 //! blocking until its answer arrives. Plainly, `direct` is the answer the state machine
-//! owes. Algebraically, `direct` is the term and the state machine is its compilation. On
-//! one deterministic runner the two agree, on the answer and on every request the world
-//! sees (`src/nonblocking/experimental/agda/Defun.agda`, `code-runs`).
-//! `machines::nonblocking::experimental::direct` runs the term,
-//! `machines::nonblocking::experimental::traced` runs the machine, and a test compares them
-//! for each plan.
+//! owes. Algebraically, `direct` is the term and the state machine is its compilation.
+//! `machines::nonblocking::experimental::direct` runs the term, and
+//! `machines::nonblocking::experimental::traced` runs the machine. For each plan, a test
+//! compares them on the answer and on every request that the world sees.
+//!
+//! For the `ret`/`ask`/`branch` model, `Defun.code-runs` in [`Defun.agda`][defun] proves
+//! that the two agree on one deterministic runner. For the Rust transform, that agreement is
+//! argued and tested, not proved.
+//!
+//! ## Limits
+//!
+//! The macro reads the body as syntax, without types. These limits follow from that. The
+//! macro rejects each case that it can see, with an error at the user's code.
+//!
+//! * `#[cfg]` on a statement, an expression or a parameter is a compile error. The macro
+//!   cannot keep it on every copy of the body. Put the code in a function, and put the
+//!   `#[cfg]` on that function.
+//! * A macro call hides its tokens, so the macro does not see a `return` or a wait in it.
+//!   The macro accepts only the std macros in the list below, by the last name of the path.
+//!   A call to any other macro is a compile error, outside a closure.
+//! * A `return` or a `?` inside an accepted macro is a compile error, outside a closure.
+//! * A name bound without a written type does not survive a wait. If its scope crosses a
+//!   wait, its type must be `Copy`, or the code must move it before the wait. Otherwise the
+//!   error asks for a written type, `let x: T = ..;`.
+//! * A `let x;` without a value, whose scope crosses a wait, is a compile error. Give it a
+//!   value and a written type.
+//! * The macro sees a move only in the syntax: a function argument, a `let` value, an
+//!   operand, a `return`, and the like. A method call reads its receiver in place, except
+//!   when the method's name starts with `into`, `unwrap` or `expect`.
+//! * The macro does not see a move in an `if` branch, a `match` arm, a loop or a closure.
+//!   The compiler then reports a use of a moved value. Write the move as a function
+//!   argument before the branch, as `drop(x)` or `IntoIterator::into_iter(x)` does.
+//! * A `&self` method whose name starts with `into`, `unwrap` or `expect` reads as a move.
+//!   If no later code reads the local, the macro then does not keep it, and it drops at
+//!   the next wait.
+//! * A temporary in the scrutinee of a `match` or an `if let` drops at the first wait in an
+//!   arm. In the body as written, it drops at the end of the `match`.
+//!
+//! The accepted macros are these. For checks: `assert`, `assert_eq`, `assert_ne`,
+//! `debug_assert`, `debug_assert_eq`, `debug_assert_ne` and `matches`. For panics: `panic`,
+//! `todo`, `unimplemented` and `unreachable`. For text: `format`, `format_args`, `print`,
+//! `println`, `eprint`, `eprintln`, `write`, `writeln` and `dbg`. For values that the
+//! compiler knows: `cfg`, `column`, `concat`, `env`, `file`, `include_bytes`, `include_str`,
+//! `line`, `module_path`, `option_env` and `stringify`. For lists: `vec`.
 // A proc macro over syn's trees, read with std's iterators and kept in std's collections, as
 // `machines-lint` is; its few loops are marked.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -78,6 +128,43 @@ use syn::visit_mut::VisitMut;
 use syn::{parse_quote, Attribute, Block, Expr, Macro, Pat, Stmt, Token, Type, Visibility};
 
 const SUSPEND: [&str; 4] = ["ask", "wait", "first", "call"];
+/// The macros a plan body may call outside a closure, by the last name of their path. The
+/// plan scans their tokens, and none of them hides a `return` of its own. Any other macro
+/// is opaque, and a compile error there.
+const SEEN_THROUGH: [&str; 32] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "cfg",
+    "column",
+    "concat",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "env",
+    "eprint",
+    "eprintln",
+    "file",
+    "format",
+    "format_args",
+    "include_bytes",
+    "include_str",
+    "line",
+    "matches",
+    "module_path",
+    "option_env",
+    "panic",
+    "print",
+    "println",
+    "stringify",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
 
 // ═══════════════════════════════════════════════════════════════ input
 
@@ -109,6 +196,10 @@ impl Parse for Plans {
             let params = Punctuated::<syn::PatType, Token![,]>::parse_terminated(&content)?
                 .into_iter()
                 .map(|p| match *p.pat {
+                    _ if p.attrs.iter().any(is_cfg) => Err(syn::Error::new(
+                        p.span(),
+                        "`#[cfg]` on a plan's parameter: the plan cannot keep it on every copy of the body",
+                    )),
                     Pat::Ident(i) if i.by_ref.is_none() && i.subpat.is_none() => {
                         Ok((i.ident, *p.ty))
                     }
@@ -156,6 +247,29 @@ impl Parse for Plans {
 pub fn plan(input: TS) -> TS {
     let Plans(plans) = syn::parse_macro_input!(input as Plans);
     plans.iter().map(generate).collect::<TokenStream>().into()
+}
+
+/// `#[cfg]` or `#[cfg_attr]`.
+fn is_cfg(a: &Attribute) -> bool {
+    a.path().is_ident("cfg") || a.path().is_ident("cfg_attr")
+}
+/// Each `#[cfg]` and `#[cfg_attr]` in a plan body, outside nested items. The macro emits
+/// the body three times and splits the state machine's copy at each wait. Some of the
+/// pieces it emits drop the attributes of the code they hold. So a `#[cfg]` there can hold
+/// in one copy and not in another, and the macro rejects it.
+#[derive(Default)]
+struct NoCfg(Vec<syn::Error>);
+impl<'a> Visit<'a> for NoCfg {
+    fn visit_attribute(&mut self, a: &'a Attribute) {
+        if is_cfg(a) {
+            self.0.push(syn::Error::new(
+                a.span(),
+                "`#[cfg]` in a plan body: the plan cannot keep it on every copy of the body. \
+                 Move the code into a function, and put `#[cfg]` on that function",
+            ));
+        }
+    }
+    fn visit_item(&mut self, _: &'a syn::Item) {}
 }
 
 // ═══════════════════════════════════════════════════════════════ a called plan
@@ -274,6 +388,143 @@ fn pat_names(p: &Pat) -> Vec<String> {
     n.visit_pat(p);
     n.0
 }
+fn pat_idents(p: &Pat) -> Vec<Ident> {
+    #[derive(Default)]
+    struct Names(Vec<Ident>);
+    impl<'a> Visit<'a> for Names {
+        fn visit_pat_ident(&mut self, i: &'a syn::PatIdent) {
+            self.0.push(i.ident.clone());
+            syn::visit::visit_pat_ident(self, i);
+        }
+    }
+    let mut n = Names::default();
+    n.visit_pat(p);
+    n.0
+}
+
+// ═══════════════════════════════════════════════════════════════ moves
+
+/// A name that raw code moves out of (`true`), or sets again (`false`).
+type Ev = (bool, String);
+
+/// The names that `e` moves on every path through it, and the names it sets again, in the
+/// order it runs them. With `value`, the value of `e` itself is moved (`f(x)`, `let y = x`).
+/// Without it, `e` is read in place (`x.len()`, `&x`, a scrutinee).
+///
+/// The macro reads moves from the syntax alone. Code that runs on some paths only moves
+/// nothing here: the branches of an `if` or a `match`, a closure, a loop body. A move that
+/// the syntax does not show (a method that takes `self`, a pattern that moves a part) is
+/// not seen either. The macro stores such a local back at the next wait, and the compiler
+/// then reports a use of a moved value. So a move that the macro does not see is a compile
+/// error, not a drop at the wrong point.
+fn moves(e: &Expr, value: bool, ev: &mut Vec<Ev>) {
+    use syn::BinOp::*;
+    let all = |xs: &mut dyn Iterator<Item = &Expr>, ev: &mut Vec<Ev>| {
+        xs.for_each(|x| moves(x, true, ev));
+    };
+    match e {
+        Expr::Path(p) => {
+            if let (true, None, Some(i)) = (value, &p.qself, p.path.get_ident()) {
+                ev.push((true, i.to_string()));
+            }
+        }
+        Expr::Paren(p) => moves(&p.expr, value, ev),
+        Expr::Group(g) => moves(&g.expr, value, ev),
+        Expr::Call(c) => {
+            moves(&c.func, false, ev);
+            all(&mut c.args.iter(), ev);
+        }
+        Expr::MethodCall(m) => {
+            // By the naming rules of Rust's API guidelines, these take `self`.
+            let n = m.method.to_string();
+            let by_value = ["into", "unwrap", "expect"]
+                .iter()
+                .any(|p| n.starts_with(p));
+            moves(&m.receiver, by_value, ev);
+            all(&mut m.args.iter(), ev);
+        }
+        Expr::Field(f) => moves(&f.base, false, ev),
+        Expr::Index(i) => {
+            moves(&i.expr, false, ev);
+            moves(&i.index, true, ev);
+        }
+        Expr::Reference(r) => moves(&r.expr, false, ev),
+        Expr::Unary(u) => moves(&u.expr, !matches!(u.op, syn::UnOp::Deref(_)), ev),
+        Expr::Cast(c) => moves(&c.expr, true, ev),
+        Expr::Binary(b) => match b.op {
+            Eq(_) | Ne(_) | Lt(_) | Le(_) | Gt(_) | Ge(_) => {
+                moves(&b.left, false, ev);
+                moves(&b.right, false, ev);
+            }
+            // The right side runs on some paths only.
+            And(_) | Or(_) => moves(&b.left, true, ev),
+            op if is_assign_op(&op) => {
+                moves(&b.right, true, ev);
+                moves(&b.left, false, ev);
+            }
+            _ => {
+                moves(&b.left, true, ev);
+                moves(&b.right, true, ev);
+            }
+        },
+        Expr::Assign(a) => {
+            moves(&a.right, true, ev);
+            match &*a.left {
+                Expr::Path(p) if p.qself.is_none() && p.path.get_ident().is_some() => {
+                    ev.push((
+                        false,
+                        p.path.get_ident().map(Ident::to_string).unwrap_or_default(),
+                    ));
+                }
+                l => moves(l, false, ev),
+            }
+        }
+        Expr::Tuple(t) => all(&mut t.elems.iter(), ev),
+        Expr::Array(a) => all(&mut a.elems.iter(), ev),
+        Expr::Repeat(r) => moves(&r.expr, true, ev),
+        Expr::Struct(s) => {
+            all(&mut s.fields.iter().map(|f| &f.expr), ev);
+            all(&mut s.rest.iter().map(|r| &**r), ev);
+        }
+        Expr::Range(r) => all(&mut r.start.iter().chain(r.end.iter()).map(|x| &**x), ev),
+        Expr::Return(r) => all(&mut r.expr.iter().map(|x| &**x), ev),
+        Expr::Let(l) => moves(&l.expr, false, ev),
+        Expr::If(i) => moves(&i.cond, true, ev),
+        Expr::Match(m) => moves(&m.expr, false, ev),
+        Expr::ForLoop(f) => moves(&f.expr, true, ev),
+        Expr::Block(b) if b.label.is_none() => b.block.stmts.iter().for_each(|s| moves_stmt(s, ev)),
+        Expr::Unsafe(u) => u.block.stmts.iter().for_each(|s| moves_stmt(s, ev)),
+        Expr::Macro(m) => moves_mac(&m.mac, ev),
+        _ => {}
+    }
+}
+fn moves_stmt(s: &Stmt, ev: &mut Vec<Ev>) {
+    match s {
+        Stmt::Local(l) => {
+            let pat = match &l.pat {
+                Pat::Type(pt) => &*pt.pat,
+                p => p,
+            };
+            // `let y = x` moves `x`; `let _ = x` and `let ref y = x` do not, and a
+            // pattern with parts may move a part only.
+            let whole = matches!(pat, Pat::Ident(i) if i.by_ref.is_none() && i.subpat.is_none());
+            if let Some(init) = &l.init {
+                moves(&init.expr, whole, ev);
+            }
+        }
+        Stmt::Expr(e, _) => moves(e, true, ev),
+        Stmt::Macro(m) => moves_mac(&m.mac, ev),
+        Stmt::Item(_) => {}
+    }
+}
+/// `spawn!(r)` moves `r` into the request. Other macros are opaque: they move nothing here.
+fn moves_mac(m: &Macro, ev: &mut Vec<Ev>) {
+    if mac_name(m).as_deref() == Some("spawn") {
+        if let Ok(args) = m.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+            args.iter().for_each(|a| moves(a, true, ev));
+        }
+    }
+}
 
 // ═══════════════════════════════════════════════════════════════ the lowering
 
@@ -294,6 +545,21 @@ struct Env {
     transient: BTreeSet<String>,
     /// Names bound before a wait, still in scope, that do not survive it.
     lost: BTreeSet<String>,
+    /// Plan locals, by name, that the code moved out of on the path to here.
+    moved: BTreeSet<String>,
+    /// Names bound in this block without a written type, in the order bound.
+    bindings: Vec<Binding>,
+}
+/// A name bound without a written type. The plan does not keep it across a wait, so at a
+/// wait inside its scope its value must be `Copy`, or moved.
+#[derive(Clone)]
+struct Binding {
+    id: usize,
+    name: String,
+    /// A local that holds the type of the value, `__type_of(&x)`, if the value is set.
+    witness: Option<Ident>,
+    span: Span,
+    moved: bool,
 }
 impl Env {
     fn local(&self, name: &str) -> Option<&Local> {
@@ -313,6 +579,8 @@ enum Cont {
 #[derive(Default)]
 struct Blk {
     init: BTreeSet<String>,
+    /// The bindings in scope where this block starts: a goto here ends none of them.
+    carried: BTreeSet<usize>,
     guard: TokenStream,
     code: TokenStream,
     mentions: BTreeSet<String>,
@@ -328,6 +596,8 @@ struct GotoRec {
     to: usize,
     here: Vec<String>,
     store: Option<String>,
+    /// The fields whose value the code moved out of, on the path to this goto.
+    moved: BTreeSet<String>,
 }
 struct Lw<'a> {
     pf: &'a PlanFn,
@@ -343,6 +613,8 @@ struct Lw<'a> {
     hint: Option<String>,
     /// What each generated handle stands for.
     desc: BTreeMap<String, String>,
+    /// The bindings already reported as set without a type.
+    reported: BTreeSet<usize>,
 }
 
 type Rest<'b> = Box<dyn FnOnce(&mut Lw, TokenStream, TokenStream, &mut Env) -> TokenStream + 'b>;
@@ -392,10 +664,13 @@ impl<'a> Lw<'a> {
         init.extend(env.here.clone());
         self.blocks.push(Blk {
             init: init.values().map(|l| l.field.clone()).collect(),
+            carried: env.bindings.iter().map(|b| b.id).collect(),
             ..Blk::default()
         });
         let mut lost = env.lost.clone();
         lost.extend(env.transient.iter().cloned());
+        // The bindings stay in scope, but each goto into the new block lets them go, and
+        // checks them there. So the new block has none of them.
         (
             id,
             Env {
@@ -404,20 +679,81 @@ impl<'a> Lw<'a> {
                 here: BTreeMap::new(),
                 transient: BTreeSet::new(),
                 lost,
+                moved: env.moved.clone(),
+                bindings: Vec::new(),
             },
         )
     }
     fn goto(&mut self, env: &Env, to: usize, store: Option<String>) -> TokenStream {
         let id = self.gotos.len();
+        let moved = env
+            .moved
+            .iter()
+            .filter_map(|n| env.local(n).map(|l| l.field.clone()))
+            .collect();
         self.gotos.push(GotoRec {
             from: env.block,
             to,
             here: env.here.values().map(|l| l.field.clone()).collect(),
             store,
+            moved,
         });
         self.blocks[env.block].succ.push(to);
+        // A binding whose scope goes on past this goto: the goto drops it early, so its
+        // value must be `Copy`, or moved already.
+        let carried = self.blocks[to].carried.clone();
+        let mut checks = TokenStream::new();
+        // allow(loop): each binding in scope at this goto.
+        for b in env
+            .bindings
+            .iter()
+            .filter(|b| !b.moved && carried.contains(&b.id))
+        {
+            match &b.witness {
+                Some(w) => checks.extend(
+                    quote!(::machines::nonblocking::experimental::__let_go(#w);),
+                ),
+                None if self.reported.insert(b.id) => self.err(
+                    b.span,
+                    format!(
+                        "`{}` is bound without a value and a type, and a wait comes before the end of \
+                         its scope: give it a value and a written type, `let {}: T = ..;`",
+                        b.name, b.name
+                    ),
+                ),
+                None => {}
+            }
+        }
         let lit = Literal::usize_unsuffixed(id);
-        quote!(__plan_goto!(#lit))
+        quote!(#checks __plan_goto!(#lit))
+    }
+    /// The names `pat` binds, as bindings of `env`. With `set`, the code that follows the
+    /// binding keeps the type of each value, to check it at a goto.
+    fn bind(&mut self, env: &mut Env, pat: &Pat, set: bool) -> TokenStream {
+        let mut out = TokenStream::new();
+        // allow(loop): each name the pattern binds.
+        for i in pat_idents(pat) {
+            let name = i.to_string();
+            env.transient.insert(name.clone());
+            if name.starts_with(char::is_uppercase) {
+                // A unit variant or a constant, not a binding.
+                continue;
+            }
+            self.n += 1;
+            let witness = set.then(|| {
+                let w = Ident::new(&format!("__ty{}", self.n), i.span());
+                out.extend(quote!(let #w = ::machines::nonblocking::experimental::__type_of(&#i);));
+                w
+            });
+            env.bindings.push(Binding {
+                id: self.n,
+                name,
+                witness,
+                span: i.span(),
+                moved: false,
+            });
+        }
+        out
     }
     fn apply(&mut self, cont: &Cont, v: Option<TokenStream>, env: &Env) -> TokenStream {
         let v = v.unwrap_or_else(|| quote!(()));
@@ -442,7 +778,8 @@ impl<'a> Lw<'a> {
     fn raw<T: ToTokens + Clone>(
         &mut self,
         node: &T,
-        env: &Env,
+        env: &mut Env,
+        events: Vec<Ev>,
         visit: impl FnOnce(&mut Raw, &mut T),
     ) -> TokenStream {
         let mut node = node.clone();
@@ -476,16 +813,41 @@ impl<'a> Lw<'a> {
                 );
             }
         }
+        // allow(loop): each move and each new value, in the order the code runs them. A
+        // name the raw code binds itself is not the plan's.
+        for (gone, name) in events {
+            if bound.contains(&name) {
+                continue;
+            }
+            if env.local(&name).is_some() {
+                if gone {
+                    env.moved.insert(name);
+                } else {
+                    env.moved.remove(&name);
+                }
+            } else if let Some(b) = env.bindings.iter_mut().rev().find(|b| b.name == name) {
+                b.moved = gone;
+            }
+        }
         node.into_token_stream()
     }
-    fn raw_expr(&mut self, e: &Expr, env: &Env) -> TokenStream {
-        self.raw(e, env, |r, e| r.visit_expr_mut(e))
+    /// Raw code whose value is used: `f(x)` and `let y = x` move `x`.
+    fn raw_expr(&mut self, e: &Expr, env: &mut Env) -> TokenStream {
+        self.raw_expr_as(e, env, true)
     }
-    fn raw_stmt(&mut self, s: &Stmt, env: &Env) -> TokenStream {
-        self.raw(s, env, |r, s| r.visit_stmt_mut(s))
+    /// Raw code, moved (`value`) or read in place (a scrutinee, a side of `first!`).
+    fn raw_expr_as(&mut self, e: &Expr, env: &mut Env, value: bool) -> TokenStream {
+        let mut ev = Vec::new();
+        moves(e, value, &mut ev);
+        self.raw(e, env, ev, |r, e| r.visit_expr_mut(e))
     }
-    fn raw_pat(&mut self, p: &Pat, env: &Env) -> TokenStream {
-        self.raw(p, env, |r, p| r.visit_pat_mut(p))
+    fn raw_stmt(&mut self, s: &Stmt, env: &mut Env) -> TokenStream {
+        let mut ev = Vec::new();
+        moves_stmt(s, &mut ev);
+        self.raw(s, env, ev, |r, s| r.visit_stmt_mut(s))
+    }
+    fn raw_pat(&mut self, p: &Pat, env: &mut Env) -> TokenStream {
+        self.raw(p, env, Vec::new(), |r, p| r.visit_pat_mut(p))
     }
 
     // ── a wait: the current block ends; the rest is a new block ──
@@ -498,6 +860,8 @@ impl<'a> Lw<'a> {
         let some = quote!(::core::option::Option::Some);
         let req = &self.pf.req;
         let mut keep: Vec<String> = Vec::new();
+        // The plan locals that the block after the wait consumes, by name.
+        let mut consumed: Vec<String> = Vec::new();
         let mut label: String;
         let mut sub = None;
         let (pre, guard, val, vty) = match name.as_str() {
@@ -546,7 +910,8 @@ impl<'a> Lw<'a> {
                     self.err(span, "wait!(h): `h` is a plan local holding a handle, `let h: Handle<R> = spawn!(..);`");
                     return TokenStream::new();
                 };
-                let h = self.raw_expr(&arg, env);
+                let h = self.raw_expr_as(&arg, env, false);
+                consumed.push(hname.clone());
                 let th = local.ty;
                 let f = format_ident!("{}", local.field);
                 let w =
@@ -602,18 +967,17 @@ impl<'a> Lw<'a> {
                 };
                 self.races = true;
                 let (ea, eb) = (
-                    self.raw_expr(&locals[0].0, env),
-                    self.raw_expr(&locals[1].0, env),
+                    self.raw_expr_as(&locals[0].0, env, false),
+                    self.raw_expr_as(&locals[1].0, env, false),
                 );
+                consumed.extend(locals.iter().filter(|l| !l.3).map(|l| l.1.clone()));
                 let (ta, tb) = (&locals[0].2.ty, &locals[1].2.ty);
                 let (fa, fb) = (
                     format_ident!("{}", locals[0].2.field),
                     format_ident!("{}", locals[1].2.field),
                 );
-                let ra =
-                    quote!(<#ta as ::machines::nonblocking::experimental::Racer<#req, #got>>);
-                let rb =
-                    quote!(<#tb as ::machines::nonblocking::experimental::Racer<#req, #got>>);
+                let ra = quote!(<#ta as ::machines::nonblocking::experimental::Racer<#req, #got>>);
+                let rb = quote!(<#tb as ::machines::nonblocking::experimental::Racer<#req, #got>>);
                 let let_go_a = (!locals[0].3).then(|| quote!(#ra::forsake(#ea, __cx);));
                 let let_go_b = (!locals[1].3).then(|| quote!(#rb::forsake(#eb, __cx);));
                 keep.extend([locals[0].2.field.clone(), locals[1].2.field.clone()]);
@@ -628,18 +992,17 @@ impl<'a> Lw<'a> {
                 (
                     quote!(),
                     quote!(let __won: ::machines::nonblocking::experimental::Slot = {
-                        let mut __s = ::std::vec::Vec::new();
-                        #ra::slots(__st.#fa.as_ref().unwrap(), &mut __s);
-                        #rb::slots(__st.#fb.as_ref().unwrap(), &mut __s);
-                        match __cx.first_of(&__s) {
+                        match ::machines::nonblocking::experimental::__first_of::<#req, #got, #ta, #tb>(
+                            __st.#fa.as_ref().unwrap(),
+                            __st.#fb.as_ref().unwrap(),
+                            __cx,
+                        ) {
                             #some(s) => s,
                             #none => return #none,
                         }
                     };),
                     quote!({
-                        let mut __sa = ::std::vec::Vec::new();
-                        #ra::slots(&#ea, &mut __sa);
-                        let __w = if __sa.contains(&__won) {
+                        let __w = if ::machines::nonblocking::experimental::__won_by::<#req, #got, #ta>(&#ea, __won) {
                             ::machines::nonblocking::experimental::Either::Left(#ra::win(&mut #ea, __won, __cx))
                         } else {
                             ::machines::nonblocking::experimental::Either::Right(#rb::win(&mut #eb, __won, __cx))
@@ -699,6 +1062,7 @@ impl<'a> Lw<'a> {
         self.blocks[r].sub = sub;
         self.blocks[r].mentions.extend(keep);
         let g = self.goto(env, r, None);
+        env_r.moved.extend(consumed);
         let code = rest(self, val, vty, &mut env_r);
         self.blocks[r].code = code;
         quote_spanned!(span=> #pre #g)
@@ -759,7 +1123,8 @@ impl<'a> Lw<'a> {
                             out.extend(quote!(let mut #id: #ty = #v;));
                         } else {
                             out.extend(self.raw_stmt(s, env));
-                            env.transient.extend(pat_names(pat));
+                            let w = self.bind(env, pat, init.is_some());
+                            out.extend(w);
                         }
                         continue;
                     };
@@ -785,10 +1150,10 @@ impl<'a> Lw<'a> {
                                     }
                                     None => {
                                         let p = this.raw_pat(&pat, env_r);
-                                        env_r.transient.extend(pat_names(&pat));
+                                        let w = this.bind(env_r, &pat, true);
                                         match ty {
-                                            Some(t) => quote!(let #p: #t = #v;),
-                                            None => quote!(let #p = #v;),
+                                            Some(t) => quote!(let #p: #t = #v; #w),
+                                            None => quote!(let #p = #v; #w),
                                         }
                                     }
                                 };
@@ -854,7 +1219,7 @@ impl<'a> Lw<'a> {
                             m,
                             env,
                             Box::new(move |this, v, _, env_r| {
-                                let l = this.raw_expr(&lhs, env_r);
+                                let l = this.raw_target(&lhs, &op, env_r);
                                 let mut c = quote!(#l #op #v;);
                                 c.extend(this.stmts(&rest, &cont, env_r));
                                 c
@@ -910,22 +1275,21 @@ impl<'a> Lw<'a> {
                 }
                 let cond = self.raw_expr(&i.cond, env);
                 let mut env_then = env.clone();
-                if let Expr::Let(l) = &*i.cond {
-                    env_then.transient.extend(pat_names(&l.pat));
-                }
-                let then = self.branch(&i.then_branch, cont, &mut env_then);
-                let els = match &i.else_branch {
-                    Some((_, e)) if splits(e) => {
-                        let mut env_else = env.clone();
-                        self.expr(e, cont, &mut env_else)
-                    }
-                    Some((_, e)) => {
-                        let v = self.raw_expr(e, env);
-                        self.apply(cont, Some(v), env)
-                    }
-                    None => self.apply(cont, None, env),
+                let w = match &*i.cond {
+                    Expr::Let(l) => self.bind(&mut env_then, &l.pat, true),
+                    _ => TokenStream::new(),
                 };
-                quote!(if #cond { #then } else { #els })
+                let then = self.branch(&i.then_branch, cont, &mut env_then);
+                let mut env_else = env.clone();
+                let els = match &i.else_branch {
+                    Some((_, e)) if splits(e) => self.expr(e, cont, &mut env_else),
+                    Some((_, e)) => {
+                        let v = self.raw_expr(e, &mut env_else);
+                        self.apply(cont, Some(v), &env_else)
+                    }
+                    None => self.apply(cont, None, &env_else),
+                };
+                quote!(if #cond { #w #then } else { #els })
             }
             Expr::Match(m) => {
                 if let Some(s) = suspension_of(&m.expr) {
@@ -943,7 +1307,7 @@ impl<'a> Lw<'a> {
                     );
                     return TokenStream::new();
                 }
-                let s = self.raw_expr(&m.expr, env);
+                let s = self.raw_expr_as(&m.expr, env, false);
                 self.arms(s, &m.arms, cont, env)
             }
             Expr::Return(r) => match &r.expr {
@@ -961,7 +1325,7 @@ impl<'a> Lw<'a> {
                     m,
                     env,
                     Box::new(move |this, v, _, env_r| {
-                        let l = this.raw_expr(&lhs, env_r);
+                        let l = this.raw_target(&lhs, &op, env_r);
                         let after = this.apply(&cont, None, env_r);
                         quote!(#l #op #v; #after)
                     }),
@@ -994,6 +1358,19 @@ impl<'a> Lw<'a> {
             self.apply(cont, Some(v), env)
         }
     }
+    /// The left side of `x = wait!(..)`: read in place, and set again by a plain `=`.
+    fn raw_target(&mut self, lhs: &Expr, op: &TokenStream, env: &mut Env) -> TokenStream {
+        let set = match lhs {
+            Expr::Path(p) if p.qself.is_none() && op.to_string() == "=" => {
+                p.path.get_ident().map(|i| (false, i.to_string()))
+            }
+            _ => None,
+        };
+        let mut ev = Vec::new();
+        moves(lhs, false, &mut ev);
+        ev.extend(set);
+        self.raw(lhs, env, ev, |r, e| r.visit_expr_mut(e))
+    }
     fn arms(
         &mut self,
         scrutinee: TokenStream,
@@ -1005,22 +1382,22 @@ impl<'a> Lw<'a> {
             .iter()
             .map(|a| {
                 let mut env_a = env.clone();
-                let pat = self.raw_pat(&a.pat, &env_a);
-                env_a.transient.extend(pat_names(&a.pat));
+                let pat = self.raw_pat(&a.pat, &mut env_a);
+                let w = self.bind(&mut env_a, &a.pat, true);
                 let guard = a.guard.as_ref().map(|(_, g)| {
                     if splits(g) {
                         self.err(g.span(), "a wait in a match guard");
                     }
-                    let g = self.raw_expr(g, &env_a);
+                    let g = self.raw_expr_as(g, &mut env_a, false);
                     quote!(if #g)
                 });
                 let body = if splits(&a.body) {
                     self.expr(&a.body, cont, &mut env_a)
                 } else {
-                    let v = self.raw_expr(&a.body, &env_a);
+                    let v = self.raw_expr(&a.body, &mut env_a);
                     self.apply(cont, Some(v), &env_a)
                 };
-                quote!(#pat #guard => { #body })
+                quote!(#pat #guard => { #w #body })
             })
             .collect();
         quote!(match #scrutinee { #(#arms)* })
@@ -1082,12 +1459,13 @@ fn idents(ts: TokenStream, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Independence is the default. Take the `let`s that follow one another, each bound to an
-/// `ask!` or an `each!`, and that do not read each other's answers. The macro starts them
-/// together, then waits for them in the order written. Plainly, the group cannot see which
-/// answer arrived first. Algebraically, the group is a product, and a product has no
-/// arrival order. The macro rewrites each group into `spawn!` and `wait!` before the
-/// lowering.
+/// Independence is the default. A group is a run of `let`s that follow one another. Each
+/// is bound to an `ask!` or an `each!`, and none reads another's answer. The macro starts them
+/// together, then waits for them in the order written.
+///
+/// Plainly, the group cannot see which answer arrived first. Algebraically, the group is a
+/// product, and a product has no arrival order (argued). The macro rewrites each group into
+/// `spawn!` and `wait!` before the lowering.
 struct Grouper {
     n: usize,
     errors: Vec<syn::Error>,
@@ -1155,11 +1533,13 @@ impl Grouper {
                     ));
                     return None;
                 };
-                let spawned = quote!(::core::iter::IntoIterator::into_iter(#xs).map(#f).map(|__r| spawn!(__r)).collect());
+                // A helper, called by its full path: no method name here, so whichever
+                // `Iterator` the caller's prelude brings, nothing captures the call.
+                let spawned = quote!(::machines::nonblocking::experimental::__each(#xs, #f, |__r| spawn!(__r)));
                 match fold {
                     None => (
                         spawned,
-                        quote!(::std::vec::Vec<::machines::nonblocking::experimental::Handle<#rty>>),
+                        quote!(::machines::collections::Vec<::machines::nonblocking::experimental::Handle<#rty>>),
                         format!("each!({rty})"),
                         true,
                     ),
@@ -1270,17 +1650,13 @@ impl Raw {
     fn mac(&mut self, m: &Macro) -> Option<Expr> {
         let name = mac_name(m);
         match name.as_deref() {
-            Some("spawn") => {
-                let mut arg: Expr = match m.parse_body() {
-                    Ok(a) => a,
-                    Err(e) => {
-                        self.errors.push(e);
-                        return None;
-                    }
-                };
-                self.visit_expr_mut(&mut arg);
-                Some(parse_quote_spanned_expr(m.span(), quote!(__cx.spawn(#arg))))
-            }
+            Some("spawn") => match spawned(m, &mut |a| self.visit_expr_mut(a)) {
+                Ok(ts) => Some(parse_quote_spanned_expr(m.span(), ts)),
+                Err(e) => {
+                    self.errors.push(e);
+                    None
+                }
+            },
             Some("each") => {
                 self.errors.push(syn::Error::new(
                     m.span(),
@@ -1301,7 +1677,23 @@ impl Raw {
                 None
             }
             _ => {
-                self.scan(m.tokens.clone(), &mac_name(m).unwrap_or_default());
+                let last = m
+                    .path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.to_string())
+                    .unwrap_or_default();
+                if self.closures == 0 && !SEEN_THROUGH.contains(&last.as_str()) {
+                    self.errors.push(syn::Error::new(
+                        m.span(),
+                        format!(
+                            "`{last}!` in a plan body: the plan cannot see a `return` or a wait inside it. \
+                             Call it from a function, or in a closure; outside a closure a plan calls only \
+                             the macros that `plan!` lists"
+                        ),
+                    ));
+                }
+                self.scan(m.tokens.clone(), &last);
                 None
             }
         }
@@ -1322,6 +1714,12 @@ impl Raw {
                             format!("`{s}!` inside `{within}!` is not seen by the plan: bind it first, `let v = {s}!(..);`"),
                         ));
                     }
+                    if s == "return" && self.closures == 0 {
+                        self.errors.push(syn::Error::new(
+                            id.span(),
+                            format!("`return` inside `{within}!` is not seen by the plan: return outside the macro"),
+                        ));
+                    }
                     self.mentions.push((s, id.span()));
                 }
                 TokenTree::Group(g) => self.scan(g.stream(), within),
@@ -1340,7 +1738,14 @@ impl Raw {
                         });
                     }
                 }
-                TokenTree::Punct(_) => {}
+                TokenTree::Punct(p) => {
+                    if p.as_char() == '?' && self.closures == 0 {
+                        self.errors.push(syn::Error::new(
+                            p.span(),
+                            format!("`?` inside `{within}!` is not seen by the plan: match on the result instead"),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -1360,6 +1765,26 @@ fn respan(ts: TokenStream, span: Span) -> TokenStream {
             }
         })
         .collect()
+}
+/// `spawn!(r)` starts one request. `spawn!(xs, f)` starts one request per item of `xs`, in
+/// the order of `xs`, through a helper called by its full path (see the `each!` arm).
+/// `visit` lowers each argument as the caller lowers code.
+fn spawned(m: &Macro, visit: &mut dyn FnMut(&mut Expr)) -> syn::Result<TokenStream> {
+    let mut args: Vec<Expr> = m
+        .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)?
+        .into_iter()
+        .collect();
+    args.iter_mut().for_each(&mut *visit);
+    match args.as_slice() {
+        [r] => Ok(quote!(__cx.spawn(#r))),
+        [xs, f] => Ok(quote!(
+            ::machines::nonblocking::experimental::__each(#xs, #f, |__r| __cx.spawn(__r))
+        )),
+        _ => Err(syn::Error::new(
+            m.span(),
+            "spawn!(Request(..)) starts one request; spawn!(xs, |x| Request(..)) starts one per item",
+        )),
+    }
 }
 fn parse_quote_spanned_expr(span: Span, ts: TokenStream) -> Expr {
     let ts: TokenStream = ts
@@ -1473,11 +1898,7 @@ impl Shadow<'_> {
         let _ = self.0;
         let span = m.span();
         let ts = match mac_name(m).as_deref()? {
-            "spawn" => {
-                let mut a: Expr = m.parse_body().ok()?;
-                self.visit_expr_mut(&mut a);
-                quote!(__cx.spawn(#a))
-            }
+            "spawn" => spawned(m, &mut |a| self.visit_expr_mut(a)).ok()?,
             "ask" => {
                 let mut a: Expr = m.parse_body().ok()?;
                 self.visit_expr_mut(&mut a);
@@ -1504,8 +1925,8 @@ impl Shadow<'_> {
                 let (callee, args) = (Callee::of(&p.path), c.args.iter());
                 let (m, out) = (&callee.module, callee.says("Out"));
                 let start = match &callee.args {
-                    Some(a) => quote!(#m::__shadow::start::<#a>),
-                    None => quote!(#m::__shadow::start),
+                    Some(a) => quote!(#m::__shadow::__start::<#a>),
+                    None => quote!(#m::__shadow::__start),
                 };
                 quote!({ let _ = #start(#(#args),*); ::machines::nonblocking::experimental::__never::<#out>() })
             }
@@ -1545,11 +1966,7 @@ impl Direct {
     fn mac(&mut self, m: &Macro) -> Option<Expr> {
         let span = m.span();
         let ts = match mac_name(m).as_deref()? {
-            "spawn" => {
-                let mut a: Expr = m.parse_body().ok()?;
-                self.visit_expr_mut(&mut a);
-                quote!(__cx.spawn(#a))
-            }
+            "spawn" => spawned(m, &mut |a| self.visit_expr_mut(a)).ok()?,
             "ask" => {
                 let mut a: Expr = m.parse_body().ok()?;
                 self.visit_expr_mut(&mut a);
@@ -1587,6 +2004,12 @@ impl Direct {
 
 fn generate(pf: &PlanFn) -> TokenStream {
     let (impl_g, ty_g, where_c) = pf.generics.split_for_impl();
+    let mut no_cfg = NoCfg::default();
+    no_cfg.visit_block(&pf.body);
+    if !no_cfg.0.is_empty() {
+        let errs = no_cfg.0.iter().map(syn::Error::to_compile_error);
+        return quote!(#(#errs)*);
+    }
     let mut grouped = pf.body.clone();
     let mut grouper = Grouper {
         n: 0,
@@ -1608,6 +2031,7 @@ fn generate(pf: &PlanFn) -> TokenStream {
         n: 0,
         hint: None,
         desc: grouper.desc,
+        reported: BTreeSet::new(),
     };
     let mut env = Env {
         block: 0,
@@ -1615,10 +2039,15 @@ fn generate(pf: &PlanFn) -> TokenStream {
         here: BTreeMap::new(),
         transient: BTreeSet::new(),
         lost: BTreeSet::new(),
+        moved: BTreeSet::new(),
+        bindings: Vec::new(),
     };
+    // The field of each parameter, and the parameter that sets it at the start.
+    let mut param_of: BTreeMap<String, Ident> = BTreeMap::new();
     // allow(loop): each parameter is a plan local of the first block.
     for (p, ty) in &pf.params {
         let field = lw.fresh(&p.to_string());
+        param_of.insert(field.clone(), p.clone());
         lw.fields.push((field.clone(), ty.to_token_stream()));
         lw.user.insert(field.clone(), p.to_string());
         lw.blocks[0].init.insert(field.clone());
@@ -1643,11 +2072,11 @@ fn generate(pf: &PlanFn) -> TokenStream {
             /// copied, and nothing runs it.
             #[doc(hidden)]
             pub mod __shadow {
-                #![allow(unused, unused_mut, unreachable_code, clippy::all)]
+                #![allow(unused, unused_mut, unreachable_code)]
                 use super::*;
                 use ::machines::nonblocking::experimental::__shadow::{Cx, Handle};
-                pub fn start #impl_g (#(#params),*) #where_c {}
-                fn body #impl_g (__cx: &mut Cx<#req, #got>, #(#params),*) -> #out #where_c #body
+                pub fn __start #impl_g (#(#params),*) #where_c {}
+                fn __body #impl_g (__cx: &mut Cx<#req, #got>, #(#params),*) -> #out #where_c #body
             }
         )
     };
@@ -1659,10 +2088,10 @@ fn generate(pf: &PlanFn) -> TokenStream {
         quote!(
             /// The plan as written, run in direct style: every wait blocks and drives the world
             /// (`machines::nonblocking::experimental::direct`). The term that `run` must agree with.
-            #[allow(unused, unused_mut, unreachable_code, clippy::all)]
-            pub fn direct #impl_g (
+            #[allow(unused, unused_mut, unreachable_code)]
+            pub fn __direct #impl_g (
                 __cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>,
-                __pump: &mut dyn FnMut(&mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> bool,
+                __pump: &mut dyn ::core::ops::FnMut(&mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> bool,
                 #(#params),*
             ) -> #out #where_c #body
         )
@@ -1703,16 +2132,43 @@ fn generate(pf: &PlanFn) -> TokenStream {
             break;
         }
     }
+    // A plan local lives to the end of its scope, as in the body as written. A block holds
+    // each plan local in scope whose scope ends at one of its gotos or at its return, and
+    // that it does not read: so the drop runs there. The rest stay in `State`.
+    let holds: Vec<BTreeSet<String>> = lw
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            b.init
+                .iter()
+                .filter(|f| !loads[i].contains(*f))
+                .filter(|f| {
+                    b.returns
+                        || lw
+                            .gotos
+                            .iter()
+                            .any(|g| g.from == i && !lw.blocks[g.to].init.contains(*f))
+                })
+                .cloned()
+                .collect()
+        })
+        .collect();
     let ident = |s: &str| format_ident!("{}", s);
+    let held = |f: &str| format_ident!("__held_{}", f);
     let expansions: Vec<TokenStream> = lw
         .gotos
         .iter()
         .map(|g| {
             let to = Literal::u32_unsuffixed(g.to as u32);
+            let scope = &lw.blocks[g.to].init;
+            // Each local the block holds, whose scope goes on: back into its field. A local
+            // the code moved out of, and that no later block reads, is gone.
             let back: Vec<_> = loads[g.from]
                 .iter()
                 .chain(g.here.iter())
-                .filter(|f| live[g.to].contains(*f) && Some(*f) != g.store.as_ref())
+                .filter(|f| Some(*f) != g.store.as_ref() && scope.contains(*f))
+                .filter(|f| live[g.to].contains(*f) || !g.moved.contains(*f))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .map(|f| {
@@ -1720,24 +2176,40 @@ fn generate(pf: &PlanFn) -> TokenStream {
                     quote!(__st.#fi = ::core::option::Option::Some(#ui);)
                 })
                 .collect();
+            let put_back = holds[g.from]
+                .iter()
+                .filter(|f| scope.contains(*f))
+                .map(|f| {
+                    let (fi, hi) = (ident(f), held(f));
+                    quote!(__st.#fi = #hi;)
+                });
             let store = g.store.as_ref().map(|f| {
                 let fi = ident(f);
                 quote!(__st.#fi = ::core::option::Option::Some(__v);)
             });
-            quote!({ #(#back)* #store __st.__at = #to; continue '__run; })
+            quote!({ #(#back)* #(#put_back)* #store __st.__at = #to; continue '__run; })
         })
         .collect();
     let types: BTreeMap<&String, &TokenStream> = lw.fields.iter().map(|(f, t)| (f, t)).collect();
     let arms = lw.blocks.iter().enumerate().map(|(i, b)| {
         let id = Literal::u32_unsuffixed(i as u32);
         let guard = &b.guard;
-        let loads = loads[i].iter().map(|f| {
-            let (fi, ui, ty) = (ident(f), ident(&lw.user[f]), types[f]);
+        // In the order the plan declares them, so that they drop in the reverse order.
+        let loads = lw.fields.iter().map(|(f, _)| f).filter_map(|f| {
+            let fi = ident(f);
+            if holds[i].contains(f) {
+                let hi = held(f);
+                return Some(quote!(let #hi = __st.#fi.take();));
+            }
+            if !loads[i].contains(f) {
+                return None;
+            }
+            let (ui, ty) = (ident(&lw.user[f]), types[f]);
             let msg = format!("plan `{}`: `{}` was not kept", pf.name, lw.user[f]);
-            quote!(let mut #ui: #ty = match __st.#fi.take() {
+            Some(quote!(let mut #ui: #ty = match __st.#fi.take() {
                 ::core::option::Option::Some(v) => v,
-                ::core::option::Option::None => unreachable!(#msg),
-            };)
+                ::core::option::Option::None => ::core::unreachable!(#msg),
+            };))
         });
         let code = replace_gotos(b.code.clone(), &expansions);
         quote!(#id => { #guard #(#loads)* #code })
@@ -1798,13 +2270,13 @@ fn generate(pf: &PlanFn) -> TokenStream {
         quote!(pub #f: ::core::option::Option<#t>)
     });
     let params: Vec<_> = pf.params.iter().map(|(p, t)| quote!(#p: #t)).collect();
-    let param_fields: BTreeSet<String> = pf.params.iter().map(|(p, _)| p.to_string()).collect();
+    // A parameter's field can have another name than the parameter (`__n` is kept as
+    // `__n__1`): so each field takes its value from the parameter it was made for.
     let inits = lw.fields.iter().map(|(f, _)| {
         let fi = ident(f);
-        if param_fields.contains(f) {
-            quote!(#fi: ::core::option::Option::Some(#fi))
-        } else {
-            quote!(#fi: ::core::option::Option::None)
+        match param_of.get(f) {
+            Some(p) => quote!(#fi: ::core::option::Option::Some(#p)),
+            None => quote!(#fi: ::core::option::Option::None),
         }
     });
     let own = quote!(::machines::nonblocking::experimental::__PlanContract);
@@ -1822,75 +2294,147 @@ fn generate(pf: &PlanFn) -> TokenStream {
         quote!(::machines::nonblocking::experimental::__Either<#acc, #r>)
     });
     // A generic plan's types are read through `Plan`; a plain one also has them by name.
-    let aliases = pf.generics.params.is_empty().then(|| {
-        quote!(
-            /// What the plan answers.
-            pub type Out = #out;
-            /// What the plan needs of the order its answers arrive in.
-            pub type Contract = #contract;
-            /// Whether the plan, or a plan it calls, races (`first!`): then only a recorded
-            /// run may run it.
-            pub type Races = #races;
+    // The inner module names them, where a user type `Out` or `State` keeps its meaning.
+    let (inner_aliases, aliases) = if pf.generics.params.is_empty() {
+        (
+            quote!(
+                pub type __Out = #out;
+                pub type __Contract = #contract;
+                pub type __Races = #races;
+            ),
+            quote!(
+                /// What the plan answers.
+                pub type Out = __plan::__Out;
+                /// What the plan needs of the order its answers arrive in.
+                pub type Contract = __plan::__Contract;
+                /// Whether the plan, or a plan it calls, races (`first!`): then only a
+                /// recorded run may run it.
+                pub type Races = __plan::__Races;
+            ),
         )
-    });
+    } else {
+        (TokenStream::new(), TokenStream::new())
+    };
     let tys: Vec<&Ident> = pf.generics.type_params().map(|t| &t.ident).collect();
     let marker = (!tys.is_empty())
         .then(|| quote!(pub __ty: ::core::marker::PhantomData<fn() -> (#(#tys,)*)>,));
     let marker_init = (!tys.is_empty()).then(|| quote!(__ty: ::core::marker::PhantomData,));
+    // `Debug` by hand, so that the state prints as `State`, the name a user sees.
+    let mut debug_g = pf.generics.clone();
+    {
+        let wc = debug_g.make_where_clause();
+        tys.iter()
+            .for_each(|t| wc.predicates.push(parse_quote!(#t: ::core::fmt::Debug)));
+        // As `derive` does: a field whose type projects out of a type parameter
+        // (`<R as Asked<Got>>::Answer`) is bounded by name.
+        lw.fields
+            .iter()
+            .filter(|(_, t)| projects(t, &tys))
+            .for_each(|(_, t)| {
+                wc.predicates
+                    .push(parse_quote!(::core::option::Option<#t>: ::core::fmt::Debug))
+            });
+    }
+    let (_, _, debug_where) = debug_g.split_for_impl();
+    let shown = lw.fields.iter().map(|(f, _)| {
+        let fi = ident(f);
+        quote!(.field(#f, &self.#fi))
+    });
     quote!(
         #(#attrs)*
         #[allow(non_snake_case)]
         #vis mod #name {
-            #![allow(unused_mut, unused_variables, unused_braces, unreachable_code, unused_assignments, clippy::all)]
-            use super::*;
-            #aliases
-            /// Where the plan is, and every value it keeps across a wait.
-            #[derive(Clone, Debug)]
-            pub struct State #impl_g #where_c { pub __at: u32, #(#fields,)* #marker }
-            pub fn start #impl_g (#(#params),*) -> State #ty_g #where_c {
-                State { __at: 0, #(#inits,)* #marker_init }
-            }
-            /// Run until the plan finishes (`Some`) or waits (`None`).
-            pub fn run #impl_g (__st: &mut State #ty_g, __cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> #where_c {
-                // allow(loop): the generated `run`: dispatch on the current block until the plan waits or finishes.
-                '__run: loop {
-                    match __st.__at {
-                        #(#arms)*
-                        _ => return ::core::option::Option::None,
+            /// The plan's items, under names of their own: in here, the user's names keep
+            /// their meaning (`super::super::*`), and the module above gives the plain names.
+            #[doc(hidden)]
+            pub mod __plan {
+                #![allow(unused_mut, unused_variables, unused_braces, unreachable_code, unused_assignments, non_camel_case_types)]
+                use super::super::*;
+                #inner_aliases
+                /// Where the plan is, and every value it keeps across a wait.
+                #[derive(::core::clone::Clone)]
+                pub struct __State #impl_g #where_c { pub __at: u32, #(#fields,)* #marker }
+                impl #impl_g ::core::fmt::Debug for __State #ty_g #debug_where {
+                    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                        f.debug_struct("State").field("__at", &self.__at) #(#shown)* .finish()
                     }
                 }
+                pub fn __start #impl_g (#(#params),*) -> __State #ty_g #where_c {
+                    __State { __at: 0, #(#inits,)* #marker_init }
+                }
+                /// Run until the plan finishes (`Some`) or waits (`None`).
+                pub fn __run #impl_g (__st: &mut __State #ty_g, __cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> #where_c {
+                    // allow(loop): the generated `run`: dispatch on the current block until the plan waits or finishes.
+                    '__run: loop {
+                        match __st.__at {
+                            #(#arms)*
+                            _ => return ::core::option::Option::None,
+                        }
+                    }
+                }
+                /// Every place the plan can wait, and what can follow each.
+                pub const __STEPS: &[::machines::nonblocking::experimental::StepInfo] = &[#(#step_infos),*];
+                /// Where the plan is, in the words of its source.
+                pub fn __at #impl_g (__st: &__State #ty_g) -> ::std::string::String #where_c {
+                    match __st.__at {
+                        0 => ::std::string::String::from("start"),
+                        u32::MAX => ::std::string::String::from("done"),
+                        #(#at_arms,)*
+                        _ => ::std::string::String::from("running"),
+                    }
+                }
+                impl #impl_g ::machines::nonblocking::experimental::Plan for __State #ty_g #where_c {
+                    type Req = #req;
+                    type Got = #got;
+                    type Out = #out;
+                    type Contract = #contract;
+                    type Races = #races;
+                    fn run(&mut self, cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> {
+                        __run(self, cx)
+                    }
+                    fn at(&self) -> ::std::string::String {
+                        __at(self)
+                    }
+                    fn steps() -> &'static [::machines::nonblocking::experimental::StepInfo] {
+                        __STEPS
+                    }
+                }
+                #shadow
+                #direct
             }
-            /// Every place the plan can wait, and what can follow each.
-            pub const STEPS: &[::machines::nonblocking::experimental::StepInfo] = &[#(#step_infos),*];
-            /// Where the plan is, in the words of its source.
-            pub fn at #impl_g (__st: &State #ty_g) -> ::std::string::String #where_c {
-                match __st.__at {
-                    0 => ::std::string::String::from("start"),
-                    u32::MAX => ::std::string::String::from("done"),
-                    #(#at_arms,)*
-                    _ => ::std::string::String::from("running"),
-                }
-            }
-            impl #impl_g ::machines::nonblocking::experimental::Plan for State #ty_g #where_c {
-                type Req = #req;
-                type Got = #got;
-                type Out = #out;
-                type Contract = #contract;
-                type Races = #races;
-                fn run(&mut self, cx: &mut ::machines::nonblocking::experimental::Cx<#req, #got>) -> ::core::option::Option<#out> {
-                    run(self, cx)
-                }
-                fn at(&self) -> ::std::string::String {
-                    at(self)
-                }
-                fn steps() -> &'static [::machines::nonblocking::experimental::StepInfo] {
-                    STEPS
-                }
-            }
-            #shadow
-            #direct
+            pub use self::__plan::{__State as State, __start as start, __run as run, __at as at, __STEPS as STEPS, __direct as direct};
+            #[doc(hidden)]
+            pub use self::__plan::__shadow;
+            #aliases
         }
     )
+}
+
+/// `t` names an associated type of one of `params`: `<R as Asked<Got>>::Answer`, `R::Out`.
+fn projects(t: &TokenStream, params: &[&Ident]) -> bool {
+    struct Finds<'p>(&'p [&'p Ident], bool);
+    impl<'a> Visit<'a> for Finds<'_> {
+        fn visit_type_path(&mut self, p: &'a syn::TypePath) {
+            let names = |ts: TokenStream| {
+                let mut ids = BTreeSet::new();
+                idents(ts, &mut ids);
+                self.0.iter().any(|t| ids.contains(&t.to_string()))
+            };
+            let first_is_param =
+                p.path.segments.len() > 1 && self.0.iter().any(|t| p.path.segments[0].ident == **t);
+            self.1 |= first_is_param
+                || p.qself
+                    .as_ref()
+                    .is_some_and(|q| names(q.ty.to_token_stream()));
+            syn::visit::visit_type_path(self, p);
+        }
+    }
+    let Ok(ty) = syn::parse2::<Type>(t.clone()) else {
+        return false;
+    };
+    let mut f = Finds(params, false);
+    f.visit_type(&ty);
+    f.1
 }
 
 fn replace_gotos(ts: TokenStream, expansions: &[TokenStream]) -> TokenStream {
